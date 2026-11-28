@@ -12,6 +12,7 @@ import {
   platformName,
   quotaPlatform,
   quotaRemaining,
+  quotaForecastText,
   quotaWindow,
 } from "./observation";
 import { desktopBridge, type WidgetPreferences } from "./desktop";
@@ -390,6 +391,7 @@ export function WidgetView({
         <div className="widget-balances">
           {group.map((q) => {
             const value = quotaRemaining(q, !!error, now),
+              forecast = quotaForecastText(q, !!error, now),
               focused =
                 selected && widgetQuotaKey(selected) === widgetQuotaKey(q);
             return (
@@ -423,6 +425,9 @@ export function WidgetView({
                   {q.freshness === "fresh" && !error
                     ? resetCountdown(q.resetsAt, now)
                     : "重置时间待更新"}
+                  {forecast && (
+                    <span title={forecast.title}> · {forecast.text}</span>
+                  )}
                 </span>
               </button>
             );

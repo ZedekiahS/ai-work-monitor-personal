@@ -4,6 +4,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { encodeCursor, decodeCursor } from "./pagination.js";
 import { Credentials, protectedSettings } from "./credentials.js";
+import { lookbackMinutes, quotaForecast } from "./quota-forecast.js";
 import {
   Event,
   Session,
@@ -309,19 +310,24 @@ export class Store {
   }
   quotas(): Quota[] {
     const now = Date.now();
-    const rows = this.db
-      .prepare(
-        `WITH mapped AS (
-      SELECT q.*, (SELECT b.account_id FROM resolved_bindings b WHERE b.source_id=json_extract(q.json,'$.sourceId') AND b.revoked=0 AND b.evidence='manual' AND b.from_at<=q.observed_at AND b.to_at>q.observed_at ORDER BY b.from_at DESC LIMIT 1) mapped_account FROM quotas q
+    const groupedFrom = (where = "") => `WITH mapped AS (
+      SELECT q.*, (SELECT b.account_id FROM resolved_bindings b WHERE b.source_id=json_extract(q.json,'$.sourceId') AND b.revoked=0 AND b.evidence='manual' AND b.from_at<=q.observed_at AND b.to_at>q.observed_at ORDER BY b.from_at DESC LIMIT 1) mapped_account FROM quotas q ${where}
     ), grouped AS (SELECT *, CASE
       WHEN mapped_account IS NOT NULL THEN 'account:'||mapped_account
       WHEN account_id IS NOT NULL AND account_id NOT LIKE 'unknown:%' THEN 'account:'||account_id
       WHEN json_extract(json,'$.displaySourceId') IS NOT NULL THEN 'observation:'||json_extract(json,'$.displaySourceId')
       WHEN json_extract(json,'$.sourceId') LIKE 'quota-probe:%' THEN 'observation:legacy-local-quota-probe'
       ELSE 'observation:'||COALESCE(json_extract(json,'$.sourceId'),'unknown') END display_group FROM mapped
-    ) SELECT json,mapped_account,display_group,history_count FROM (SELECT *, ROW_NUMBER() OVER(PARTITION BY display_group,pool,window ORDER BY observed_at DESC,id DESC) rn, COUNT(*) OVER(PARTITION BY display_group,pool,window) history_count FROM grouped) WHERE rn=1`,
+    )`;
+    const rows = this.db
+      .prepare(
+        `${groupedFrom()} SELECT json,mapped_account,display_group,history_count FROM (SELECT *, ROW_NUMBER() OVER(PARTITION BY display_group,pool,window ORDER BY observed_at DESC,id DESC) rn, COUNT(*) OVER(PARTITION BY display_group,pool,window) history_count FROM grouped) WHERE rn=1`,
       )
       .all() as any[];
+    // History for the forecast, which looks back a bounded time.
+    const recent = this.db.prepare(
+      `${groupedFrom("WHERE q.observed_at>=?")} SELECT json FROM grouped WHERE display_group=? AND pool=? AND window=? ORDER BY observed_at`,
+    );
     const visible = rows.filter(
       (r) =>
         r.display_group !== "observation:legacy-local-quota-probe" ||
@@ -343,6 +349,20 @@ export class Store {
         displayGroup: r.display_group,
         unbound: !accountId || accountId.startsWith("unknown:"),
         historyCount: r.history_count,
+        forecast: quotaForecast(
+          (
+            recent.all(
+              new Date(now - (lookbackMinutes + 1) * 60_000).toISOString(),
+              r.display_group,
+              q.pool,
+              q.window,
+            ) as any[]
+          )
+            .map((x) => JSON.parse(x.json))
+            .concat(q),
+          q.window,
+          now,
+        ),
         freshness:
           now - Date.parse(q.observedAt) < 120000 &&
           (!q.resetsAt || Date.parse(q.resetsAt) > now)

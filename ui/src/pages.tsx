@@ -5,6 +5,7 @@ import {
   quotaWindow,
   quotasForOverview,
   quotaRemaining,
+  quotaForecastText,
   accountName,
   sourceHealth,
   sourceKind,
@@ -93,7 +94,17 @@ export function OverviewPage({
         .map((quota) => ({ quota, left: quotaRemaining(quota, !!o.error) }))
         .filter((x): x is { quota: Quota; left: number } => x.left !== null)
         .sort((a, b) => a.left - b.left)[0];
-      return { platform, current, other, tightest };
+      // A shorter window can run out first even when it is not the lowest.
+      const exhausting = current
+        .filter((q) => q.forecast?.status === "exhausts" && quotaRemaining(q, !!o.error) !== null)
+        .sort((a, b) => (a.forecast as any).exhaustsAt.localeCompare((b.forecast as any).exhaustsAt))[0];
+      const shown = exhausting ?? tightest?.quota;
+      const text = shown && quotaForecastText(shown, !!o.error);
+      const forecast = text && {
+        ...text,
+        window: exhausting && exhausting !== tightest?.quota ? quotaWindow(exhausting.window) + "：" : "",
+      };
+      return { platform, current, other, tightest, forecast };
     })
     .sort(
       (a, b) => (a.tightest?.left ?? 101) - (b.tightest?.left ?? 101),
@@ -251,6 +262,15 @@ export function OverviewPage({
                             ? "暂无额度数据"
                             : "暂无额度数据，请刷新"}
                     </small>
+                    {p.forecast && (
+                      <small
+                        className={`quota-platform-forecast ${p.forecast.warn ? "amber" : "muted"}`}
+                        title={p.forecast.title}
+                      >
+                        {p.forecast.window}
+                        {p.forecast.text}
+                      </small>
+                    )}
                     {p.tightest && (
                       <div className="meter" aria-hidden="true">
                         <span

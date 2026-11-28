@@ -176,3 +176,53 @@ export function historyForDetail(detail: Detail | null) {
         : null,
   };
 }
+
+function clockTime(value: string, now: number) {
+  const at = new Date(value),
+    today = new Date(now);
+  const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const days = Math.round((day(at) - day(today)) / 86_400_000);
+  const time = at.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
+  if (days === 0) return `今天 ${time}`;
+  if (days === 1) return `明天 ${time}`;
+  return `${at.getMonth() + 1}月${at.getDate()}日 ${time}`;
+}
+const span = (minutes: number) =>
+  minutes < 90 ? `${minutes} 分钟` : `${Math.round(minutes / 6) / 10} 小时`;
+
+/**
+ * The forecast is this program's estimate from recent observations of the
+ * reported remaining percentage. It is shown only for a current quota value.
+ */
+export function quotaForecastText(
+  quota: Quota,
+  unavailable = false,
+  now = Date.now(),
+): { text: string; title: string; detail?: string; warn?: boolean } | null {
+  if (quotaRemaining(quota, unavailable, now) === null) return null;
+  const f = quota.forecast;
+  if (!f) return { text: "用完时间未知", title: "此版本的服务没有提供估算" };
+  if (f.status === "unknown")
+    return { text: `用完时间未知 · ${f.reason}`, title: `暂时无法估算：${f.reason}` };
+  const rate = `按最近 ${span(f.basisMinutes)}的剩余变化估算`;
+  const estimate = (text: string, detail: string, warn = false) => ({
+    text,
+    detail,
+    title: detail + "。这是本程序的估算，不是官方数据。",
+    warn,
+  });
+  if (f.status === "exhausts")
+    return f.basisMinutes === 0
+      ? { text: "已用完", title: "来源报告剩余 0%" }
+      : estimate(
+          `预计 ${clockTime(f.exhaustsAt!, now)} 用完（估算）`,
+          `${rate}，每小时约 ${Math.round(f.perHour * 10) / 10}%，会早于重置用完`,
+          true,
+        );
+  return estimate(
+    "重置前够用（估算）",
+    f.perHour === 0
+      ? `最近 ${span(f.basisMinutes)}剩余没有变化`
+      : `${rate}，每小时约 ${Math.round(f.perHour * 10) / 10}%，到重置时仍有剩余`,
+  );
+}

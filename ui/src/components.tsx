@@ -4,6 +4,7 @@ import {
   quotaPlatform,
   quotaWindow,
   quotaRemaining,
+  quotaForecastText,
 } from "./observation";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import {
@@ -325,6 +326,7 @@ export function QuotaCard({
 }) {
   const expired = !!quota.resetsAt && Date.parse(quota.resetsAt) <= Date.now();
   const percent = quotaRemaining(quota);
+  const forecast = quotaForecastText(quota);
   const unbound =
     quota.unbound || !quota.accountId || quota.accountId.startsWith("unknown:");
   return (
@@ -357,6 +359,12 @@ export function QuotaCard({
             ? `${relativeTime(quota.resetsAt)} 重置`
             : "重置时间未知"}
       </p>
+      {forecast && (
+        <p className={`quota-forecast ${forecast.warn ? "amber" : "muted"}`} title={forecast.title}>
+          {forecast.text}
+          {forecast.detail && <small className="muted"><br />{forecast.detail}</small>}
+        </p>
+      )}
       {unbound && (
         <div className="quota-binding">
           {onBind && (

@@ -166,6 +166,14 @@ export type Quota = {
   displayGroup?: string;
   unbound?: boolean;
   historyCount?: number;
+  forecast?:
+    | {
+        status: "exhausts" | "enough";
+        perHour: number;
+        basisMinutes: number;
+        exhaustsAt: string | null;
+      }
+    | { status: "unknown"; reason: string };
 };
 export type Account = { id: string; label: string; provider: string };
 export type Binding = {
