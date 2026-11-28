@@ -8,7 +8,7 @@ import {
   type ReactTestRenderer,
 } from "react-test-renderer";
 import { App } from "./src/main";
-import { SessionFilters, emptyFilters } from "./src/sessions";
+import { SessionBrowser, SessionFilters, emptyFilters } from "./src/sessions";
 
 Object.assign(globalThis, { React, IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -148,14 +148,14 @@ test("source settings returns to the original task scope, filters and results pa
   );
   await click("下一页");
   assertHistory();
-  await click("检查当前来源");
+  await click("检查来源 · 来源B");
   const doctorHash = location.hash;
   await click("来源设置");
   const settingsHash = location.hash;
   assert.match(settingsHash, /from=history/);
   const checked = app.root
     .findAllByType("tr")
-    .find((row) => text(row).includes("环境检查所选来源"));
+    .find((row) => text(row).includes("环境检查选定来源"));
   assert.ok(checked && text(checked).includes("来源B"));
   await click("停止此来源", checked);
   await click("停止此来源", app.root.findByType("dialog"));
@@ -188,4 +188,38 @@ test("source settings returns to the original task scope, filters and results pa
   );
   await go("#settings?section=sources");
   assert.ok(!button("返回 Monitor 任务"), "direct settings has no task origin");
+});
+
+test("an empty filtered list offers clearing filters and checking the filtered source", async (t) => {
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ items: [], page: 1, pageSize: 30, total: 0 }),
+  );
+  const checked: string[] = [];
+  let app!: ReactTestRenderer;
+  await act(async () => {
+    app = create(
+      <SessionBrowser
+        live={false}
+        visible
+        revision={0}
+        onSelect={() => {}}
+        onCheckSource={(id) => checked.push(id)}
+        accounts={null}
+        sources={[{ id: "B", label: "来源B", kind: "claude-code", collectionEnabled: true } as never]}
+        notify={() => {}}
+      />,
+    );
+  });
+  t.after(() => act(() => app.unmount()));
+  await act(async () =>
+    app.root.findByType(SessionFilters).props.onChange({ ...emptyFilters, source: "B" }),
+  );
+  const button = (label: string) =>
+    app.root.findAllByType("button").find((node) => text(node).trim() === label);
+  assert.ok(button("检查来源 · 来源B"));
+  await act(async () => button("检查采集来源")!.props.onClick());
+  assert.deepEqual(checked, ["B"]);
+  await act(async () => button("清除筛选")!.props.onClick());
+  assert.deepEqual(app.root.findByType(SessionFilters).props.filters, emptyFilters);
+  assert.ok(!button("清除筛选"));
 });

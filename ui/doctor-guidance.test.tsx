@@ -64,9 +64,10 @@ test("opened files without indexed sessions and errors on this PC have separate,
   await act(async () => {
     await button(r, "检查来源").props.onClick();
   });
-  const selected = textOf(r.root.findByProps({ "aria-label": "所选来源" }));
+  const selected = textOf(r.root.findByProps({ "aria-label": "选定来源" }));
   const machine = textOf(r.root.findByProps({ "aria-label": "本机运行环境" }));
-  assert.match(selected, /可打开的会话日志文件/);
+  assert.match(selected, /选定来源 · 笔记本历史/);
+  assert.match(selected, /可打开的会话日志文件，不代表已收录/);
   assert.match(selected, /暂无此来源的会话记录.*重新扫描来源/);
   assert.doesNotMatch(selected, /CLI|Hooks/);
   assert.match(machine, /版本号无法识别.*codex --version/);
@@ -123,4 +124,49 @@ test("manual Codex diagnostics give next steps for findings and distinct failure
     await diagnose();
     assert.match(textOf(r.root.findByProps({ role: "status" })), expected);
   }
+});
+
+test("with several sources and none chosen, nothing is checked until the user picks one by name", async (t) => {
+  const sources = ["A", "B"].map((id) => ({
+    id,
+    label: `来源${id}`,
+    kind: id === "B" ? "claude-code" : "manual",
+    collectionEnabled: true,
+  })) as Source[];
+  const bodies: unknown[] = [];
+  t.mock.method(globalThis, "fetch", async (_url, init) => {
+    bodies.push(JSON.parse(init.body));
+    return Response.json({
+      sourceId: "B",
+      platform: "claude-code",
+      checkedAt: "2026-11-19T10:00:00Z",
+      latest: "2026-11-19T09:00:00Z",
+      indexedSessions: 3,
+      directory: "readable",
+      sessions: "found",
+      archived: null,
+      cli: { status: "available", version: "2.0.0" },
+    });
+  });
+  let r!: ReactTestRenderer;
+  await act(async () => {
+    r = create(
+      <EnvironmentPage sources={sources} initialSourceId="" onSourceSettings={() => {}} />,
+    );
+  });
+  t.after(() => act(() => r.unmount()));
+  const select = r.root.findByType("select");
+  assert.equal(select.props.value, "");
+  assert.match(textOf(r.root), /不会自动选择/);
+  assert.ok(!button(r, "检查来源"), "no check runs against an implicit source");
+  await act(async () => select.props.onChange({ target: { value: "B" } }));
+  await act(async () => {
+    await button(r, "检查来源").props.onClick();
+  });
+  assert.deepEqual(bodies, [{ sourceId: "B" }]);
+  const selected = textOf(r.root.findByProps({ "aria-label": "选定来源" }));
+  assert.match(selected, /选定来源 · 来源B/);
+  assert.match(selected, /Monitor 中该来源的最新会话活动/);
+  assert.match(selected, /已采集会话3/);
+  assert.match(textOf(r.root.findByProps({ "aria-label": "本机运行环境" })), /Claude Code CLI.*2\.0\.0/);
 });

@@ -553,7 +553,7 @@ export function SessionBrowser({
               : "正在查询"}
           </span>
           <Button icon="environment" onClick={() => onCheckSource(filters.source)}>
-            {filters.source ? "检查当前来源" : "检查来源"}
+            {filteredSource ? `检查来源 · ${filteredSource.label}` : "检查来源"}
           </Button>
           {live && (
             <label className="check">
@@ -591,7 +591,21 @@ export function SessionBrowser({
             description={
               activeOnly
                 ? "暂无运行中或等待处理的任务。"
-                : "试试其他筛选条件，或在设置中检查采集来源。"
+                : Object.values(filters).some(Boolean)
+                  ? "可清除筛选后重试。若会话应当存在，请检查采集来源是否已收录。"
+                  : "请检查采集来源的目录和收录状态。"
+            }
+            action={
+              !activeOnly && (
+                <div className="actions">
+                  {Object.values(filters).some(Boolean) && (
+                    <Button onClick={() => setFilters(emptyFilters)}>清除筛选</Button>
+                  )}
+                  <Button icon="environment" onClick={() => onCheckSource(filters.source)}>
+                    检查采集来源
+                  </Button>
+                </div>
+              )
             }
           />
         )}

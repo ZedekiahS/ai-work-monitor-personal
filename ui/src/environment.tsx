@@ -29,7 +29,7 @@ type Props = {
 function sessionDescription(files: Files["sessions"], archived = false, claude = false) {
   switch (files) {
     case "found":
-      return "已找到可打开的会话日志文件";
+      return "已找到可打开的会话日志文件，不代表已收录。收录情况见下方「已采集会话」。";
     case "empty":
       return archived
         ? "暂无归档日志文件"
@@ -122,8 +122,8 @@ function SourceCheck({
       {report && (
         <div className="source-list" aria-live="polite">
           {report.sourceId !== null && (
-            <section aria-label="所选来源">
-              <h3>{sourceLabel ? `采集来源 · ${sourceLabel}` : "所选来源"}</h3>
+            <section aria-label="选定来源">
+              <h3>{sourceLabel ? `选定来源 · ${sourceLabel}` : "选定来源"}</h3>
               <ResultRow
                 title="来源目录"
                 value={
@@ -174,7 +174,9 @@ function SourceCheck({
                     timeout: "读取版本超时，可在终端运行 claude --version。",
                     unavailable: "无法执行 claude --version，请检查安装路径和权限。",
                     unrecognized: "无法识别版本，可在终端运行 claude --version。",
-                  })[report.cli.status] : cliMessages[report.cli.status]
+                  })[report.cli.status] : report.cli.status === "missing"
+                    ? `${cliMessages.missing}桌面端已有的 Codex 日志仍可采集。`
+                    : cliMessages[report.cli.status]
               }
             />
             {report.hooks && <ResultRow
@@ -295,7 +297,9 @@ function SourcePanel({ sources, initialSourceId, onSourceSettings }: Props) {
       title={active.length ? "来源检查" : "本机检查"}
       subtitle={
         active.length
-          ? undefined
+          ? selectedSource || selected
+            ? undefined
+            : "有多个采集来源时不会自动选择，请先选择要检查的来源。"
           : selected
             ? "原采集来源已停用或移除。可检查本机 CLI 和 Hooks，或在来源设置中添加目录。"
             : "尚无启用的采集来源。可检查本机 CLI 和 Hooks，或在来源设置中添加 Codex 或 Claude Code 历史目录。"

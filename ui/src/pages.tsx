@@ -1954,7 +1954,7 @@ function SourceSettings({
               <tr key={s.id}>
                 <td>
                   <strong>{s.label}</strong>
-                  {s.id === checkedSource && <span> · 环境检查所选来源</span>}
+                  {s.id === checkedSource && <span> · 环境检查选定来源</span>}
                   <div className="subline">{s.pathLabel}</div>
                 </td>
                 <td>{sourceKind(s.kind)}</td>
