@@ -11,6 +11,8 @@ import { isDeepStrictEqual } from "node:util";
 import { DatabaseSync, backup } from "node:sqlite";
 import { Store } from "../core/store.js";
 import { validPrices } from "../core/usage-report.js";
+import { claudeTranscriptEvents, renderSessionHtml } from "../core/session-export.js";
+import type { Event } from "../core/model.js";
 import { receiveDesktopKey } from "../core/credentials.js";
 import { ExportSnapshots } from "../core/pagination.js";
 import { Collector } from "../collector/collector.js";
@@ -412,6 +414,40 @@ const server = http.createServer(async (req, res) => {
       }
       if (p === "/api/sessions") {
         json(res, 200, store.sessions(url.searchParams));
+        return;
+      }
+      const exported = p.match(/^\/api\/sessions\/([^/]+)\/export$/);
+      if (exported) {
+        const id = decodeURIComponent(exported[1]);
+        const row = store.db.prepare("SELECT * FROM sessions WHERE id=?").get(id);
+        if (!row) {
+          json(res, 404, { error: "未找到会话" });
+          return;
+        }
+        const session = store.session(row);
+        if (session.metadataOnly) {
+          json(res, 409, { error: "这条会话只有元数据，没有可导出的历史记录" });
+          return;
+        }
+        res.writeHead(200, {
+          "Content-Type": "text/html; charset=utf-8",
+          "Cache-Control": "no-store",
+        });
+        // Claude Code text lives only in its transcript; read it from the indexed file.
+        let transcript: Event[] | null = null;
+        if (id.startsWith("claude-code:")) {
+          const cursor = store.db
+            .prepare("SELECT path FROM cursors WHERE json_extract(context,'$.sessionId')=? LIMIT 1")
+            .get(id) as { path: string } | undefined;
+          try {
+            if (cursor) transcript = claudeTranscriptEvents(fs.readFileSync(cursor.path, "utf8"), id);
+          } catch {
+            transcript = null;
+          }
+        }
+        res.end(
+          renderSessionHtml(session, transcript ?? store.allEvents(id), undefined, !!transcript),
+        );
         return;
       }
       const detail = p.match(/^\/api\/sessions\/([^/]+)$/);

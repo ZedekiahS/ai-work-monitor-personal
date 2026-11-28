@@ -754,6 +754,30 @@ export function SessionDetail({
     [d?.events],
   );
   const visibleEvents = replay === null ? events : events.slice(0, replay + 1);
+  const [exporting, setExporting] = useState(false);
+  // The full recorded history as one HTML file; paths and likely secrets are hidden by the server.
+  const exportHtml = async () => {
+    setExporting(true);
+    try {
+      const response = await fetch(`/api/sessions/${encodeURIComponent(id)}/export`, {
+        credentials: "same-origin",
+      });
+      if (!response.ok)
+        throw new Error(
+          (await response.json().catch(() => null))?.error ?? "导出失败，请重试",
+        );
+      download(
+        `session-${id.replace(/[^A-Za-z0-9_-]+/g, "-").slice(-40)}.html`,
+        await response.text(),
+        "text/html;charset=utf-8",
+      );
+      notify("已导出 HTML。路径和疑似密钥已隐藏，分享前请再检查一遍。");
+    } catch (e) {
+      notify((e as Error).message, true);
+    } finally {
+      setExporting(false);
+    }
+  };
   const { available: historyAvailable, nextBefore } = historyForDetail(d);
   const claude = id.startsWith("claude-code:");
   const sourceSessionId = claude ? id.split(":")[1] : id;
@@ -920,12 +944,21 @@ export function SessionDetail({
                       <span className="small muted">
                         已加载 {number(events.length)} 条记录
                       </span>
-                      <Button
-                        icon={replay === null ? "history" : "close"}
-                        onClick={() => setReplay(replay === null ? 0 : null)}
-                      >
-                        {replay === null ? "历史回放" : "退出回放"}
-                      </Button>
+                      <div className="actions">
+                        <Button
+                          icon="download"
+                          disabled={exporting || d.session.metadataOnly}
+                          onClick={exportHtml}
+                        >
+                          {exporting ? "导出中…" : "导出 HTML"}
+                        </Button>
+                        <Button
+                          icon={replay === null ? "history" : "close"}
+                          onClick={() => setReplay(replay === null ? 0 : null)}
+                        >
+                          {replay === null ? "历史回放" : "退出回放"}
+                        </Button>
+                      </div>
                     </div>
                     {replay !== null && (
                       <div className="replay-controls">
