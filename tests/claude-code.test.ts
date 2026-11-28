@@ -399,13 +399,14 @@ test("Claude stop reasons, platform-scoped uncertainty and cross-platform bindin
   assert.notEqual(state("truncated"), "completed");
   assert.equal(state("refused"), "failed");
 
-  // A lower-bound session on another platform does not mark Claude usage uncertain.
-  store.db.prepare("UPDATE sessions SET uncertain=1 WHERE id='claude-code:ended'").run();
+  assert.equal(store.usage().usageUncertain, false);
+  const sample = store.allEvents("claude-code:ended").find((e) => e.kind === "usage_response")!;
+  store.insert({ ...sample, id: "uncertain-sample", data: { ...sample.data, usageUncertain: true } });
+  store.projectDirty();
   const only = (platform: string) => new URLSearchParams({ platform });
   assert.equal(store.usage(only("claude-code")).usageUncertain, true);
   assert.equal(store.usage(only("codex")).usageUncertain, false);
-  store.db.prepare("UPDATE sessions SET uncertain=0").run();
-  assert.equal(store.usage().usageUncertain, false);
+  assert.equal(store.usage().usageUncertain, true);
 
   store.db.prepare("INSERT INTO accounts VALUES(?,?,?,?)").run("acct", "Codex", "codex", "manual");
   assert.throws(

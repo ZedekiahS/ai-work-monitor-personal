@@ -8,6 +8,11 @@ export type State =
   | "failed"
   | "cancelled"
   | "unknown";
+// Terminal evidence shared by the live parser and the projection of archived Claude events.
+export const claudeStopReasons = {
+  turn_completed: ["end_turn", "stop_sequence"],
+  turn_failed: ["refusal", "model_context_window_exceeded"],
+};
 export type Evidence = "confirmed" | "inferred" | "unknown";
 export interface Usage {
   input: number;

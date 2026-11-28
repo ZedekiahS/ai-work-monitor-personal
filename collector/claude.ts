@@ -1,5 +1,5 @@
 import path from "node:path";
-import { hash, type Event, type ParserContext } from "../core/model.js";
+import { claudeStopReasons, hash, type Event, type ParserContext } from "../core/model.js";
 
 // Bump to re-read indexed transcripts when the parser emits new facts.
 export const claudeParsingVersion = 2;
@@ -135,12 +135,9 @@ export function parseClaudeLine(
   return events;
 }
 
-const ended: Record<string, string> = {
-  end_turn: "turn_completed",
-  stop_sequence: "turn_completed",
-  refusal: "turn_failed",
-  model_context_window_exceeded: "turn_failed",
-};
+const ended = new Map(Object.entries(claudeStopReasons).flatMap(
+  ([kind, reasons]) => reasons.map((reason) => [reason, kind] as const),
+));
 const interrupted = (block: unknown) =>
   typeof block === "string"
     ? block.startsWith("[Request interrupted by user")
@@ -200,7 +197,7 @@ function turnEvents(
   else if (msg?.model !== "<synthetic>") {
     // Only explicit outcomes end a turn. Truncation (max_tokens) may be
     // continued by Claude Code, and unknown reasons stay unknown.
-    const kind = ended[msg?.stop_reason];
+    const kind = ended.get(msg?.stop_reason);
     if (kind)
       events.push(
         event(kind, [ctx.turnId, msg.id ?? row.uuid], null, {

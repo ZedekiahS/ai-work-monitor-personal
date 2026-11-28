@@ -28,6 +28,7 @@ async function render(
   sources: ReturnType<typeof source>[],
   settings: boolean | "accounts",
   verify: (r: ReactTestRenderer) => void,
+  todayUsageUncertain = false,
 ) {
   const original = globalThis.fetch;
   const locationDescriptor = Object.getOwnPropertyDescriptor(
@@ -61,6 +62,8 @@ async function render(
         activity: { items: [] },
         recentCompleted: [],
         todayUsage: { total: 0 },
+        usageUncertain: true,
+        todayUsageUncertain,
       });
     if (url === "/api/connections/pending") return Response.json({ items: [] });
     if (url === "/api/quota/sources") return Response.json({ sources: [] });
@@ -206,4 +209,13 @@ test("accounts retains historical sources for attribution while labelling them a
       );
     },
   );
+});
+
+test("today's usage card shows the lower bound only for today's evidence", async () => {
+  for (const uncertain of [false, true]) {
+    await render([], false, (r) => {
+      assert.equal(text(r.root.findByProps({ className: "today-total" })).includes("至少"), uncertain);
+      assert.equal(text(r.toJSON()).includes("部分用量无法完整统计"), uncertain);
+    }, uncertain);
+  }
 });

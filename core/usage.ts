@@ -10,6 +10,7 @@ export interface UsageProjection {
   usage: Usage;
   points: UsagePoint[];
   uncertain: boolean;
+  uncertainEvents: Set<Event>;
   corrections: number;
 }
 const keys = ["input", "cached", "output", "reasoning"] as const;
@@ -44,8 +45,8 @@ type Node = { event: Event; usage: Usage; snapshot: boolean; id: string };
  * checkpoint remain additive; checkpoint-only history is retained.
  */
 export function reconcileUsage(events: Event[]): UsageProjection {
-  let uncertain = events.some((e) => e.data.usageUncertain === true),
-    corrections = 0;
+  const uncertainEvents = new Set(events.filter((e) => e.data.usageUncertain === true));
+  let corrections = 0;
   const points: UsagePoint[] = [];
   const raw = [...events].sort(transcriptOrder);
   const seen = new Set<string>();
@@ -130,14 +131,14 @@ export function reconcileUsage(events: Event[]): UsageProjection {
           // A fork's first owned cumulative counter may include its parent's
           // history. Without a retained inherited checkpoint, only subsequent
           // increments (and direct child response records) are attributable.
-          uncertain = true;
+          uncertainEvents.add(e);
           unknownForkBaseline = false;
           d = zeroUsage();
         } else if (u.input < previous.input || u.output < previous.output) {
           // A lower cumulative counter can be a reset or a correction. Its new
           // baseline is unknown, so do not invent the missing reset-period sum.
           corrections++;
-          uncertain = true;
+          uncertainEvents.add(e);
           segments.push([]);
           d = zeroUsage();
         } else d = difference(u, previous);
@@ -205,7 +206,7 @@ export function reconcileUsage(events: Event[]): UsageProjection {
         const direct = component.filter((n) => !n.snapshot),
           cumulative = component.filter((n) => n.snapshot);
         const mixed = direct.length > 0 && cumulative.length > 0;
-        if (mixed) uncertain = true;
+        if (mixed) for (const n of component) uncertainEvents.add(n.event);
         const responseTotal = zeroUsage(),
           snapshotTotal = zeroUsage();
         for (const n of direct) add(responseTotal, n.usage);
@@ -251,5 +252,5 @@ export function reconcileUsage(events: Event[]): UsageProjection {
   );
   const usage = zeroUsage();
   for (const point of points) add(usage, point.usage);
-  return { usage, points, uncertain, corrections };
+  return { usage, points, uncertain: uncertainEvents.size > 0, uncertainEvents, corrections };
 }

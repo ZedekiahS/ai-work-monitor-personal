@@ -220,7 +220,7 @@ abstract class SyncBase {
     ].includes(e.data.accountEvidence);
     const manual = this.store.db
       .prepare(
-        "SELECT account_id FROM bindings WHERE source_id=? AND revoked=0 AND evidence='manual' AND from_at<=? AND to_at>? ORDER BY from_at DESC LIMIT 1",
+        "SELECT account_id FROM resolved_bindings WHERE source_id=? AND revoked=0 AND evidence='manual' AND from_at<=? AND to_at>? ORDER BY from_at DESC LIMIT 1",
       )
       .get(e.sourceId, e.occurredAt, e.occurredAt) as
       | { account_id: string }
@@ -833,7 +833,7 @@ export class SyncClient extends SyncBase {
           Math.min(Date.parse(grant.to), Date.now() + 300000),
         ).toISOString();
       const accountExpr = (a: string, column: string) => {
-        const manual = `(SELECT b.account_id FROM bindings b WHERE b.source_id=json_extract(${column},'$.sourceId') AND b.revoked=0 AND b.evidence='manual' AND b.from_at<=${a}.occurred_at AND b.to_at>${a}.occurred_at ORDER BY b.from_at DESC LIMIT 1)`;
+        const manual = `(SELECT b.account_id FROM resolved_bindings b WHERE b.source_id=json_extract(${column},'$.sourceId') AND b.revoked=0 AND b.evidence='manual' AND b.from_at<=${a}.occurred_at AND b.to_at>${a}.occurred_at ORDER BY b.from_at DESC LIMIT 1)`;
         return `(CASE WHEN json_extract(${column},'$.data.accountEvidence') IN ('session_creator_only','database_creator_account_id','session_header') THEN ${manual} ELSE COALESCE(${a}.account_id,${manual}) END) IN (SELECT value FROM json_each(?))`;
       };
       const rows = this.store.db
@@ -851,7 +851,7 @@ export class SyncClient extends SyncBase {
       }
       const states = this.store.db
         .prepare(
-          `SELECT e.* FROM events e JOIN sessions s ON s.id=e.session_id WHERE e.kind IN ('session_meta','turn_started','turn_completed','turn_failed','turn_cancelled','waiting_user','waiting_approval') AND e.occurred_at>=? AND e.occurred_at<=? AND NOT EXISTS(SELECT 1 FROM outbox o WHERE o.event_id=e.id AND o.grant_id=?) AND e.project_id IN(SELECT value FROM json_each(?)) AND ${accountExpr("e", "e.json")} AND NOT EXISTS(SELECT 1 FROM sync_blocked b WHERE b.grant_id=? AND b.session_id=e.session_id) ORDER BY e.occurred_at,e.id LIMIT 2000`,
+          `SELECT e.* FROM projected_events e JOIN sessions s ON s.id=e.session_id WHERE e.kind IN ('session_meta','turn_started','turn_completed','turn_failed','turn_cancelled','waiting_user','waiting_approval') AND e.occurred_at>=? AND e.occurred_at<=? AND NOT EXISTS(SELECT 1 FROM outbox o WHERE o.event_id=e.id AND o.grant_id=?) AND e.project_id IN(SELECT value FROM json_each(?)) AND ${accountExpr("e", "e.json")} AND NOT EXISTS(SELECT 1 FROM sync_blocked b WHERE b.grant_id=? AND b.session_id=e.session_id) ORDER BY e.occurred_at,e.id LIMIT 2000`,
         )
         .all(from, to, grant.id, projects, accounts, grant.id) as any[];
       for (const row of states) {

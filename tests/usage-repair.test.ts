@@ -533,7 +533,7 @@ test("independent sessions sharing an upstream response ID retain distinct persi
     store.setSetting("derivedProjectionVersion", 2);
     const repaired = await store.recomputeDerived({ backup: false });
     assert.equal(repaired.skipped, false);
-    assert.equal(repaired.version, 6);
+    assert.equal(repaired.version, 7);
     assert.equal(
       store.usage().days.reduce((sum, day) => sum + day.total, 0),
       180,
@@ -550,4 +550,89 @@ test("independent sessions sharing an upstream response ID retain distinct persi
     store.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("lower-bound evidence follows the UTC range and platform even on a day without usage points", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aiwm-dated-evidence-"));
+  const store = new Store(dir);
+  t.after(() => { store.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const day = (offset: number) => new Date(Date.now() + offset * 86400000).toISOString().slice(0, 10);
+  const first = day(-2), middle = day(-1), today = day(0);
+  const records = [
+    [first, event("mixed-response", 1, "usage_response", 100, 1)],
+    [first, event("mixed-checkpoint", 2, "usage_snapshot", 100, 1)],
+    [today, event("exact", 3, "usage_response", 10, 1, "later")],
+    [middle, { ...event("fork", 1, "session_meta", 0, 0, null, { forked: true }), sessionId: "child" }],
+    [middle, { ...event("baseline", 2, "usage_snapshot", 50, 0), sessionId: "child" }],
+  ] as const;
+  for (const [date, e] of records) store.insert({ ...e, occurredAt: date + "T12:00:00.000Z" });
+  const dated = (date: string, platform = "codex") => store.usage(new URLSearchParams({
+    platform, from: date + "T00:00:00.000Z", to: date + "T23:59:59.999Z",
+  }));
+  const check = () => {
+    assert.deepEqual([first, middle, today].map((date) => {
+      const r = dated(date);
+      return [r.days[0]?.total ?? 0, r.usageUncertain];
+    }), [[101, true], [0, true], [11, false]]);
+    assert.equal(dated(middle, "claude-code").usageUncertain, false);
+    assert.equal(dated(day(-3)).usageUncertain, false);
+    assert.equal(store.overview().usageUncertain, true);
+    assert.equal(store.overview().todayUsageUncertain, false);
+    assert.equal(store.overview().todayUsage.total, 11);
+  };
+  store.projectDirty();
+  check();
+  store.setSetting("derivedProjectionVersion", 6);
+  store.db.exec("DELETE FROM usage_uncertainty");
+  await store.recomputeDerived({ backup: false });
+  check();
+  store.deleteSession("child");
+  assert.equal(dated(middle).usageUncertain, false);
+});
+
+test("upgrade corrects retained Claude outcomes and cross-platform account mappings before a rescan", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aiwm-claude-legacy-"));
+  const store = new Store(dir);
+  t.after(() => { store.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const claude = (id: string, reason: string) => ({
+    ...event(id, 2, "turn_completed", 0, 0),
+    provider: "claude-code" as const, sessionId: "claude-code:" + id,
+    sourceId: "claude", accountId: null, data: { stopReason: reason },
+  });
+  const reasons = ["end_turn", "stop_sequence", "max_tokens", "refusal", "model_context_window_exceeded", "other"];
+  store.db.prepare("INSERT INTO sources VALUES(?,?)").run("claude", JSON.stringify({ kind: "claude-code" }));
+  for (const reason of reasons) {
+    const e = claude(reason, reason);
+    store.insert({ ...e, id: e.id + "-start", kind: "turn_started", sequence: 1, data: {} });
+    store.insert(e);
+  }
+  store.db.exec("INSERT INTO accounts VALUES('old','Codex','codex','manual'),('valid','Claude','claude-code','manual')");
+  store.db.exec("INSERT INTO bindings VALUES('bad','old','claude','2026-10-01','2026-11-01','manual',0)");
+  store.projectDirty();
+  store.db.exec("UPDATE sessions SET state='completed',notes='keep',pinned=1");
+  store.setSetting("derivedProjectionVersion", 6);
+  const raw = store.db.prepare("SELECT * FROM events ORDER BY id").all();
+  assert.equal((await store.recomputeDerived()).skipped, false);
+  const detail = (id: string) => store.detail("claude-code:" + id)!;
+  for (const reason of reasons) {
+    const d = detail(reason);
+    const state = reason === "end_turn" || reason === "stop_sequence" ? "completed"
+      : reason === "refusal" || reason === "model_context_window_exceeded" ? "failed" : "running";
+    assert.equal(d.session.lastState, state, reason);
+    assert.equal(d.events.filter((e) => e.kind === "turn_completed" || e.kind === "turn_failed").length, state === "running" ? 0 : 1);
+    assert.equal(d.session.accountId, null);
+    assert.equal(d.notes, "keep");
+    assert.equal(d.pinned, true);
+  }
+  assert.deepEqual(store.db.prepare("SELECT * FROM events ORDER BY id").all(), raw);
+  assert.equal(store.accounts().bindings.find((b) => b.id === "bad")!.revoked, true);
+  assert.equal(store.sessions(new URLSearchParams({ account: "old" })).total, 0);
+  assert.equal(store.sessions(new URLSearchParams({ account: "unknown" })).total, reasons.length);
+  store.createBinding({ sourceId: "claude", accountId: "valid", from: "2026-10-01", to: "2026-11-01" });
+  assert.equal(detail("max_tokens").session.accountId, "valid");
+  // Re-reading the same refusal with a fixed parser must not add a second terminal fact.
+  store.insert({ ...claude("refusal", "refusal"), id: "correct-failure", kind: "turn_failed" });
+  store.projectDirty();
+  assert.equal(detail("refusal").events.filter((e) => e.kind === "turn_failed").length, 1);
+  assert.equal((await store.recomputeDerived()).skipped, true);
 });

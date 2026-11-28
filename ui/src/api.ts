@@ -200,6 +200,7 @@ export type Overview = {
   };
   recentCompleted?: Session[];
   todayUsage?: Usage;
+  todayUsageUncertain?: boolean;
   todayPlatforms?: { platform: string; total: number }[];
   usageUncertain?: boolean;
   activeEvidence?: { confirmed: number; inferred: number; unknown: number };

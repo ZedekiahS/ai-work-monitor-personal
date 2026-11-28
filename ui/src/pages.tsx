@@ -393,10 +393,10 @@ export function OverviewPage({
               <div className="today-total">
                 {o.error
                   ? "—"
-                  : `${d.usageUncertain ? "至少 " : ""}${compact(d.todayUsage?.total)}`}
+                  : `${d.todayUsageUncertain ? "至少 " : ""}${compact(d.todayUsage?.total)}`}
                 <small> Token</small>
               </div>
-              {d.usageUncertain ? (
+              {d.todayUsageUncertain ? (
                 <p className="muted">部分用量无法完整统计</p>
               ) : null}
               {!o.error && !!d.todayPlatforms?.length && (

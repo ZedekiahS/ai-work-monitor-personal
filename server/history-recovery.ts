@@ -157,7 +157,7 @@ export class HistoryRecovery {
           db.exec("PRAGMA defer_foreign_keys=ON");
           db.exec(`CREATE TABLE IF NOT EXISTS history_recovery_evidence(table_name TEXT NOT NULL,row_key TEXT NOT NULL,row_hash TEXT NOT NULL,source_sha256 TEXT NOT NULL,json TEXT NOT NULL,PRIMARY KEY(table_name,row_key,row_hash));
 CREATE TABLE IF NOT EXISTS history_recovery_inputs(sha256 TEXT PRIMARY KEY,schema_version INTEGER NOT NULL,events INTEGER NOT NULL,sessions INTEGER NOT NULL);`);
-          const replaced = ["accounts", "sources", "annotations", "events", "sessions", "usage_points", "quotas", "tombstones", "pending_projection", "history_recovery_evidence", "history_recovery_inputs", "bindings"];
+          const replaced = ["accounts", "sources", "annotations", "events", "sessions", "usage_points", "usage_uncertainty", "quotas", "tombstones", "pending_projection", "history_recovery_evidence", "history_recovery_inputs", "bindings"];
           // Delete child bindings before their accounts, and restore accounts
           // first; keep FK enforcement on throughout the transaction.
           for (const table of [...replaced].reverse()) db.exec(`DELETE FROM main."${table}"`);
