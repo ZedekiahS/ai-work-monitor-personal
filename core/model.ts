@@ -85,6 +85,8 @@ export interface Session {
   jumpUrl: string | null;
 }
 export interface ParserContext {
+  platform?: "claude-code";
+  claudeParsingVersion?: number;
   deviceId: string;
   environmentId: string;
   sourceId: string;

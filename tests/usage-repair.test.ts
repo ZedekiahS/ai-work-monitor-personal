@@ -83,6 +83,43 @@ test("snapshot-only prior history remains when a later distinct turn has respons
   assert.equal(usageFromEvents(events).usage.total, 240);
   assert.equal(total(events), 240);
 });
+test("a clock rollback across midnight preserves response totals and UTC reporting dates on v5 replay", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aiwm-clock-rollback-"));
+  const store = new Store(dir);
+  try {
+    const firstDay = "2026-10-25", secondDay = "2026-10-26";
+    const records = [
+      event("first-response", 1, "usage_response", 90, 10),
+      event("first-snapshot", 2, "usage_snapshot", 90, 10),
+      event("second-response", 3, "usage_response", 170, 30, "turn2"),
+      event("second-snapshot", 4, "usage_snapshot", 260, 40, "turn2"),
+    ].map((e) => ({
+      ...e,
+      occurredAt: (e.sequence <= 2 ? secondDay : firstDay) + "T00:00:00.000Z",
+    }));
+    for (const e of [...records].reverse()) store.insert(e);
+    store.projectDirty();
+    const expected = { input: 260, cached: 0, output: 40, reasoning: 0, total: 300 };
+    function checkReports() {
+      assert.deepEqual(store.overview().usage, expected);
+      assert.deepEqual(store.usage().days, [
+        { date: firstDay, input: 170, cached: 0, output: 30, reasoning: 0, total: 200 },
+        { date: secondDay, input: 90, cached: 0, output: 10, reasoning: 0, total: 100 },
+      ]);
+    }
+    checkReports();
+    // A v5 database may already have no pending sessions when the new build starts.
+    store.setSetting("derivedProjectionVersion", 5);
+    store.db.exec("UPDATE sessions SET total_tokens=400; DELETE FROM usage_points");
+    assert.equal((await store.recomputeDerived({ backup: false })).skipped, false);
+    checkReports();
+    assert.equal(store.detail("session")!.session.totalTokens, 300);
+    assert.equal((await store.recomputeDerived({ backup: false })).skipped, true);
+  } finally {
+    store.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
 test("partial overlap and later cumulative checkpoint agree across summaries and trend points", () => {
   const events = [
     event("snapshot1", 1, "usage_snapshot", 100, 20),
@@ -174,6 +211,10 @@ test("fork cumulative counters use an evidenced inherited baseline, or expose an
     "child-turn",
   );
   assert.equal(total([meta, inherited, first, second]), 42);
+  // The inherited baseline stays before the child's counters in the log even
+  // when the parent's wall clock is later than both child timestamps.
+  const lateClockBaseline = { ...inherited, occurredAt: "2026-10-27T00:00:00.000Z" };
+  assert.equal(total([second, first, lateClockBaseline, meta]), 42);
   const boundaryOnly = usageFromEvents([meta, first, second]);
   assert.equal(boundaryOnly.usage.total, 12);
   assert.equal(boundaryOnly.uncertain, true);
@@ -492,7 +533,7 @@ test("independent sessions sharing an upstream response ID retain distinct persi
     store.setSetting("derivedProjectionVersion", 2);
     const repaired = await store.recomputeDerived({ backup: false });
     assert.equal(repaired.skipped, false);
-    assert.equal(repaired.version, 5);
+    assert.equal(repaired.version, 6);
     assert.equal(
       store.usage().days.reduce((sum, day) => sum + day.total, 0),
       180,

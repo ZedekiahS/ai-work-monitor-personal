@@ -11,11 +11,12 @@ import { Button, ErrorBox, FormField, Panel } from "./components";
 type Files = Awaited<ReturnType<typeof inspectSourceDirectories>>;
 type LocalReport = (
   | { sourceId: null }
-  | (Files & { sourceId: string; latest: string | null })
+  | (Files & { sourceId: string; latest: string | null; indexedSessions?: number })
 ) & {
+  platform?: "codex" | "claude-code";
   checkedAt: string;
   cli: Awaited<ReturnType<typeof cliPresence>>;
-  hooks: { status: string; lastEvent: string | null };
+  hooks?: { status: string; lastEvent: string | null };
 };
 type Doctor = Awaited<ReturnType<typeof runCodexDoctor>>;
 type Props = {
@@ -25,7 +26,7 @@ type Props = {
   onSourceSettings: (sourceId: string) => void;
 };
 
-function sessionDescription(files: Files["sessions"], archived = false) {
+function sessionDescription(files: Files["sessions"], archived = false, claude = false) {
   switch (files) {
     case "found":
       return "已找到可打开的会话日志文件";
@@ -38,6 +39,7 @@ function sessionDescription(files: Files["sessions"], archived = false) {
     case "missing":
       return archived
         ? "没有归档目录"
+        : claude ? "没有 projects 目录。请在「来源设置」选择 Claude Code 配置目录。"
         : "没有 sessions 目录。请在「来源设置」核对 Codex 历史目录。";
     default:
       return "无法读取。请确认当前 Windows 用户有权访问该目录，再重新检查。";
@@ -97,8 +99,9 @@ function SourceCheck({
     needs_setup: "配置尚未就绪。请在「监控设置」检查增强实时状态配置。",
     awaiting_event:
       "尚未收到事件。请在 Codex 中确认已信任该 Hook，再开始一次任务。",
-    observed: `已收到事件${report?.hooks.lastEvent ? ` · ${date(report.hooks.lastEvent)}` : ""}`,
+    observed: `已收到事件${report?.hooks?.lastEvent ? ` · ${date(report.hooks.lastEvent)}` : ""}`,
   };
+  const claude = report?.platform === "claude-code";
   return (
     <>
       <div className="settings-form">
@@ -137,12 +140,12 @@ function SourceCheck({
                 <>
                   <ResultRow
                     title="会话日志"
-                    value={sessionDescription(report.sessions)}
+                    value={sessionDescription(report.sessions, false, claude)}
                   />
-                  <ResultRow
+                  {!claude && <ResultRow
                     title="已归档会话"
                     value={sessionDescription(report.archived, true)}
-                  />
+                  />}
                 </>
               )}
               <ResultRow
@@ -155,22 +158,29 @@ function SourceCheck({
                       : "暂无该来源的会话记录"
                 }
               />
+              {report.indexedSessions !== undefined &&
+                <ResultRow title="已采集会话" value={String(report.indexedSessions)} />}
             </section>
           )}
           <section aria-label="本机运行环境">
             <h3>本机运行环境</h3>
             <ResultRow
-              title="本机 Codex CLI"
+              title={claude ? "本机 Claude Code CLI" : "本机 Codex CLI"}
               value={
                 report.cli.status === "available"
                   ? `版本 ${report.cli.version}`
-                  : cliMessages[report.cli.status]
+                  : claude ? ({
+                    missing: "未找到 claude 命令。桌面端已有的 Claude Code 日志仍可采集。",
+                    timeout: "读取版本超时，可在终端运行 claude --version。",
+                    unavailable: "无法执行 claude --version，请检查安装路径和权限。",
+                    unrecognized: "无法识别版本，可在终端运行 claude --version。",
+                  })[report.cli.status] : cliMessages[report.cli.status]
               }
             />
-            <ResultRow
+            {report.hooks && <ResultRow
               title="本机 Monitor Hooks"
               value={hookStates[report.hooks.status] || "状态未知"}
-            />
+            />}
           </section>
         </div>
       )}
@@ -280,6 +290,7 @@ function SourcePanel({ sources, initialSourceId, onSourceSettings }: Props) {
   );
   const selectedSource = active.find((source) => source.id === selected);
   return (
+    <>
     <Panel
       title={active.length ? "来源检查" : "本机检查"}
       subtitle={
@@ -287,7 +298,7 @@ function SourcePanel({ sources, initialSourceId, onSourceSettings }: Props) {
           ? undefined
           : selected
             ? "原采集来源已停用或移除。可检查本机 CLI 和 Hooks，或在来源设置中添加目录。"
-            : "尚无启用的采集来源。可检查本机 CLI 和 Hooks，或在来源设置中添加 Codex 历史目录。"
+            : "尚无启用的采集来源。可检查本机 CLI 和 Hooks，或在来源设置中添加 Codex 或 Claude Code 历史目录。"
       }
       action={
         <Button onClick={() => onSourceSettings(selected)} icon="settings">
@@ -330,6 +341,8 @@ function SourcePanel({ sources, initialSourceId, onSourceSettings }: Props) {
         <SourceCheck sourceId={null} />
       )}
     </Panel>
+    {selectedSource?.kind !== "claude-code" && <CodexDoctor />}
+    </>
   );
 }
 
@@ -343,7 +356,6 @@ export function EnvironmentPage(props: Props) {
         )}
       </div>
       <SourcePanel key={props.initialSourceId} {...props} />
-      <CodexDoctor />
     </>
   );
 }

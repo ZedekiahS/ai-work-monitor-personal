@@ -3,7 +3,7 @@ import path from "node:path";
 import os from "node:os";
 import { createHash } from "node:crypto";
 import { DatabaseSync, backup } from "node:sqlite";
-import { Store } from "./store.js";
+import { Store, derivedProjectionVersion } from "./store.js";
 import { hash } from "./model.js";
 
 type Row = Record<string, any>;
@@ -718,7 +718,7 @@ CREATE TABLE IF NOT EXISTS history_recovery_inputs(sha256 TEXT PRIMARY KEY,schem
     // projectDirty consumes its Set; keep the recovery population for reporting.
     projector.dirty = new Set(changedSessions);
     projector.projectDirty();
-    if (currentSchema < 3) projector.setSetting("derivedProjectionVersion", 5);
+    if (currentSchema < 3) projector.setSetting("derivedProjectionVersion", derivedProjectionVersion);
     counts.sessionsRecovered = [...changedSessions].filter((id) => {
       const before = current!
         .prepare("SELECT uncertain FROM sessions WHERE id=?")

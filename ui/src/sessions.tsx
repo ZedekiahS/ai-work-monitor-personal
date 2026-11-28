@@ -726,6 +726,8 @@ export function SessionDetail({
   );
   const visibleEvents = replay === null ? events : events.slice(0, replay + 1);
   const { available: historyAvailable, nextBefore } = historyForDetail(d);
+  const claude = id.startsWith("claude-code:");
+  const sourceSessionId = claude ? id.split(":")[1] : id;
   const safeJump =
     d?.session.jumpUrl &&
     /^codex:\/\/threads\/[a-zA-Z0-9_-]+(?:\?[^\s]*)?$/.test(d.session.jumpUrl)
@@ -794,7 +796,7 @@ export function SessionDetail({
                 <dl className="detail-meta">
                   <div>
                     <dt>会话 ID</dt>
-                    <dd className="mono">{id}</dd>
+                    <dd className="mono">{sourceSessionId}</dd>
                   </div>
                   <div>
                     <dt>轮次</dt>
@@ -824,7 +826,7 @@ export function SessionDetail({
                           className="text-button"
                           onClick={() => onSelect(d.session.parentId!)}
                         >
-                          {shortId(d.session.parentId)} ·{" "}
+                          {shortId(d.session.parentId.replace(/^claude-code:/, ""))} ·{" "}
                           {d.session.relation === "fork" ? "Fork" : "Spawn"}
                         </button>
                       ) : (
@@ -845,7 +847,7 @@ export function SessionDetail({
                 </dl>
               </details>
               <div className="actions">
-                <CopyButton value={id} />
+                <CopyButton value={sourceSessionId} />
                 {safeJump ? (
                   <a className="button" href={safeJump}>
                     <Icon name="arrow" size={16} />
@@ -853,7 +855,7 @@ export function SessionDetail({
                   </a>
                 ) : (
                   <span className="small muted">
-                    可复制会话 ID，在 Codex 中查找
+                    可复制会话 ID，在 {claude ? "Claude Code" : "Codex"} 中查找
                   </span>
                 )}
               </div>
@@ -1047,7 +1049,7 @@ export function SessionDetail({
                   </Button>
                   <div className="danger-zone">
                     <h3>删除监控副本</h3>
-                    <p>仅删除监控记录，Codex 原始记录保留。</p>
+                    <p>仅删除监控记录，原始会话日志保留。</p>
                     <Button
                       icon="trash"
                       variant="danger"
@@ -1065,7 +1067,7 @@ export function SessionDetail({
       {confirm && (
         <ConfirmDialog
           title="删除这个会话的监控副本？"
-          description="删除后不再显示或重新导入此监控记录。Codex 原始记录不受影响。"
+          description="删除后不再显示或重新导入此监控记录。原始会话日志保留。"
           confirm="删除监控副本"
           onConfirm={remove}
           onClose={() => setConfirm(false)}

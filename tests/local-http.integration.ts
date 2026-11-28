@@ -60,6 +60,8 @@ test(
           AIWM_DATA_DIR: path.join(dir, "monitor"),
           CODEX_HOME: source,
           CODEX_CLI_PATH: path.join(dir, "missing-test-cli.exe"),
+          CLAUDE_CONFIG_DIR: path.join(dir, "claude-home"),
+          CLAUDE_CLI_PATH: path.join(dir, "missing-claude-cli.exe"),
           AIWM_QUOTA_DISABLED: "1",
           AIWM_PORT: String(port),
           AIWM_LAUNCH_TOKEN: key,
@@ -116,6 +118,17 @@ test(
       assert.equal(empty.data.sourceId, other.data.id);
       assert.equal(empty.data.latest, null);
       assert.equal(empty.data.sessions, "missing");
+      fs.mkdirSync(path.join(dir, "claude-home", "projects", "local"), { recursive: true });
+      fs.writeFileSync(path.join(dir, "claude-home", "projects", "local", "local.jsonl"), "");
+      const addedClaude = await request("/api/sources", "POST", { kind: "claude-code", path: "" });
+      assert.equal(addedClaude.status, 201);
+      const claude = await check(addedClaude.data.id);
+      assert.equal(claude.data.platform, "claude-code");
+      assert.equal(claude.data.sessions, "found");
+      assert.equal(claude.data.archived, null);
+      assert.equal(claude.data.indexedSessions, 0);
+      assert.equal(claude.data.cli.status, "missing");
+      assert.equal("hooks" in claude.data, false);
       assert.deepEqual((await request("/api/environment/codex-doctor", "POST")).data, { state: "missing" });
       assert.equal((await fetch(base + "/api/overview")).status, 401);
       assert.equal(

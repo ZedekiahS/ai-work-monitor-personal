@@ -43,6 +43,7 @@ export function sourceKind(value: string) {
         native: "本机环境",
         "wsl-cli": "WSL",
         manual: "自定义目录",
+        "claude-code": "Claude Code",
       } as Record<string, string>
     )[value] || value
   );

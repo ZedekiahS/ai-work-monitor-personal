@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { open, opendir } from "node:fs/promises";
 import path from "node:path";
+import { historyDirectories, isTranscript, type Platform } from "../collector/platforms.js";
 
 type DirectoryState = "readable" | "missing" | "unreadable";
 
@@ -21,15 +22,16 @@ async function directoryState(directory: string): Promise<DirectoryState> {
   }
 }
 
-async function sessionFiles(directory: string) {
+async function sessionFiles(directory: string, platform: Platform) {
   let visited = 0;
   let opened = false;
   try {
     const dir = await opendir(directory, { recursive: true });
     opened = true;
     for await (const entry of dir) {
-      if (entry.isFile() && entry.name.endsWith(".jsonl")) {
-        const file = await open(path.join(entry.parentPath, entry.name), "r");
+      const full = path.join(entry.parentPath, entry.name);
+      if (entry.isFile() && isTranscript(platform, path.relative(directory, full))) {
+        const file = await open(full, "r");
         await file.close();
         return "found" as const;
       }
@@ -43,42 +45,41 @@ async function sessionFiles(directory: string) {
   }
 }
 
-export async function inspectSourceDirectories(root: string) {
+export async function inspectSourceDirectories(root: string, platform: Platform = "codex") {
   const directory = await directoryState(root);
   const [sessions, archived] =
     directory === "readable"
       ? await Promise.all(
-          ["sessions", "archived_sessions"].map((name) =>
-            sessionFiles(path.join(root, name)),
+          historyDirectories(platform).map((name) =>
+            sessionFiles(path.join(root, name), platform),
           ),
         )
       : [null, null];
-  return { directory, sessions, archived };
+  return { directory, sessions, archived: archived ?? null };
 }
 
 // npm installs a command shim on Windows. Launch its Node entry point directly.
-function cliCommand(): string[] {
-  const configured = process.env.CODEX_CLI_PATH;
-  if (process.platform !== "win32") return [configured || "codex"];
+function cliCommand(platform: Platform): string[] {
+  const claude = platform === "claude-code";
+  const name = claude ? "claude" : "codex";
+  const configured = claude ? process.env.CLAUDE_CLI_PATH : process.env.CODEX_CLI_PATH;
+  if (process.platform !== "win32") return [configured || name];
   if (configured && !/\.(cmd|ps1)$/i.test(configured)) return [configured];
   const directories = configured
     ? [path.dirname(configured)]
     : (process.env.PATH || "").split(path.delimiter);
   for (const entry of directories.filter(Boolean)) {
     const dir = entry.replace(/^"|"$/g, "");
-    const binary = configured || path.join(dir, "codex.exe");
+    const binary = configured || path.join(dir, name + ".exe");
     if (/\.exe$/i.test(binary) && existsSync(binary)) return [binary];
     const npm = path.join(
       dir,
       "node_modules",
-      "@openai",
-      "codex",
-      "bin",
-      "codex.js",
+      ...(claude ? ["@anthropic-ai", "claude-code", "cli.js"] : ["@openai", "codex", "bin", "codex.js"]),
     );
     if (existsSync(npm)) return [process.execPath, npm];
   }
-  return [configured || "codex.exe"];
+  return [configured || name + ".exe"];
 }
 
 type CliResult = {
@@ -86,9 +87,9 @@ type CliResult = {
   stdout: string;
   stderr: string;
 };
-type RunCli = (args: string[], timeout: number) => Promise<CliResult>;
-const runCli: RunCli = (args, timeout) => {
-  const [command, ...prefix] = cliCommand();
+type RunCli = (args: string[], timeout: number, platform?: Platform) => Promise<CliResult>;
+const runCli: RunCli = (args, timeout, platform = "codex") => {
+  const [command, ...prefix] = cliCommand(platform);
   const env = Object.fromEntries(
     Object.entries(process.env).filter(
       ([key]) => !key.toUpperCase().startsWith("AIWM_"),
@@ -116,8 +117,8 @@ const runCli: RunCli = (args, timeout) => {
   });
 };
 
-export async function cliPresence(run = runCli) {
-  const result = await run(["--version"], 5_000);
+export async function cliPresence(run = runCli, platform: Platform = "codex") {
+  const result = await run(["--version"], 5_000, platform);
   if (result.code === "ENOENT")
     return { status: "missing", version: null } as const;
   if (result.code === "timeout")
@@ -126,7 +127,9 @@ export async function cliPresence(run = runCli) {
     return { status: "unavailable", version: null } as const;
   const version = result.stdout
     .trim()
-    .match(/^codex(?:-cli)?\s+(\d+(?:\.\d+)+(?:[-+][\w.+-]+)?)$/i)?.[1];
+    .match(platform === "claude-code"
+      ? /^(\d+(?:\.\d+)+(?:[-+][\w.+-]+)?)(?:\s+\(Claude Code\))?$/i
+      : /^codex(?:-cli)?\s+(\d+(?:\.\d+)+(?:[-+][\w.+-]+)?)$/i)?.[1];
   if (version) return { status: "available", version } as const;
   return { status: "unrecognized", version: null } as const;
 }

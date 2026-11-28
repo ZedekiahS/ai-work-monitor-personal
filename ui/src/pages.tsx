@@ -383,6 +383,7 @@ type UsageReport = {
     total: number;
   }[];
   models: { model: string; total: number }[];
+  platforms?: { platform: string; total: number }[];
   projects: { project: string; total: number }[];
   quotas: Quota[];
   quotaHistory?: Quota[];
@@ -524,7 +525,7 @@ export function UsagePage({
                         <tr>
                           <th>UTC 日期</th>
                           <th>输入</th>
-                          <th>其中缓存</th>
+                          <th>其中缓存读取</th>
                           <th>输出</th>
                           <th>其中推理</th>
                           <th>合计</th>
@@ -554,6 +555,13 @@ export function UsagePage({
               />
             )}
           </Panel>
+          {!!d.platforms?.length && <Panel title="按平台" subtitle={d.platforms.some(p => p.platform === "claude-code")
+            ? "Claude Code 按日志中的回复计量。输入包含缓存写入和读取，输出包含已报告的推理用量。" : undefined}>
+            <RankList rows={d.platforms.map(p => ({
+              label: p.platform === "claude-code" ? "Claude Code" : p.platform === "codex" ? "Codex" : p.platform,
+              value: p.total,
+            }))} />
+          </Panel>}
           <div className="two-columns">
             <Panel title="按模型">
               <RankList
@@ -576,7 +584,7 @@ export function UsagePage({
             <summary>账号累计用量</summary>
             <Panel
               title="官方账号汇总"
-              subtitle="最近一次账号查询结果，不随日期筛选变化。"
+              subtitle="最近一次 Codex 账号查询结果，不随日期筛选变化。"
             >
               {official ? (
                 <>
@@ -1838,7 +1846,7 @@ function SourceSettings({
   return (
     <Panel
       title="采集范围与目录"
-      subtitle="自动读取本机 Codex，也可添加其他目录。"
+      subtitle="自动读取本机 Codex。可添加 Claude Code 或其他 Codex 历史目录。"
       action={onReturnToTasks && <Button onClick={onReturnToTasks}>返回 Monitor 任务</Button>}
     >
       {sources.error && (
@@ -1896,29 +1904,30 @@ function SourceSettings({
           <FormField label="来源别名">
             <input
               value={label}
-              required
+              required={kind !== "claude-code"}
               maxLength={80}
               onChange={(e) => setLabel(e.target.value)}
-              placeholder="如：WSL 工作环境"
+              placeholder={kind === "claude-code" ? "本机 Claude Code" : "如：WSL 工作环境"}
             />
           </FormField>
           <FormField label="运行环境类型">
             <select value={kind} onChange={(e) => setKind(e.target.value)}>
-              <option value="windows-cli">Windows 原生 CLI</option>
-              <option value="windows-desktop">Windows 桌面端来源</option>
-              <option value="wsl-cli">WSL CLI</option>
-              <option value="manual">其他只读来源</option>
+              <option value="windows-cli">Codex · Windows 原生 CLI</option>
+              <option value="windows-desktop">Codex · Windows 桌面端</option>
+              <option value="wsl-cli">Codex · WSL CLI</option>
+              <option value="manual">Codex · 其他只读目录</option>
+              <option value="claude-code">Claude Code · 桌面端或 CLI</option>
             </select>
           </FormField>
           <FormField
-            label="Codex 数据目录绝对路径"
-            hint="选择包含 Codex 历史记录的目录。"
+            label={kind === "claude-code" ? "Claude Code 配置目录" : "Codex 数据目录绝对路径"}
+            hint={kind === "claude-code" ? "留空使用本机默认位置。自定义路径请选择包含 projects 的目录。" : "选择包含 Codex 历史记录的目录。"}
           >
             <input
               value={path}
-              required
+              required={kind !== "claude-code"}
               onChange={(e) => setPath(e.target.value)}
-              placeholder="C:\\Users\\…\\.codex"
+              placeholder={kind === "claude-code" ? "~/.claude" : "C:\\Users\\…\\.codex"}
             />
           </FormField>
           <Button type="submit" disabled={busy} icon="plus">
@@ -1929,7 +1938,7 @@ function SourceSettings({
       {remove && (
         <ConfirmDialog
           title={`停止扫描“${remove.label}”？`}
-          description="停止此来源后不会再增量读取。已经保存的监控历史继续保留，Codex 原始目录不作修改。"
+          description="停止此来源后，已经保存的监控历史继续保留。"
           confirm="停止此来源"
           onClose={() => setRemove(null)}
           onConfirm={() => deleteSource(remove)}

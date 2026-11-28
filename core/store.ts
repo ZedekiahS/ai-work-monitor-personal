@@ -16,6 +16,7 @@ import {
   Quota,
   hash,
 } from "./model.js";
+export const derivedProjectionVersion = 6;
 export class Store {
   db: DatabaseSync;
   file: string;
@@ -667,11 +668,12 @@ export class Store {
   usage(params = new URLSearchParams()) {
     const rows = this.db
       .prepare(
-        "SELECT u.usage,u.model,s.project,substr(u.occurred_at,1,10) day FROM usage_points u JOIN sessions s ON s.id=u.session_id WHERE u.occurred_at>=? AND u.occurred_at<=?",
+        "SELECT u.usage,u.model,s.project,json_extract(u.event_json,'$.provider') platform,substr(u.occurred_at,1,10) day FROM usage_points u JOIN sessions s ON s.id=u.session_id WHERE u.occurred_at>=? AND u.occurred_at<=?",
       )
       .all(params.get("from") ?? "", params.get("to") ?? "9999") as any[];
     const days = new Map<string, Usage>(),
       models = new Map<string, number>(),
+      platforms = new Map<string, number>(),
       projects = new Map<string, number>();
     for (const r of rows) {
       const u = JSON.parse(r.usage) as Usage;
@@ -679,6 +681,7 @@ export class Store {
       for (const k of Object.keys(day) as (keyof Usage)[]) day[k] += u[k];
       days.set(r.day, day);
       models.set(r.model, (models.get(r.model) ?? 0) + u.total);
+      platforms.set(r.platform, (platforms.get(r.platform) ?? 0) + u.total);
       projects.set(r.project, (projects.get(r.project) ?? 0) + u.total);
     }
     return {
@@ -686,6 +689,7 @@ export class Store {
         .map(([date, u]) => ({ date, ...u }))
         .sort((a, b) => a.date.localeCompare(b.date)),
       models: [...models].map(([model, total]) => ({ model, total })),
+      platforms: [...platforms].map(([platform, total]) => ({ platform, total })),
       projects: [...projects].map(([project, total]) => ({ project, total })),
       quotas: this.quotas(),
       quotaHistory: (
@@ -883,7 +887,7 @@ export class Store {
   }
   /** Caller must pause collection/sync. No raw events or sync identity/queues are reset. */
   async recomputeDerived(options: { backup?: boolean; force?: boolean } = {}) {
-    const version = 5;
+    const version = derivedProjectionVersion;
     if (
       !options.force &&
       this.getSetting("derivedProjectionVersion", 0) >= version
@@ -921,7 +925,7 @@ export class Store {
       this.db
         .prepare("DELETE FROM settings WHERE key='derivedProjectionRepair'")
         .run();
-      this.audit("recompute-derived-v5", String(count));
+      this.audit(`recompute-derived-v${version}`, String(count));
     });
     return { skipped: false, sessions: count, backup: saved, version };
   }

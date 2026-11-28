@@ -13,6 +13,7 @@ import { Store } from "../core/store.js";
 import { receiveDesktopKey } from "../core/credentials.js";
 import { ExportSnapshots } from "../core/pagination.js";
 import { Collector } from "../collector/collector.js";
+import { platformOf } from "../collector/platforms.js";
 import { SyncClient } from "../collector/sync.js";
 import {
   configureHooks,
@@ -602,24 +603,26 @@ const server = http.createServer(async (req, res) => {
           json(res, 404, { error: "此来源已停用或移除，请选择其他来源。" });
           return;
         }
+        const platform = platformOf(source?.kind);
         const [files, cli] = await Promise.all([
-          source ? inspectSourceDirectories(source.path) : null,
-          cliPresence(),
+          source ? inspectSourceDirectories(source.path, platform) : null,
+          cliPresence(undefined, platform),
         ]);
         const session = source && store.db
-          .prepare("SELECT MAX(updated_at) AS latest FROM sessions WHERE source_id=?")
+          .prepare("SELECT MAX(updated_at) AS latest, COUNT(*) AS indexedSessions FROM sessions WHERE source_id=?")
           .get(source.id);
-        const hooks = installationStatus(
+        const hooks = platform === "codex" && installationStatus(
           dataDir,
           store.getSetting<{ hooksEnabled?: boolean }>("preferences", {}).hooksEnabled === true,
           store.getSetting<string | undefined>("lastHookObservedAt", undefined),
         );
         json(res, 200, {
           sourceId: source?.id ?? null,
+          platform,
           checkedAt: new Date().toISOString(),
-          ...(files && { ...files, latest: session?.latest ?? null }),
+          ...(files && { ...files, latest: session?.latest ?? null, indexedSessions: session?.indexedSessions ?? 0 }),
           cli,
-          hooks: { status: hooks.status, lastEvent: hooks.lastEvent },
+          ...(hooks && { hooks: { status: hooks.status, lastEvent: hooks.lastEvent } }),
         });
         return;
       }
@@ -723,6 +726,8 @@ const server = http.createServer(async (req, res) => {
           "activeHubSelectionRevision",
           Math.max(previousSelectionRevision, sync.selectionRevision()) + 1,
         );
+        // The selected backup may contain usage computed by an older build.
+        await store.recomputeDerived({ backup: false });
         store.audit("restore", "remote-auth-cleared");
         resumeMonitorWrites();
         json(res, 200, {
@@ -832,10 +837,14 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       if (p === "/api/sources") {
+        const claude = v.kind === "claude-code";
+        const sourcePath = claude && (v.path === "" || v.path === undefined)
+          ? process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude")
+          : v.path;
         if (
-          typeof v.path !== "string" ||
-          !path.isAbsolute(v.path) ||
-          !fs.statSync(v.path).isDirectory()
+          typeof sourcePath !== "string" ||
+          !path.isAbsolute(sourcePath) ||
+          !fs.statSync(sourcePath, { throwIfNoEntry: false })?.isDirectory()
         )
           throw Error("需要可读的绝对数据目录");
         const configs = collector.configs();
@@ -843,7 +852,7 @@ const server = http.createServer(async (req, res) => {
           configs.some(
             (c) =>
               path.resolve(c.path).toLowerCase() ===
-              path.resolve(v.path).toLowerCase(),
+              path.resolve(sourcePath).toLowerCase(),
           )
         )
           throw Error("此数据目录已存在");
@@ -852,8 +861,8 @@ const server = http.createServer(async (req, res) => {
           ...configs,
           {
             id,
-            path: path.resolve(v.path),
-            label: String(v.label || "额外来源").slice(0, 80),
+            path: path.resolve(sourcePath),
+            label: String(v.label || (claude ? "本机 Claude Code" : "额外来源")).slice(0, 80),
             kind: String(v.kind || "manual"),
             environmentId: randomUUID(),
           },

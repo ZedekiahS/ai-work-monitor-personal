@@ -28,13 +28,13 @@ const toolLinks = [
     id: "monitor",
     title: "AI Monitor",
     icon: "live",
-    description: "查看 Codex 的任务、额度与用量。",
+    description: "查看 Codex 和 Claude Code 的会话与 Token 用量。",
   },
   {
     id: "environment",
     title: "环境检查",
     icon: "environment",
-    description: "检查本机 Codex 和会话采集来源。",
+    description: "检查各平台的日志目录、采集状态和本机 CLI。",
   },
 ] as const;
 const isMonitor = (id: string) =>

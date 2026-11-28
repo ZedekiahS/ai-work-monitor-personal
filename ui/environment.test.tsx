@@ -29,6 +29,23 @@ const report = (id: string, version: string) =>
     hooks: { status: "off" },
   });
 
+test("Claude environment reports the indexed count with an optional CLI and hides Codex-specific actions", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => Response.json({
+    sourceId: "claude", platform: "claude-code", checkedAt: "2026-11-27", latest: null,
+    indexedSessions: 3, directory: "readable", sessions: "found", archived: null,
+    cli: { status: "missing", version: null },
+  }));
+  let r!: ReactTestRenderer;
+  await act(() => { r = create(<EnvironmentPage initialSourceId="claude"
+    sources={[{ ...source("claude"), kind: "claude-code" }]} onSourceSettings={() => {}} />); });
+  t.after(() => act(() => r.unmount()));
+  await act(async () => { await r.root.findAllByType("button").find(b => b.children.includes("检查来源"))!.props.onClick(); });
+  const text = JSON.stringify(r.toJSON());
+  assert.match(text, /已采集会话/);
+  assert.match(text, /桌面端已有的 Claude Code 日志仍可采集/);
+  assert.doesNotMatch(text, /运行 Codex 诊断|本机 Monitor Hooks|已归档会话/);
+});
+
 test("all sources requires an explicit choice when two sources are enabled", async (t) => {
   const checked: string[] = [];
   const settings: string[] = [];

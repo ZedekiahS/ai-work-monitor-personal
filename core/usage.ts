@@ -13,9 +13,11 @@ export interface UsageProjection {
   corrections: number;
 }
 const keys = ["input", "cached", "output", "reasoning"] as const;
-const order = (a: Event, b: Event) =>
-  a.occurredAt.localeCompare(b.occurredAt) ||
+// Counters follow the transcript ordinal (or byte offset). The wall clock can
+// move backwards; keep it for UTC reporting and for breaking sequence ties.
+const transcriptOrder = (a: Event, b: Event) =>
   a.sequence - b.sequence ||
+  a.occurredAt.localeCompare(b.occurredAt) ||
   a.id.localeCompare(b.id);
 function add(a: Usage, b: Usage) {
   for (const k of keys) a[k] += b[k];
@@ -45,12 +47,13 @@ export function reconcileUsage(events: Event[]): UsageProjection {
   let uncertain = events.some((e) => e.data.usageUncertain === true),
     corrections = 0;
   const points: UsagePoint[] = [];
-  const raw = [...events].sort(order);
+  const raw = [...events].sort(transcriptOrder);
   const seen = new Set<string>();
+  const claudeResponses = new Map<string, Event>();
   const sessions = new Map<string, Event[]>();
   const forked = new Set<string>();
   const inheritedCheckpoints = new Map<string, Event[]>();
-  for (const e of raw) {
+  for (let e of raw) {
     const key = JSON.stringify([e.provider, e.sessionId]);
     if (
       e.kind === "session_meta" &&
@@ -77,6 +80,17 @@ export function reconcileUsage(events: Event[]): UsageProjection {
       e.kind === "usage_response" && e.upstreamId
         ? JSON.stringify([e.provider, e.sessionId, "response", e.upstreamId])
         : `event:${e.id}`;
+    // A Claude message can span several content blocks. Prefer final usage,
+    // then the latest revision in transcript order. Keep its first UTC date.
+    if (e.provider === "claude-code" && e.kind === "usage_response" && e.upstreamId) {
+      const current = claudeResponses.get(business);
+      if (current) {
+        if (!current.data.final || e.data.final) current.data = e.data;
+        continue;
+      }
+      e = { ...e };
+      claudeResponses.set(business, e);
+    }
     if (seen.has(business)) continue;
     seen.add(business);
     const group = sessions.get(key) || [];
@@ -89,7 +103,7 @@ export function reconcileUsage(events: Event[]): UsageProjection {
     const inheritedBaseline = firstCheckpoint
       ? inheritedCheckpoints
           .get(sessionKey)
-          ?.filter((e) => order(e, firstCheckpoint) < 0)
+          ?.filter((e) => transcriptOrder(e, firstCheckpoint) < 0)
           .at(-1)
       : undefined;
     let previous = inheritedBaseline
@@ -231,7 +245,10 @@ export function reconcileUsage(events: Event[]): UsageProjection {
       }
     }
   }
-  points.sort((a, b) => order(a.event, b.event) || a.id.localeCompare(b.id));
+  points.sort((a, b) =>
+    a.event.occurredAt.localeCompare(b.event.occurredAt) ||
+    transcriptOrder(a.event, b.event) || a.id.localeCompare(b.id),
+  );
   const usage = zeroUsage();
   for (const point of points) add(usage, point.usage);
   return { usage, points, uncertain, corrections };
