@@ -60,6 +60,7 @@ try {
         ![
           "sessions",
           "usage_points",
+          "usage_uncertainty",
           "pending_projection",
           "settings",
           "audit",
@@ -98,6 +99,7 @@ try {
   const firstProjection = [
     digest("SELECT * FROM sessions ORDER BY id"),
     digest("SELECT * FROM usage_points ORDER BY id"),
+    digest("SELECT * FROM usage_uncertainty ORDER BY session_id,provider,occurred_at"),
   ];
   await store.recomputeDerived({ backup: false, force: true });
   const second = store.overview().usage;
@@ -126,6 +128,7 @@ try {
         JSON.stringify([
           digest("SELECT * FROM sessions ORDER BY id"),
           digest("SELECT * FROM usage_points ORDER BY id"),
+          digest("SELECT * FROM usage_uncertainty ORDER BY session_id,provider,occurred_at"),
         ]) && JSON.stringify(first) === JSON.stringify(second),
     protectedStateUnchanged:
       JSON.stringify(frozen) === JSON.stringify(protectedState()),

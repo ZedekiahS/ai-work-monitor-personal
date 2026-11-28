@@ -3,7 +3,7 @@ import path from "node:path";
 import os from "node:os";
 import { createHash } from "node:crypto";
 import { DatabaseSync, backup } from "node:sqlite";
-import { Store } from "./store.js";
+import { Store, derivedProjectionVersion, resolvedBindingsSql } from "./store.js";
 import { hash } from "./model.js";
 
 type Row = Record<string, any>;
@@ -291,6 +291,8 @@ function assertAccountAttribution(
 ) {
   const before = Object.create(Store.prototype) as Store,
     after = Object.create(Store.prototype) as Store;
+  // Older input snapshots predate the view. TEMP leaves the read-only snapshot intact.
+  current.exec(`CREATE TEMP VIEW IF NOT EXISTS resolved_bindings AS ${resolvedBindingsSql}`);
   before.db = current;
   after.db = merged;
   for (const row of rows(current, "sessions")) {
@@ -308,7 +310,7 @@ function assertAccountAttribution(
     (
       db
         .prepare(
-          "SELECT account_id FROM bindings WHERE source_id=? AND revoked=0 AND evidence='manual' AND from_at<=? AND to_at>? ORDER BY from_at DESC LIMIT 1",
+          "SELECT account_id FROM resolved_bindings WHERE source_id=? AND revoked=0 AND evidence='manual' AND from_at<=? AND to_at>? ORDER BY from_at DESC LIMIT 1",
         )
         .get(source, at, at) as Row | undefined
     )?.account_id ?? null;
@@ -515,6 +517,7 @@ CREATE TABLE IF NOT EXISTS history_recovery_inputs(sha256 TEXT PRIMARY KEY,schem
           "events",
           "sessions",
           "usage_points",
+          "usage_uncertainty",
           "annotations",
           "pending_projection",
         ]) {
@@ -576,7 +579,10 @@ CREATE TABLE IF NOT EXISTS history_recovery_inputs(sha256 TEXT PRIMARY KEY,schem
             if (canonical(existing) !== canonical(row))
               throw Error("history-recovery-conflicting-" + table);
           } else {
-            if (table === "bindings" && row.revoked === 0) {
+            insertRaw(table, row);
+            if (table === "bindings" && merged.prepare(
+              "SELECT 1 FROM resolved_bindings WHERE id=? AND revoked=0",
+            ).get(row.id)) {
               if (
                 currentBindings.some(
                   (b) => b.revoked === 1 && overlapsBinding(row, b),
@@ -584,9 +590,8 @@ CREATE TABLE IF NOT EXISTS history_recovery_inputs(sha256 TEXT PRIMARY KEY,schem
               )
                 throw Error("history-recovery-binding-revocation-conflict");
               if (
-                rows(merged, "bindings").some(
+                (merged.prepare("SELECT * FROM resolved_bindings WHERE revoked=0").all() as Row[]).some(
                   (b) =>
-                    b.revoked === 0 &&
                     b.account_id !== row.account_id &&
                     overlapsBinding(row, b),
                 )
@@ -603,7 +608,6 @@ CREATE TABLE IF NOT EXISTS history_recovery_inputs(sha256 TEXT PRIMARY KEY,schem
               )
                 throw Error("history-recovery-conflicting-annotations");
             }
-            insertRaw(table, row);
             counts[counter]++;
           }
         }
@@ -710,7 +714,7 @@ CREATE TABLE IF NOT EXISTS history_recovery_inputs(sha256 TEXT PRIMARY KEY,schem
       merged.exec("ROLLBACK");
       throw e;
     }
-    if (currentSchema < 3)
+    if (currentSchema < 3 || !tableExists(current, "usage_uncertainty"))
       for (const row of merged
         .prepare("SELECT DISTINCT session_id FROM events")
         .all() as Row[])
@@ -718,7 +722,7 @@ CREATE TABLE IF NOT EXISTS history_recovery_inputs(sha256 TEXT PRIMARY KEY,schem
     // projectDirty consumes its Set; keep the recovery population for reporting.
     projector.dirty = new Set(changedSessions);
     projector.projectDirty();
-    if (currentSchema < 3) projector.setSetting("derivedProjectionVersion", 5);
+    if (currentSchema < 3) projector.setSetting("derivedProjectionVersion", derivedProjectionVersion);
     counts.sessionsRecovered = [...changedSessions].filter((id) => {
       const before = current!
         .prepare("SELECT uncertain FROM sessions WHERE id=?")

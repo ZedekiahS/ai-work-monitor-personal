@@ -3014,3 +3014,40 @@ summary {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+.quota-platforms {
+  display: grid;
+  gap: 10px;
+  padding: 0 24px 22px;
+}
+.quota-platform {
+  border: 1px solid #30433f;
+  border-radius: 9px;
+}
+.quota-platform > summary {
+  cursor: pointer;
+  display: grid;
+  grid-template-columns: minmax(110px, 160px) auto 1fr;
+  align-items: baseline;
+  column-gap: 14px;
+  padding: 14px 18px 12px;
+  list-style-position: outside;
+}
+.quota-platform > summary .quota-platform-value {
+  font-size: 22px;
+  color: var(--mint);
+}
+.quota-platform > summary .meter {
+  grid-column: 1 / -1;
+  margin: 10px 0 0;
+}
+.quota-platform[open] > summary {
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 14px;
+}
+.quota-platform > .quota-grid,
+.quota-platform > .inline-details {
+  padding: 0 18px 16px;
+}
+.quota-platform > .compact-empty {
+  padding: 4px 18px 16px;
+}

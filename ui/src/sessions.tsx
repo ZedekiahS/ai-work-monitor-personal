@@ -6,6 +6,8 @@ import {
   sessionForView,
   historyForDetail,
   accountName,
+  platformName,
+  sessionPlatform,
 } from "./observation";
 import {
   api,
@@ -40,6 +42,7 @@ import {
 
 export type Filters = {
   q: string;
+  platform: string;
   status: string;
   model: string;
   project: string;
@@ -50,6 +53,7 @@ export type Filters = {
 };
 export const emptyFilters: Filters = {
   q: "",
+  platform: "",
   status: "",
   model: "",
   project: "",
@@ -94,6 +98,15 @@ export function SessionFilters({
             onChange={(e) => set("q", e.target.value)}
           />
         </label>
+        <select
+          aria-label="平台筛选"
+          value={filters.platform}
+          onChange={(e) => set("platform", e.target.value)}
+        >
+          <option value="">全部平台</option>
+          <option value="codex">Codex</option>
+          <option value="claude-code">Claude Code</option>
+        </select>
         <select
           aria-label="状态筛选"
           value={filters.status}
@@ -145,6 +158,9 @@ export function SessionFilters({
               onChange={(e) => set("source", e.target.value)}
             >
               <option value="">全部设备 / 来源</option>
+              {filters.source && !sources.some((s) => s.id === filters.source) && (
+                <option value={filters.source} disabled>原筛选来源</option>
+              )}
               {sources.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.label}
@@ -226,7 +242,7 @@ export function SessionTable({
                       {s.relation === "fork" ? "分支" : "子 Agent"} ·{" "}
                     </span>
                   ) : null}
-                  {s.metadataOnly ? "" : ""}
+                  {platformName(sessionPlatform(s))} ·{" "}
                   {s.project || "项目未识别"} ·{" "}
                   {accounts?.accounts.find((a) => a.id === s.accountId)
                     ?.label || accountName(s.accountId)}
@@ -344,6 +360,7 @@ export function AgentTree({
               <StateBadge session={s} />
             </span>
             <span className="subline">
+              {platformName(sessionPlatform(s))} ·{" "}
               {s.relation === "fork"
                 ? "分支 · "
                 : depth
@@ -375,17 +392,21 @@ export function AgentTree({
 
 export function SessionBrowser({
   live,
+  visible,
   revision,
   onSelect,
   accounts,
   sources,
   notify,
+  onCheckSource,
 }: {
   live: boolean;
+  visible: boolean;
+  onCheckSource: (id: string) => void;
   revision: number;
   onSelect: (id: string) => void;
   accounts: Accounts | null;
-  sources: Source[];
+  sources: Source[] | undefined;
   notify: (text: string, error?: boolean) => void;
 }) {
   const [filters, setFilters] = useState<Filters>(emptyFilters),
@@ -395,12 +416,12 @@ export function SessionBrowser({
     [activeOnly, setActiveOnly] = useState(false);
   const query = filterQuery(filters);
   useEffect(() => {
-    if (!paused) setFrozen(revision);
-  }, [revision, paused]);
+    if (visible && (!live || !paused)) setFrozen(revision);
+  }, [revision, live, paused, visible]);
   useEffect(() => setPage(1), [query, live]);
   const history = useResource<List>(
     live ? null : `/api/sessions?${query}&page=${page}&pageSize=30`,
-    live ? frozenRevision : revision,
+    frozenRevision,
   );
   const current = useResource<Overview>(
     live ? "/api/overview" : null,
@@ -411,6 +432,7 @@ export function SessionBrowser({
       `${s.title} ${s.id} ${s.project}`
         .toLowerCase()
         .includes(filters.q.toLowerCase())) &&
+    (!filters.platform || sessionPlatform(s) === filters.platform) &&
     (!filters.status || s.state === filters.status) &&
     (!filters.model || s.model.includes(filters.model)) &&
     (!filters.project || s.project.includes(filters.project)) &&
@@ -444,6 +466,7 @@ export function SessionBrowser({
       )
     : sessions;
   const [exporting, setExporting] = useState(false);
+  const filteredSource = sources?.find((s) => s.id === filters.source);
   const exportFile = async (format: "json" | "csv") => {
     setExporting(true);
     try {
@@ -514,14 +537,24 @@ export function SessionBrowser({
           filters={filters}
           onChange={setFilters}
           accounts={accounts}
-          sources={sources}
+          sources={sources ?? []}
         />
+        {filters.source && sources && (!filteredSource || filteredSource.collectionEnabled === false) && (
+          <p className="notice warning" role="status">
+            {filteredSource
+              ? `“${filteredSource.label}”已停止采集。当前筛选显示该来源保留的任务记录。`
+              : "当前筛选的来源已移除，可在更多筛选中更换来源。"}
+          </p>
+        )}
         <div className="list-summary">
           <span>
             {result.data
               ? `共 ${number(result.data.total)} 个匹配会话`
               : "正在查询"}
           </span>
+          <Button icon="environment" onClick={() => onCheckSource(filters.source)}>
+            {filters.source ? "检查当前来源" : "检查来源"}
+          </Button>
           {live && (
             <label className="check">
               <input
@@ -708,6 +741,8 @@ export function SessionDetail({
   );
   const visibleEvents = replay === null ? events : events.slice(0, replay + 1);
   const { available: historyAvailable, nextBefore } = historyForDetail(d);
+  const claude = id.startsWith("claude-code:");
+  const sourceSessionId = claude ? id.split(":")[1] : id;
   const safeJump =
     d?.session.jumpUrl &&
     /^codex:\/\/threads\/[a-zA-Z0-9_-]+(?:\?[^\s]*)?$/.test(d.session.jumpUrl)
@@ -776,7 +811,7 @@ export function SessionDetail({
                 <dl className="detail-meta">
                   <div>
                     <dt>会话 ID</dt>
-                    <dd className="mono">{id}</dd>
+                    <dd className="mono">{sourceSessionId}</dd>
                   </div>
                   <div>
                     <dt>轮次</dt>
@@ -806,7 +841,7 @@ export function SessionDetail({
                           className="text-button"
                           onClick={() => onSelect(d.session.parentId!)}
                         >
-                          {shortId(d.session.parentId)} ·{" "}
+                          {shortId(d.session.parentId.replace(/^claude-code:/, ""))} ·{" "}
                           {d.session.relation === "fork" ? "Fork" : "Spawn"}
                         </button>
                       ) : (
@@ -827,7 +862,7 @@ export function SessionDetail({
                 </dl>
               </details>
               <div className="actions">
-                <CopyButton value={id} />
+                <CopyButton value={sourceSessionId} />
                 {safeJump ? (
                   <a className="button" href={safeJump}>
                     <Icon name="arrow" size={16} />
@@ -835,7 +870,7 @@ export function SessionDetail({
                   </a>
                 ) : (
                   <span className="small muted">
-                    可复制会话 ID，在 Codex 中查找
+                    可复制会话 ID，在 {claude ? "Claude Code" : "Codex"} 中查找
                   </span>
                 )}
               </div>
@@ -1029,7 +1064,7 @@ export function SessionDetail({
                   </Button>
                   <div className="danger-zone">
                     <h3>删除监控副本</h3>
-                    <p>仅删除监控记录，Codex 原始记录保留。</p>
+                    <p>仅删除监控记录，原始会话日志保留。</p>
                     <Button
                       icon="trash"
                       variant="danger"
@@ -1047,7 +1082,7 @@ export function SessionDetail({
       {confirm && (
         <ConfirmDialog
           title="删除这个会话的监控副本？"
-          description="删除后不再显示或重新导入此监控记录。Codex 原始记录不受影响。"
+          description="删除后不再显示或重新导入此监控记录。原始会话日志保留。"
           confirm="删除监控副本"
           onConfirm={remove}
           onClose={() => setConfirm(false)}

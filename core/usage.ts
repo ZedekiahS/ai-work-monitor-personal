@@ -10,12 +10,15 @@ export interface UsageProjection {
   usage: Usage;
   points: UsagePoint[];
   uncertain: boolean;
+  uncertainEvents: Set<Event>;
   corrections: number;
 }
 const keys = ["input", "cached", "output", "reasoning"] as const;
-const order = (a: Event, b: Event) =>
-  a.occurredAt.localeCompare(b.occurredAt) ||
+// Counters follow the transcript ordinal (or byte offset). The wall clock can
+// move backwards; keep it for UTC reporting and for breaking sequence ties.
+const transcriptOrder = (a: Event, b: Event) =>
   a.sequence - b.sequence ||
+  a.occurredAt.localeCompare(b.occurredAt) ||
   a.id.localeCompare(b.id);
 function add(a: Usage, b: Usage) {
   for (const k of keys) a[k] += b[k];
@@ -42,15 +45,16 @@ type Node = { event: Event; usage: Usage; snapshot: boolean; id: string };
  * checkpoint remain additive; checkpoint-only history is retained.
  */
 export function reconcileUsage(events: Event[]): UsageProjection {
-  let uncertain = events.some((e) => e.data.usageUncertain === true),
-    corrections = 0;
+  const uncertainEvents = new Set(events.filter((e) => e.data.usageUncertain === true));
+  let corrections = 0;
   const points: UsagePoint[] = [];
-  const raw = [...events].sort(order);
+  const raw = [...events].sort(transcriptOrder);
   const seen = new Set<string>();
+  const claudeResponses = new Map<string, Event>();
   const sessions = new Map<string, Event[]>();
   const forked = new Set<string>();
   const inheritedCheckpoints = new Map<string, Event[]>();
-  for (const e of raw) {
+  for (let e of raw) {
     const key = JSON.stringify([e.provider, e.sessionId]);
     if (
       e.kind === "session_meta" &&
@@ -77,6 +81,17 @@ export function reconcileUsage(events: Event[]): UsageProjection {
       e.kind === "usage_response" && e.upstreamId
         ? JSON.stringify([e.provider, e.sessionId, "response", e.upstreamId])
         : `event:${e.id}`;
+    // A Claude message can span several content blocks. Prefer final usage,
+    // then the latest revision in transcript order. Keep its first UTC date.
+    if (e.provider === "claude-code" && e.kind === "usage_response" && e.upstreamId) {
+      const current = claudeResponses.get(business);
+      if (current) {
+        if (!current.data.final || e.data.final) current.data = e.data;
+        continue;
+      }
+      e = { ...e };
+      claudeResponses.set(business, e);
+    }
     if (seen.has(business)) continue;
     seen.add(business);
     const group = sessions.get(key) || [];
@@ -89,7 +104,7 @@ export function reconcileUsage(events: Event[]): UsageProjection {
     const inheritedBaseline = firstCheckpoint
       ? inheritedCheckpoints
           .get(sessionKey)
-          ?.filter((e) => order(e, firstCheckpoint) < 0)
+          ?.filter((e) => transcriptOrder(e, firstCheckpoint) < 0)
           .at(-1)
       : undefined;
     let previous = inheritedBaseline
@@ -116,14 +131,14 @@ export function reconcileUsage(events: Event[]): UsageProjection {
           // A fork's first owned cumulative counter may include its parent's
           // history. Without a retained inherited checkpoint, only subsequent
           // increments (and direct child response records) are attributable.
-          uncertain = true;
+          uncertainEvents.add(e);
           unknownForkBaseline = false;
           d = zeroUsage();
         } else if (u.input < previous.input || u.output < previous.output) {
           // A lower cumulative counter can be a reset or a correction. Its new
           // baseline is unknown, so do not invent the missing reset-period sum.
           corrections++;
-          uncertain = true;
+          uncertainEvents.add(e);
           segments.push([]);
           d = zeroUsage();
         } else d = difference(u, previous);
@@ -191,7 +206,7 @@ export function reconcileUsage(events: Event[]): UsageProjection {
         const direct = component.filter((n) => !n.snapshot),
           cumulative = component.filter((n) => n.snapshot);
         const mixed = direct.length > 0 && cumulative.length > 0;
-        if (mixed) uncertain = true;
+        if (mixed) for (const n of component) uncertainEvents.add(n.event);
         const responseTotal = zeroUsage(),
           snapshotTotal = zeroUsage();
         for (const n of direct) add(responseTotal, n.usage);
@@ -231,8 +246,11 @@ export function reconcileUsage(events: Event[]): UsageProjection {
       }
     }
   }
-  points.sort((a, b) => order(a.event, b.event) || a.id.localeCompare(b.id));
+  points.sort((a, b) =>
+    a.event.occurredAt.localeCompare(b.event.occurredAt) ||
+    transcriptOrder(a.event, b.event) || a.id.localeCompare(b.id),
+  );
   const usage = zeroUsage();
   for (const point of points) add(usage, point.usage);
-  return { usage, points, uncertain, corrections };
+  return { usage, points, uncertain: uncertainEvents.size > 0, uncertainEvents, corrections };
 }

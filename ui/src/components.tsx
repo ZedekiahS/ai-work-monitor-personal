@@ -1,5 +1,10 @@
 import React from "react";
-import { quotaWindow, quotaRemaining } from "./observation";
+import {
+  platformName,
+  quotaPlatform,
+  quotaWindow,
+  quotaRemaining,
+} from "./observation";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import {
   date,
@@ -14,6 +19,20 @@ import {
 } from "./api";
 
 const paths: Record<string, ReactNode> = {
+  tools: (
+    <>
+      <rect x="3" y="3" width="7" height="7" rx="1.5" />
+      <rect x="14" y="3" width="7" height="7" rx="1.5" />
+      <rect x="3" y="14" width="7" height="7" rx="1.5" />
+      <rect x="14" y="14" width="7" height="7" rx="1.5" />
+    </>
+  ),
+  environment: (
+    <>
+      <path d="M4 4h2m4 0h2v5a4 4 0 0 1-8 0V4Zm4 9v2a5 5 0 0 0 10 0v-2" />
+      <circle cx="18" cy="10" r="2.5" />
+    </>
+  ),
   overview: (
     <>
       <path d="M3 11l9-8 9 8" />
@@ -234,7 +253,9 @@ export function StateBadge({
   const terminal = ["completed", "failed", "cancelled"].includes(session.state);
   const fresh = terminal || session.freshness === "fresh";
   const inferred = session.evidence === "inferred";
-  const label = stateNames[session.state] || session.state;
+  const label = !fresh && session.state === "unknown" && session.lastState !== "unknown"
+    ? `待确认 · 上次：${stateNames[session.lastState] || session.lastState}`
+    : stateNames[session.state] || session.state;
   return (
     <span
       className={`badge state-${session.state} ${!fresh ? "muted" : ""}`}
@@ -310,7 +331,9 @@ export function QuotaCard({
     <article className={`quota-card ${compactView ? "quota-compact" : ""}`}>
       <div className="between">
         <strong className="quota-account" title={label}>
-          {unbound ? "Codex · 账号待确认" : label || "未命名账号"}
+          {unbound
+            ? `${platformName(quotaPlatform(quota))} · 账号待确认`
+            : label || "未命名账号"}
         </strong>
         {(expired || quota.freshness !== "fresh") && (
           <Freshness value={expired ? "stale" : quota.freshness} />

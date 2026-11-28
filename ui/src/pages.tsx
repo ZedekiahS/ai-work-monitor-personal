@@ -1,16 +1,24 @@
 import { QuotaSources } from "./quota-source";
 import {
   sessionForView,
+  needsAttention,
   quotaWindow,
   quotasForOverview,
   quotaRemaining,
   accountName,
   sourceHealth,
   sourceKind,
+  platformName,
+  quotaPlatform,
+  sessionPlatform,
+  type Platform,
 } from "./observation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { PreferenceControls } from "./preference-controls";
+import { changedPreferences, guardPreferencePatch, preferencePatch, preferencesOf, previewPreferences } from "./preferences";
 import {
   api,
+  ApiError,
   compact,
   relativeTime,
   date,
@@ -45,6 +53,7 @@ import {
 } from "./components";
 import { AgentTree } from "./sessions";
 import { PersonalSyncPage, SyncStatus } from "./sync";
+import { desktopBridge } from "./desktop";
 
 type PageProps = {
   revision: number;
@@ -66,13 +75,33 @@ export function OverviewPage({
   const o = useResource<Overview>("/api/overview", revision);
   const [refreshing, setRefreshing] = useState(false);
   const d = o.data;
-  const quotaOverview = quotasForOverview(d?.quotas || []);
+  const activeKinds = (d?.sources || [])
+    .filter((s) => s.collectionEnabled !== false)
+    .map((s) => (s.kind === "claude-code" ? "claude-code" : "codex"));
+  const quotaPlatforms = [
+    ...new Set<Platform>([
+      ...(d?.quotas || []).map(quotaPlatform),
+      ...activeKinds,
+    ]),
+  ]
+    .map((platform) => {
+      const { current, other } = quotasForOverview(
+        (d?.quotas || []).filter((q) => quotaPlatform(q) === platform),
+      );
+      // Every valid window counts, so a later observation never hides a lower one.
+      const tightest = [...current, ...other]
+        .map((quota) => ({ quota, left: quotaRemaining(quota, !!o.error) }))
+        .filter((x): x is { quota: Quota; left: number } => x.left !== null)
+        .sort((a, b) => a.left - b.left)[0];
+      return { platform, current, other, tightest };
+    })
+    .sort(
+      (a, b) => (a.tightest?.left ?? 101) - (b.tightest?.left ?? 101),
+    );
   const activity = (d?.activity?.items || []).map((s) =>
     sessionForView(s, !!o.error),
   );
-  const pending = activity.filter((s) =>
-    ["waiting_user", "waiting_approval", "failed"].includes(s.state),
-  );
+  const pending = activity.filter(needsAttention);
   const running = activity.filter((s) => s.state === "running");
   const runningIds = new Set(running.map((s) => s.id));
   for (const s of running) {
@@ -98,6 +127,8 @@ export function OverviewPage({
         (s.health !== "scanning" &&
           (!s.lastScanAt || Date.now() - Date.parse(s.lastScanAt) > 120000)),
     ) || [];
+  const checkSources = () => onNavigate(issues.length === 1
+    ? `environment?source=${encodeURIComponent(issues[0].id)}` : "environment");
   const refreshQuota = async () => {
     setRefreshing(true);
     try {
@@ -129,9 +160,10 @@ export function OverviewPage({
         <div>
           <h1>总览</h1>
         </div>
+        {desktopBridge() && <Button onClick={() => desktopBridge()!.widget("show").catch(() => notify("浮窗未能打开，请重试。", true))}>用量浮窗</Button>}
         <button
           className={`collector-summary ${issues.length || o.error ? "amber" : ""}`}
-          onClick={() => onNavigate("settings")}
+          onClick={issues.length ? checkSources : () => onNavigate("settings?section=sources")}
         >
           <Icon
             name={
@@ -180,7 +212,7 @@ export function OverviewPage({
                   )
                   .join("；")}
               </span>
-              <Button onClick={() => onNavigate("settings")}>检查来源</Button>
+              <Button onClick={checkSources}>检查来源</Button>
             </div>
           )}
           <SyncStatus
@@ -189,43 +221,74 @@ export function OverviewPage({
           />
           <Panel
             title="当前额度"
+            subtitle="每个 AI 显示剩余最少的窗口，点开查看全部窗口和账号。"
             action={
               <Button
                 icon="refresh"
                 disabled={refreshing}
                 onClick={refreshQuota}
               >
-                {refreshing ? "查询中…" : "刷新"}
+                {refreshing ? "查询中…" : "刷新 Codex"}
               </Button>
             }
           >
-            {d.quotas.length ? (
-              <>
-                {quotaOverview.current.length ? (
-                  quotaCards(quotaOverview.current)
-                ) : (
-                  <div className="compact-empty">额度已过期，请刷新。</div>
-                )}
-                {quotaOverview.other.length > 0 && (
-                  <details className="inline-details">
-                    <summary>
-                      更多额度记录（{quotaOverview.other.length}）
-                    </summary>
-                    {quotaCards(quotaOverview.other)}
-                  </details>
-                )}
-              </>
-            ) : (
-              <div className="compact-empty">
-                暂无额度数据，请先刷新。{" "}
-                <button
-                  className="text-button"
-                  onClick={() => onNavigate("accounts")}
-                >
-                  查看账号
-                </button>
-              </div>
-            )}
+            <div className="quota-platforms">
+              {quotaPlatforms.map((p) => (
+                <details className="quota-platform" key={p.platform}>
+                  <summary>
+                    <strong>{platformName(p.platform)}</strong>
+                    <span className="quota-platform-value">
+                      {p.tightest
+                        ? `${Math.round(p.tightest.left * 10) / 10}%`
+                        : "未知"}
+                    </span>
+                    <small className="muted">
+                      {p.tightest
+                        ? `剩余 · ${quotaWindow(p.tightest.quota.window)}${p.tightest.quota.resetsAt ? ` · ${relativeTime(p.tightest.quota.resetsAt)} 重置` : ""}`
+                        : p.other.length
+                          ? "额度已过期，点开查看最近记录"
+                          : p.platform === "claude-code"
+                            ? "暂无额度数据"
+                            : "暂无额度数据，请刷新"}
+                    </small>
+                    {p.tightest && (
+                      <div className="meter" aria-hidden="true">
+                        <span
+                          style={{
+                            width: `${Math.max(0, Math.min(100, p.tightest.left))}%`,
+                          }}
+                        />
+                      </div>
+                    )}
+                  </summary>
+                  {p.current.length ? (
+                    quotaCards(p.current)
+                  ) : (
+                    <div className="compact-empty">
+                      {p.platform === "claude-code"
+                        ? "本机暂时读不到 Claude Code 的额度。"
+                        : p.other.length
+                          ? "额度已过期，请刷新。"
+                          : "暂无额度数据，请刷新。"}
+                      {p.platform === "codex" && (
+                        <button
+                          className="text-button"
+                          onClick={() => onNavigate("accounts")}
+                        >
+                          查看账号
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  {p.other.length > 0 && (
+                    <details className="inline-details">
+                      <summary>更多额度记录（{p.other.length}）</summary>
+                      {quotaCards(p.other)}
+                    </details>
+                  )}
+                </details>
+              ))}
+            </div>
           </Panel>
           <div className="overview-activity">
             <Panel
@@ -330,12 +393,15 @@ export function OverviewPage({
               <div className="today-total">
                 {o.error
                   ? "—"
-                  : `${d.usageUncertain ? "至少 " : ""}${compact(d.todayUsage?.total)}`}
+                  : `${d.todayUsageUncertain ? "至少 " : ""}${compact(d.todayUsage?.total)}`}
                 <small> Token</small>
               </div>
-              {d.usageUncertain ? (
+              {d.todayUsageUncertain ? (
                 <p className="muted">部分用量无法完整统计</p>
               ) : null}
+              {!o.error && !!d.todayPlatforms?.length && (
+                <RankList rows={platformRows(d.todayPlatforms)} />
+              )}
             </Panel>
           </div>
         </>
@@ -357,6 +423,7 @@ function TaskRow({
           {session.title || `任务 ${shortId(session.id)}`}
         </strong>
         <small>
+          {platformName(sessionPlatform(session))} ·{" "}
           {session.relation === "spawn" ? "子任务" : "主任务"} ·{" "}
           {relativeTime(session.updatedAt)}
         </small>
@@ -377,6 +444,7 @@ type UsageReport = {
     total: number;
   }[];
   models: { model: string; total: number }[];
+  platforms?: { platform: string; total: number }[];
   projects: { project: string; total: number }[];
   quotas: Quota[];
   quotaHistory?: Quota[];
@@ -399,7 +467,8 @@ export function UsagePage({
 }) {
   const [days, setDays] = useState(30),
     [from, setFrom] = useState(""),
-    [to, setTo] = useState("");
+    [to, setTo] = useState(""),
+    [platform, setPlatform] = useState("");
   const start = from
     ? new Date(from).toISOString()
     : new Date(new Date().setDate(new Date().getDate() - days))
@@ -408,6 +477,7 @@ export function UsagePage({
   const q = new URLSearchParams({
     from: start,
     ...(to ? { to: new Date(to + "T23:59:59.999Z").toISOString() } : {}),
+    ...(platform ? { platform } : {}),
   });
   const r = useResource<UsageReport>(`/api/usage?${q}`, revision),
     d = r.data;
@@ -439,6 +509,15 @@ export function UsagePage({
         </div>
       </div>
       <div className="filter-line section-gap">
+        <select
+          aria-label="平台筛选"
+          value={platform}
+          onChange={(e) => setPlatform(e.target.value)}
+        >
+          <option value="">全部平台</option>
+          <option value="codex">Codex</option>
+          <option value="claude-code">Claude Code</option>
+        </select>
         <label className="inline-field">
           自
           <input
@@ -518,7 +597,7 @@ export function UsagePage({
                         <tr>
                           <th>UTC 日期</th>
                           <th>输入</th>
-                          <th>其中缓存</th>
+                          <th>其中缓存读取</th>
                           <th>输出</th>
                           <th>其中推理</th>
                           <th>合计</th>
@@ -548,6 +627,10 @@ export function UsagePage({
               />
             )}
           </Panel>
+          {!!d.platforms?.length && <Panel title="按平台" subtitle={d.platforms.some(p => p.platform === "claude-code")
+            ? "Claude Code 按日志中的回复计量。输入包含缓存写入和读取，输出包含已报告的推理用量。" : undefined}>
+            <RankList rows={platformRows(d.platforms)} />
+          </Panel>}
           <div className="two-columns">
             <Panel title="按模型">
               <RankList
@@ -570,7 +653,7 @@ export function UsagePage({
             <summary>账号累计用量</summary>
             <Panel
               title="官方账号汇总"
-              subtitle="最近一次账号查询结果，不随日期筛选变化。"
+              subtitle="最近一次 Codex 账号查询结果，不随日期和平台筛选变化。"
             >
               {official ? (
                 <>
@@ -720,6 +803,11 @@ export function UsagePage({
     </>
   );
 }
+const platformRows = (platforms: { platform: string; total: number }[]) =>
+  platforms.map((p) => ({
+    label: platformName(p.platform),
+    value: p.total,
+  }));
 function RankList({ rows }: { rows: { label: string; value: number }[] }) {
   const max = Math.max(1, ...rows.map((r) => r.value));
   return rows.length ? (
@@ -959,11 +1047,23 @@ export function AccountsPage({
                 onChange={(e) => setSource(e.target.value)}
               >
                 <option value="">选择采集来源</option>
-                {sources.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.label}
-                  </option>
-                ))}
+                {sources
+                  .filter((s) => {
+                    const provider = accounts?.accounts.find(
+                      (a) => a.id === accountId,
+                    )?.provider;
+                    // Accounts belong to one platform; sources of another platform cannot be linked.
+                    return (
+                      !provider ||
+                      provider ===
+                        (s.kind === "claude-code" ? "claude-code" : "codex")
+                    );
+                  })
+                  .map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.label}
+                    </option>
+                  ))}
               </select>
             </FormField>
             <FormField label="开始时间（本机时区）">
@@ -1164,13 +1264,21 @@ export function SettingsPage({
   revision,
   notify,
   onChanged,
+  showSources = false,
+  checkedSource,
+  onReturnToTasks,
 }: {
   revision: number;
   notify: (text: string, error?: boolean) => void;
   onChanged: () => void;
+  showSources?: boolean;
+  checkedSource?: string;
+  onReturnToTasks?: () => void;
 }) {
   const r = useResource<Settings>("/api/settings", revision);
-  const [draft, setDraft] = useState<Settings | null>(null),
+  const [edit, setEdit] = useState<{ base: Settings; values: Settings; review?: boolean } | null>(
+    null,
+  ),
     [busy, setBusy] = useState(""),
     [backup, setBackup] = useState(""),
     [restore, setRestore] = useState(""),
@@ -1184,9 +1292,28 @@ export function SettingsPage({
     [confirm, setConfirm] = useState<"rebuild" | "restore" | "history" | null>(
       null,
     );
+  const sourceSection = useRef<HTMLDetailsElement>(null);
+  const draft = r.data && edit
+    ? {
+        ...r.data,
+        pollMs: edit.values.pollMs,
+        staleMs: edit.values.staleMs,
+        notifications: edit.values.notifications,
+      }
+    : r.data;
+  const setDraft = (values: Settings) => {
+    const base = edit?.base ?? r.data;
+    if (!base) return;
+    const changes = changedPreferences(preferencesOf(base), preferencesOf(values));
+    setEdit(changes.length ? { base, values, review: edit?.review } : null);
+  };
+  const ready = !!draft;
   useEffect(() => {
-    if (r.data && !draft) setDraft(r.data);
-  }, [r.data, draft]);
+    if (showSources && ready && sourceSection.current) {
+      sourceSection.current.open = true;
+      sourceSection.current.scrollIntoView?.({ block: "start" });
+    }
+  }, [showSources, ready]);
   const action = async (
     path: string,
     body?: unknown,
@@ -1206,17 +1333,37 @@ export function SettingsPage({
   };
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!draft) return;
-    await action(
-      "/api/settings",
-      {
-        pollMs: Number(draft.pollMs),
-        staleMs: Number(draft.staleMs),
-        notifications: draft.notifications,
-        retentionDays: Number(draft.retentionDays),
-      },
-      "设置已保存",
-    );
+    if (!edit || busy) return;
+    setBusy("/api/settings");
+    try {
+      const base = preferencesOf(edit.base);
+      const edited = preferencesOf(edit.values);
+      const patch = preferencePatch(base, edited, base);
+      try {
+        await mutate("/api/settings", guardPreferencePatch(edit.base, patch));
+      } catch (error) {
+        if (!(error instanceof ApiError && error.status === 409)) throw error;
+        const latest = await api<Settings>("/api/settings");
+        const current = preferencesOf(latest);
+        const values = { ...latest, ...preferencePatch(base, edited, current) };
+        if (changedPreferences(current, preferencesOf(values)).length) {
+          setEdit({ base: latest, values, review: true });
+        } else {
+          setEdit(null);
+          notify("当前设置已与所选偏好一致");
+        }
+        r.refresh();
+        return;
+      }
+      setEdit(null);
+      onChanged();
+      r.refresh();
+      notify("设置已保存");
+    } catch (error) {
+      notify((error as Error).message, true);
+    } finally {
+      setBusy("");
+    }
   };
   const recoverHistory = async (apply: boolean) => {
     if (busy || !historyFile || (apply && !historyPreview?.token)) return;
@@ -1252,8 +1399,9 @@ export function SettingsPage({
     <>
       <div className="page-heading">
         <div>
-          <h1>设置</h1>
+          <h1>监控设置</h1>
         </div>
+        {desktopBridge() && <Button onClick={() => desktopBridge()!.widget("show").catch(() => notify("浮窗未能打开，请重试。", true))}>打开用量浮窗</Button>}
         <Button
           icon="refresh"
           disabled={!!busy}
@@ -1290,7 +1438,7 @@ export function SettingsPage({
                 { hooksEnabled: true },
                 "配置已更新；请在 Codex 确认新增配置的信任",
               );
-              if (out) setDraft(out as Settings);
+              if (out) r.refresh();
             }}
           >
             更新并启用配置
@@ -1311,6 +1459,7 @@ export function SettingsPage({
                   <input
                     type="checkbox"
                     checked={draft.notifications?.enabled || false}
+                    disabled={!!busy}
                     onChange={(e) =>
                       setDraft({
                         ...draft,
@@ -1329,6 +1478,7 @@ export function SettingsPage({
                       <FormField label="免打扰开始（本地时间）">
                         <input
                           type="time"
+                          disabled={!!busy}
                           step={3600}
                           required
                           value={`${String(draft.notifications?.quietStart ?? 22).padStart(2, "0")}:00`}
@@ -1348,6 +1498,7 @@ export function SettingsPage({
                       <FormField label="免打扰结束（本地时间）">
                         <input
                           type="time"
+                          disabled={!!busy}
                           step={3600}
                           required
                           value={`${String(draft.notifications?.quietEnd ?? 8).padStart(2, "0")}:00`}
@@ -1366,9 +1517,11 @@ export function SettingsPage({
                     <FormField label="低额度提醒阈值（剩余 %）">
                       <input
                         type="number"
-                        min={0}
-                        max={100}
-                        value={draft.notifications?.quotaThreshold ?? 10}
+                        min={1}
+                        max={99}
+                        required
+                        disabled={!!busy}
+                        value={draft.notifications?.quotaThreshold ?? 15}
                         onChange={(e) =>
                           setDraft({
                             ...draft,
@@ -1390,7 +1543,8 @@ export function SettingsPage({
                       type="number"
                       min={0.5}
                       max={60}
-                      step={0.5}
+                      disabled={!!busy}
+                      step={0.001}
                       value={draft.pollMs / 1000}
                       onChange={(e) =>
                         setDraft({
@@ -1406,7 +1560,8 @@ export function SettingsPage({
                       type="number"
                       min={5}
                       max={300}
-                      step={1}
+                      disabled={!!busy}
+                      step={0.001}
                       value={draft.staleMs / 1000}
                       onChange={(e) =>
                         setDraft({
@@ -1417,24 +1572,45 @@ export function SettingsPage({
                     />
                   </FormField>
                 </details>
-                <Button type="submit" variant="primary" disabled={!!busy}>
-                  保存设置
+                {edit?.review && (
+                  <section role="status">
+                    <p>设置已在其他窗口更改。请核对以下修改后再保存。</p>
+                    <ul>{previewPreferences(preferencesOf(edit.base), preferencesOf(edit.values)).map(row => (
+                      <li key={row.label}>{row.label}：{row.from} → {row.to}</li>
+                    ))}</ul>
+                  </section>
+                )}
+                <Button type="submit" variant="primary" disabled={!!busy || !edit}>
+                  {edit?.review ? "确认保存" : "保存设置"}
                 </Button>
               </form>
             </Panel>
-            <details className="section-disclosure" id="source-settings">
+            <PreferenceControls
+              busy={!!busy}
+              setBusy={setBusy}
+              dirty={!!edit}
+              notify={notify}
+              onApplied={() => {
+                setEdit(null);
+                r.refresh();
+                onChanged();
+              }}
+            />
+            <details className="section-disclosure" id="source-settings" ref={sourceSection}>
               <summary>采集来源</summary>
               <SourceSettings
                 revision={revision}
                 notify={notify}
                 onChanged={onChanged}
+                checkedSource={checkedSource}
+                onReturnToTasks={onReturnToTasks}
               />
             </details>
             <details className="section-disclosure">
               <summary>高级设置与故障排查</summary>
               <Panel
-                title="增强实时状态"
-                subtitle="接收 Codex 的等待输入和审批提醒。"
+                title="增强实时状态（仅 Codex）"
+                subtitle="接收 Codex 的等待输入和审批提醒。Claude Code 的状态来自会话日志，无需此设置。"
               >
                 <label className="check">
                   <input
@@ -1450,7 +1626,7 @@ export function SettingsPage({
                           ? "配置已准备；首次请在 Codex 确认信任"
                           : "增强实时状态已关闭",
                       );
-                      if (out) setDraft(out as Settings);
+                      if (out) r.refresh();
                     }}
                   />
                   增强实时状态
@@ -1599,7 +1775,7 @@ export function SettingsPage({
               </Panel>
               <Panel
                 title="备份与恢复"
-                subtitle="备份监控记录，Codex 原始内容不受影响。"
+                subtitle="备份监控记录，Codex 和 Claude Code 的原始记录不受影响。"
               >
                 <div className="maintenance-grid">
                   <div>
@@ -1688,8 +1864,8 @@ export function SettingsPage({
             confirm === "history"
               ? `将从“${backupLabel(historyFile)}”补回缺失历史。补回前会自动备份，当前新增记录、设备身份和设置保留。已删除的记录和已撤回的共享不会恢复。`
               : confirm === "restore"
-                ? `将用“${backupLabel(restore)}”替换当前监控记录，恢复前会先保存当前备份。现有连接会清除，恢复后须重新配对。已删除的记录和已撤回的共享不会恢复，Codex 原始历史不受影响。`
-                : "重新读取并整理监控记录，保留备注、账号关联和已删除记录的设置。Codex 原始历史不作修改。"
+                ? `将用“${backupLabel(restore)}”替换当前监控记录，恢复前会先保存当前备份。现有连接会清除，恢复后须重新配对。已删除的记录和已撤回的共享不会恢复，Codex 和 Claude Code 的原始历史不受影响。`
+                : "重新读取并整理监控记录，保留备注、账号关联和已删除记录的设置。Codex 和 Claude Code 的原始历史不作修改。"
           }
           confirm={
             confirm === "history"
@@ -1716,7 +1892,9 @@ export function SettingsPage({
     </>
   );
 }
-function SourceSettings({ revision, notify, onChanged }: PageProps) {
+function SourceSettings({
+  revision, notify, onChanged, checkedSource, onReturnToTasks,
+}: PageProps & { checkedSource?: string; onReturnToTasks?: () => void }) {
   const sources = useResource<{ sources: Source[] }>("/api/sources", revision);
   const [label, setLabel] = useState(""),
     [path, setPath] = useState(""),
@@ -1754,7 +1932,8 @@ function SourceSettings({ revision, notify, onChanged }: PageProps) {
   return (
     <Panel
       title="采集范围与目录"
-      subtitle="自动读取本机 Codex，也可添加其他目录。"
+      subtitle="自动读取本机 Codex。可添加 Claude Code 或其他 Codex 历史目录。"
+      action={onReturnToTasks && <Button onClick={onReturnToTasks}>返回 Monitor 任务</Button>}
     >
       {sources.error && (
         <ErrorBox message={sources.error} onRetry={sources.refresh} />
@@ -1775,6 +1954,7 @@ function SourceSettings({ revision, notify, onChanged }: PageProps) {
               <tr key={s.id}>
                 <td>
                   <strong>{s.label}</strong>
+                  {s.id === checkedSource && <span> · 环境检查所选来源</span>}
                   <div className="subline">{s.pathLabel}</div>
                 </td>
                 <td>{sourceKind(s.kind)}</td>
@@ -1810,29 +1990,30 @@ function SourceSettings({ revision, notify, onChanged }: PageProps) {
           <FormField label="来源别名">
             <input
               value={label}
-              required
+              required={kind !== "claude-code"}
               maxLength={80}
               onChange={(e) => setLabel(e.target.value)}
-              placeholder="如：WSL 工作环境"
+              placeholder={kind === "claude-code" ? "本机 Claude Code" : "如：WSL 工作环境"}
             />
           </FormField>
           <FormField label="运行环境类型">
             <select value={kind} onChange={(e) => setKind(e.target.value)}>
-              <option value="windows-cli">Windows 原生 CLI</option>
-              <option value="windows-desktop">Windows 桌面端来源</option>
-              <option value="wsl-cli">WSL CLI</option>
-              <option value="manual">其他只读来源</option>
+              <option value="windows-cli">Codex · Windows 原生 CLI</option>
+              <option value="windows-desktop">Codex · Windows 桌面端</option>
+              <option value="wsl-cli">Codex · WSL CLI</option>
+              <option value="manual">Codex · 其他只读目录</option>
+              <option value="claude-code">Claude Code · 桌面端或 CLI</option>
             </select>
           </FormField>
           <FormField
-            label="Codex 数据目录绝对路径"
-            hint="选择包含 Codex 历史记录的目录。"
+            label={kind === "claude-code" ? "Claude Code 配置目录" : "Codex 数据目录绝对路径"}
+            hint={kind === "claude-code" ? "留空使用本机默认位置。自定义路径请选择包含 projects 的目录。" : "选择包含 Codex 历史记录的目录。"}
           >
             <input
               value={path}
-              required
+              required={kind !== "claude-code"}
               onChange={(e) => setPath(e.target.value)}
-              placeholder="C:\\Users\\…\\.codex"
+              placeholder={kind === "claude-code" ? "~/.claude" : "C:\\Users\\…\\.codex"}
             />
           </FormField>
           <Button type="submit" disabled={busy} icon="plus">
@@ -1843,7 +2024,7 @@ function SourceSettings({ revision, notify, onChanged }: PageProps) {
       {remove && (
         <ConfirmDialog
           title={`停止扫描“${remove.label}”？`}
-          description="停止此来源后不会再增量读取。已经保存的监控历史继续保留，Codex 原始目录不作修改。"
+          description="停止此来源后，已经保存的监控历史继续保留。"
           confirm="停止此来源"
           onClose={() => setRemove(null)}
           onConfirm={() => deleteSource(remove)}

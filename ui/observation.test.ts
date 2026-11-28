@@ -339,3 +339,17 @@ test("finished task badges retain their outcome without a misleading expiry warn
   );
   assert.match(unknown, /待确认/);
 });
+test("unbound quotas from independent display groups stay separate on the overview", () => {
+  const now = Date.parse("2026-10-27T12:00:00Z");
+  const q = (id: string, displayGroup: string, remainingPercent: number, observedAt: string) => ({
+    id, displayGroup, remainingPercent, observedAt,
+    accountId: "unknown:source:" + id, unbound: true, sourceId: id,
+    pool: "codex", window: "10080", resetsAt: "2026-11-01T12:00:00Z", freshness: "fresh",
+  });
+  const low = q("wsl", "observation:wsl", 5, "2026-10-27T11:59:00Z");
+  const high = q("win", "observation:win", 80, "2026-10-27T11:59:50Z");
+  assert.deepEqual(
+    quotasForOverview([low, high] as any, now).current.map((x) => x.id).sort(),
+    ["win", "wsl"],
+  );
+});

@@ -6,6 +6,8 @@ import { setImmediate as yieldNow } from "node:timers/promises";
 import { Store } from "../core/store.js";
 import { ParserContext, Scan, Source, hash } from "../core/model.js";
 import { parseLine } from "./codex.js";
+import { claudeParsingVersion, parseClaudeLine } from "./claude.js";
+import { claudeTranscript, historyDirectories, isTranscript, platformOf } from "./platforms.js";
 import { readHookQueue } from "./hooks.js";
 import { importDatabaseMetadata } from "./database.js";
 export interface SourceConfig {
@@ -115,6 +117,7 @@ export class Collector {
     this.onChange();
     for (const c of this.configs()) {
       let errors = 0;
+      const platform = platformOf(c.kind);
       const errorStart = this.scan.errors;
       const source: Source = {
         id: c.id,
@@ -125,7 +128,10 @@ export class Collector {
         health: "scanning",
         lastScanAt: null,
         errorCount: 0,
-        capabilities: {
+        capabilities: platform === "claude-code" ? {
+          history: "本地 Claude Code 会话", usage: "回复级 Token 用量与缓存读取",
+          live: "日志中的轮次与工具事件；静默未知",
+        } : {
           history: "真实日志读取",
           live: "日志生命周期事件；静默未知",
           agents: "会话头 parent/spawn 关系",
@@ -134,7 +140,7 @@ export class Collector {
       };
       this.store.source(source);
       try {
-        const roots = ["sessions", "archived_sessions"].map((p) =>
+        const roots = historyDirectories(platform).map((p) =>
           path.join(c.path, p),
         );
         if (!roots.some((p) => fs.existsSync(p)))
@@ -143,7 +149,7 @@ export class Collector {
         for (const root of roots) {
           if (fs.existsSync(root))
             for (const f of fs.readdirSync(root, { recursive: true }))
-              if (typeof f === "string" && f.endsWith(".jsonl"))
+              if (typeof f === "string" && isTranscript(platform, f))
                 files.push(path.join(root, f));
         }
         this.scan.filesTotal += files.length;
@@ -162,7 +168,7 @@ export class Collector {
           }
           await yieldNow();
         }
-        if (Date.now() - (this.lastDatabaseScan.get(c.id) ?? 0) > 30000) {
+        if (platform === "codex" && Date.now() - (this.lastDatabaseScan.get(c.id) ?? 0) > 30000) {
           this.scan.eventsImported += importDatabaseMetadata(
             this.store,
             c.path,
@@ -201,6 +207,9 @@ export class Collector {
     c: SourceConfig,
     options: { backupAlreadyTaken?: boolean; baselineOnly?: boolean } = {},
   ) {
+    const claude = platformOf(c.kind) === "claude-code";
+    const transcript = claude ? claudeTranscript(path.relative(path.join(c.path, "projects"), file)) : null;
+    if (claude && !transcript) return 0;
     const info = fs.statSync(file);
     const fd = fs.openSync(file, "r");
     let count = 0;
@@ -217,9 +226,19 @@ export class Collector {
         previous.offset <= info.size
           ? previous.offset
           : 0;
-      const previousContext: ParserContext | undefined = offset
+      let previousContext: ParserContext | undefined = offset
         ? JSON.parse(previous.context)
         : undefined;
+      // Event IDs are stable, so a re-read adds only facts a newer parser emits.
+      if (
+        previousContext &&
+        ((previousContext.platform === "claude-code") !== claude ||
+          (claude &&
+            (previousContext.claudeParsingVersion ?? 1) < claudeParsingVersion))
+      ) {
+        offset = 0;
+        previousContext = undefined;
+      }
       const needsBaselineReplay =
         !!previousContext &&
         (previousContext.cutoff !== null || previousContext.forked) &&
@@ -236,8 +255,8 @@ export class Collector {
           await (this.baselineBackup ??= this.store.backup());
         offset = 0;
       }
-      let context: ParserContext = offset
-        ? JSON.parse(previous.context)
+      const context: ParserContext = offset
+        ? { ...previousContext! }
         : {
             deviceId: this.store.getSetting("deviceId", "unknown"),
             environmentId: c.environmentId,
@@ -251,6 +270,10 @@ export class Collector {
             forked: false,
             hasResponseUsage: false,
             baselineParsingVersion: 1,
+            ...(claude && {
+              platform: "claude-code" as const,
+              claudeParsingVersion,
+            }),
           };
       if (offset === info.size) return 0;
       const limit = options.baselineOnly
@@ -275,7 +298,9 @@ export class Collector {
         ) {
           const raw = pending.subarray(start, end).toString("utf8").trim();
           try {
-            if (raw) {
+            if (raw && transcript) {
+              parsed.push(...parseClaudeLine(raw, context, transcript, offset + start));
+            } else if (raw) {
               const event = parseLine(raw, context, offset + start);
               if (
                 options.baselineOnly &&

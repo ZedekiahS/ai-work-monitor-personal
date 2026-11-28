@@ -12,10 +12,16 @@ import {
   zeroUsage,
   reconcileUsage,
   applyState,
+  claudeStopReasons,
   presentState,
   Quota,
   hash,
 } from "./model.js";
+export const derivedProjectionVersion = 7;
+export const resolvedBindingsSql = `SELECT b.id,b.account_id,b.source_id,b.from_at,b.to_at,b.evidence,
+  CASE WHEN a.provider != CASE WHEN json_extract(s.json,'$.kind')='claude-code' THEN 'claude-code' ELSE 'codex' END
+    AND s.id IS NOT NULL THEN 1 ELSE b.revoked END AS revoked
+  FROM bindings b LEFT JOIN sources s ON s.id=b.source_id LEFT JOIN accounts a ON a.id=b.account_id`;
 export class Store {
   db: DatabaseSync;
   file: string;
@@ -54,7 +60,26 @@ export class Store {
  CREATE TABLE IF NOT EXISTS outbox(seq INTEGER PRIMARY KEY AUTOINCREMENT,event_id TEXT NOT NULL,grant_id TEXT NOT NULL,json TEXT NOT NULL,acked INTEGER NOT NULL DEFAULT 0,UNIQUE(event_id,grant_id));
  CREATE TABLE IF NOT EXISTS grants(id TEXT PRIMARY KEY,json TEXT NOT NULL,revoked INTEGER NOT NULL DEFAULT 0);
  CREATE TABLE IF NOT EXISTS pending_projection(session_id TEXT PRIMARY KEY); INSERT OR IGNORE INTO pending_projection SELECT DISTINCT session_id FROM events WHERE session_id NOT IN (SELECT id FROM sessions); CREATE TABLE IF NOT EXISTS usage_points(id TEXT PRIMARY KEY,session_id TEXT NOT NULL,occurred_at TEXT NOT NULL,model TEXT NOT NULL,project_id TEXT NOT NULL,account_id TEXT,usage TEXT NOT NULL,event_json TEXT NOT NULL); CREATE INDEX IF NOT EXISTS usage_points_time ON usage_points(occurred_at); CREATE INDEX IF NOT EXISTS usage_points_session ON usage_points(session_id);
+ CREATE TABLE IF NOT EXISTS usage_uncertainty(session_id TEXT NOT NULL,provider TEXT NOT NULL,occurred_at TEXT NOT NULL,PRIMARY KEY(session_id,provider,occurred_at));
+ CREATE INDEX IF NOT EXISTS usage_uncertainty_time ON usage_uncertainty(occurred_at,provider);
+ CREATE VIEW IF NOT EXISTS resolved_bindings AS ${resolvedBindingsSql};
  COMMIT;`);
+    // Reinterpret terminal facts recorded by the old Claude parser without rewriting
+    // the archived events. Prefer the native failure if the transcript was reread.
+    const reasonList = (values: string[]) => values.map((reason) => `'${reason}'`).join(",");
+    const legacyOutcome = `e.kind='turn_completed' AND json_extract(e.json,'$.provider') IS 'claude-code'
+      AND json_extract(e.json,'$.data.stopReason') IS NOT NULL
+      AND json_extract(e.json,'$.data.stopReason') NOT IN (${reasonList(claudeStopReasons.turn_completed)})`;
+    this.db.exec(`CREATE VIEW IF NOT EXISTS projected_events AS
+      SELECT e.rowid AS rowid,e.* FROM events e WHERE NOT (${legacyOutcome})
+      UNION ALL
+      SELECT e.rowid,e.id,e.session_id,e.turn_id,'turn_failed',e.occurred_at,e.source_id,e.account_id,e.project_id,
+        json_set(e.json,'$.kind','turn_failed') FROM events e
+      WHERE ${legacyOutcome} AND json_extract(e.json,'$.data.stopReason') IN (${reasonList(claudeStopReasons.turn_failed)})
+        AND NOT EXISTS (SELECT 1 FROM events f WHERE f.session_id=e.session_id AND f.occurred_at=e.occurred_at
+          AND f.turn_id IS e.turn_id AND f.kind='turn_failed'
+          AND json_extract(f.json,'$.data.stopReason')=json_extract(e.json,'$.data.stopReason')
+          AND json_extract(f.json,'$.sequence')=json_extract(e.json,'$.sequence'))`);
     const sessionColumns = new Set(
       (this.db.prepare("PRAGMA table_info(sessions)").all() as any[]).map(
         (r) => r.name,
@@ -287,7 +312,7 @@ export class Store {
     const rows = this.db
       .prepare(
         `WITH mapped AS (
-      SELECT q.*, (SELECT b.account_id FROM bindings b WHERE b.source_id=json_extract(q.json,'$.sourceId') AND b.revoked=0 AND b.evidence='manual' AND b.from_at<=q.observed_at AND b.to_at>q.observed_at ORDER BY b.from_at DESC LIMIT 1) mapped_account FROM quotas q
+      SELECT q.*, (SELECT b.account_id FROM resolved_bindings b WHERE b.source_id=json_extract(q.json,'$.sourceId') AND b.revoked=0 AND b.evidence='manual' AND b.from_at<=q.observed_at AND b.to_at>q.observed_at ORDER BY b.from_at DESC LIMIT 1) mapped_account FROM quotas q
     ), grouped AS (SELECT *, CASE
       WHEN mapped_account IS NOT NULL THEN 'account:'||mapped_account
       WHEN account_id IS NOT NULL AND account_id NOT LIKE 'unknown:%' THEN 'account:'||account_id
@@ -330,7 +355,7 @@ export class Store {
     return (
       this.db
         .prepare(
-          "SELECT json FROM events WHERE session_id=? ORDER BY occurred_at,id",
+          "SELECT json FROM projected_events WHERE session_id=? ORDER BY occurred_at,id",
         )
         .all(id) as any[]
     )
@@ -438,6 +463,9 @@ export class Store {
             state.observedAt ?? null,
           );
         this.db.prepare("DELETE FROM usage_points WHERE session_id=?").run(id);
+        this.db.prepare("DELETE FROM usage_uncertainty WHERE session_id=?").run(id);
+        const mark = this.db.prepare("INSERT OR IGNORE INTO usage_uncertainty VALUES(?,?,?)");
+        if (!metadataOnly) for (const e of result.uncertainEvents) mark.run(id, e.provider, e.occurredAt);
         for (const p of result.points)
           this.db
             .prepare(
@@ -467,7 +495,7 @@ export class Store {
   effectiveAccount(r: any) {
     const b = this.db
       .prepare(
-        "SELECT account_id FROM bindings WHERE source_id=? AND revoked=0 AND from_at<=? AND to_at>? ORDER BY from_at DESC LIMIT 1",
+        "SELECT account_id FROM resolved_bindings WHERE source_id=? AND revoked=0 AND from_at<=? AND to_at>? ORDER BY from_at DESC LIMIT 1",
       )
       .get(r.source_id, r.started_at, r.started_at) as any;
     return b?.account_id ?? r.account_id ?? null;
@@ -530,13 +558,16 @@ export class Store {
     const account = params.get("account");
     if (account) {
       const expr =
-        "COALESCE((SELECT b.account_id FROM bindings b WHERE b.source_id=sessions.source_id AND b.revoked=0 AND b.from_at<=sessions.started_at AND b.to_at>sessions.started_at ORDER BY b.from_at DESC LIMIT 1),account_id)";
+        "COALESCE((SELECT b.account_id FROM resolved_bindings b WHERE b.source_id=sessions.source_id AND b.revoked=0 AND b.from_at<=sessions.started_at AND b.to_at>sessions.started_at ORDER BY b.from_at DESC LIMIT 1),account_id)";
       where +=
         account === "unknown"
           ? " AND " + expr + " IS NULL"
           : " AND " + expr + "=?";
       if (account !== "unknown") args.push(account);
     }
+    const platform = params.get("platform");
+    if (platform === "claude-code") where += " AND id LIKE 'claude-code:%'";
+    else if (platform === "codex") where += " AND id NOT LIKE 'claude-code:%'";
     const q = params.get("q");
     if (q) {
       where +=
@@ -635,7 +666,7 @@ export class Store {
       ).n;
     const rows = this.db
       .prepare(
-        "SELECT id,occurred_at,json FROM events WHERE session_id=? AND rowid<=? AND (occurred_at<? OR (occurred_at=? AND id<?)) ORDER BY occurred_at DESC,id DESC LIMIT 201",
+        "SELECT id,occurred_at,json FROM projected_events WHERE session_id=? AND rowid<=? AND (occurred_at<? OR (occurred_at=? AND id<?)) ORDER BY occurred_at DESC,id DESC LIMIT 201",
       )
       .all(
         id,
@@ -665,20 +696,28 @@ export class Store {
     };
   }
   usage(params = new URLSearchParams()) {
+    const from = params.get("from") ?? "", to = params.get("to") ?? "9999";
     const rows = this.db
       .prepare(
-        "SELECT u.usage,u.model,s.project,substr(u.occurred_at,1,10) day FROM usage_points u JOIN sessions s ON s.id=u.session_id WHERE u.occurred_at>=? AND u.occurred_at<=?",
+        "SELECT u.usage,u.model,s.project,json_extract(u.event_json,'$.provider') platform,substr(u.occurred_at,1,10) day FROM usage_points u JOIN sessions s ON s.id=u.session_id WHERE u.occurred_at>=? AND u.occurred_at<=?",
       )
-      .all(params.get("from") ?? "", params.get("to") ?? "9999") as any[];
+      .all(from, to) as any[];
     const days = new Map<string, Usage>(),
       models = new Map<string, number>(),
+      platforms = new Map<string, number>(),
       projects = new Map<string, number>();
+    const only = params.get("platform");
+    const uncertain = !!this.db.prepare(
+      "SELECT 1 FROM usage_uncertainty WHERE occurred_at>=? AND occurred_at<=? AND (? IS NULL OR provider=?) LIMIT 1",
+    ).get(from, to, only || null, only || null);
     for (const r of rows) {
+      if (only && r.platform !== only) continue;
       const u = JSON.parse(r.usage) as Usage;
       const day = days.get(r.day) ?? zeroUsage();
       for (const k of Object.keys(day) as (keyof Usage)[]) day[k] += u[k];
       days.set(r.day, day);
       models.set(r.model, (models.get(r.model) ?? 0) + u.total);
+      platforms.set(r.platform, (platforms.get(r.platform) ?? 0) + u.total);
       projects.set(r.project, (projects.get(r.project) ?? 0) + u.total);
     }
     return {
@@ -686,6 +725,7 @@ export class Store {
         .map(([date, u]) => ({ date, ...u }))
         .sort((a, b) => a.date.localeCompare(b.date)),
       models: [...models].map(([model, total]) => ({ model, total })),
+      platforms: [...platforms].map(([platform, total]) => ({ platform, total })),
       projects: [...projects].map(([project, total]) => ({ project, total })),
       quotas: this.quotas(),
       quotaHistory: (
@@ -704,9 +744,7 @@ export class Store {
       ).map((r) => JSON.parse(r.value)),
       attribution:
         "UTC response event date; input includes cached and output includes reasoning",
-      usageUncertain: !!this.db
-        .prepare("SELECT 1 FROM sessions WHERE uncertain=1 LIMIT 1")
-        .get(),
+      usageUncertain: uncertain,
     };
   }
   overview() {
@@ -724,6 +762,7 @@ export class Store {
     const active = sessions.filter(
       (s) =>
         ["running", "waiting_user", "waiting_approval"].includes(s.state) ||
+        (s.state === "unknown" && ["waiting_user", "waiting_approval"].includes(s.lastState)) ||
         (s.state === "failed" && s.updatedAt >= day),
     );
     const selected = new Set(active.map((s) => s.id)),
@@ -744,23 +783,25 @@ export class Store {
       mainCount: active.filter((s) => s.relation !== "spawn").length,
       childCount: active.filter((s) => s.relation === "spawn").length,
       waitingCount: active.filter(
-        (s) => s.state === "waiting_user" || s.state === "waiting_approval",
+        (s) => ["waiting_user", "waiting_approval"].includes(s.state === "unknown" ? s.lastState : s.state),
       ).length,
       failedCount: active.filter((s) => s.state === "failed").length,
       unknownCount: sessions.filter((s) => s.state === "unknown").length,
       total: active.length,
       truncated: selected.size > 1000,
     };
-    const todayUsage =
-      this.usage(
-        new URLSearchParams({
-          from: day + "T00:00:00.000Z",
-          to: day + "T23:59:59.999Z",
-        }),
-      ).days[0] ?? zeroUsage();
+    const today = this.usage(
+      new URLSearchParams({
+        from: day + "T00:00:00.000Z",
+        to: day + "T23:59:59.999Z",
+      }),
+    );
+    const todayUsage = today.days[0] ?? zeroUsage();
     return {
       activity,
       todayUsage,
+      todayPlatforms: today.platforms,
+      todayUsageUncertain: today.usageUncertain,
       recentCompleted: sessions
         .filter((s) => s.state === "completed")
         .sort(
@@ -805,6 +846,7 @@ export class Store {
         )
         .run(id, id);
       this.db.prepare("DELETE FROM usage_points WHERE session_id=?").run(id);
+      this.db.prepare("DELETE FROM usage_uncertainty WHERE session_id=?").run(id);
       this.db.prepare("DELETE FROM events WHERE session_id=?").run(id);
       this.db.prepare("DELETE FROM sessions WHERE id=?").run(id);
       this.db.prepare("DELETE FROM annotations WHERE session_id=?").run(id);
@@ -825,10 +867,23 @@ export class Store {
       Date.parse(v.from) >= Date.parse(v.to)
     )
       throw Error("需要有效账号、来源与不重叠的时间范围");
+    const account = this.db
+      .prepare("SELECT provider FROM accounts WHERE id=?")
+      .get(v.accountId) as { provider: string } | undefined;
+    const source = this.db
+      .prepare("SELECT json_extract(json,'$.kind') kind FROM sources WHERE id=?")
+      .get(v.sourceId) as { kind: string | null } | undefined;
+    if (
+      account &&
+      source &&
+      account.provider !==
+      (source.kind === "claude-code" ? "claude-code" : "codex")
+    )
+      throw Error("账号与来源属于不同平台，不能关联");
     if (
       this.db
         .prepare(
-          "SELECT 1 FROM bindings WHERE source_id=? AND revoked=0 AND from_at<? AND to_at>?",
+          "SELECT 1 FROM resolved_bindings WHERE source_id=? AND revoked=0 AND from_at<? AND to_at>?",
         )
         .get(
           v.sourceId,
@@ -859,7 +914,7 @@ export class Store {
           "SELECT id,label,provider FROM accounts WHERE evidence!='account_rpc_unbound'",
         )
         .all(),
-      bindings: (this.db.prepare("SELECT * FROM bindings").all() as any[]).map(
+      bindings: (this.db.prepare("SELECT * FROM resolved_bindings").all() as any[]).map(
         (b) => ({
           id: b.id,
           accountId: b.account_id,
@@ -882,7 +937,7 @@ export class Store {
   }
   /** Caller must pause collection/sync. No raw events or sync identity/queues are reset. */
   async recomputeDerived(options: { backup?: boolean; force?: boolean } = {}) {
-    const version = 5;
+    const version = derivedProjectionVersion;
     if (
       !options.force &&
       this.getSetting("derivedProjectionVersion", 0) >= version
@@ -920,14 +975,14 @@ export class Store {
       this.db
         .prepare("DELETE FROM settings WHERE key='derivedProjectionRepair'")
         .run();
-      this.audit("recompute-derived-v5", String(count));
+      this.audit(`recompute-derived-v${version}`, String(count));
     });
     return { skipped: false, sessions: count, backup: saved, version };
   }
   resetIndex() {
     this.transaction(() => {
       this.db.exec(
-        "INSERT INTO annotations SELECT id,notes,pinned FROM sessions WHERE true ON CONFLICT(session_id) DO UPDATE SET notes=excluded.notes,pinned=excluded.pinned; DELETE FROM events;DELETE FROM usage_points;DELETE FROM sessions;DELETE FROM cursors;DELETE FROM pending_projection;DELETE FROM outbox WHERE acked=0;",
+        "INSERT INTO annotations SELECT id,notes,pinned FROM sessions WHERE true ON CONFLICT(session_id) DO UPDATE SET notes=excluded.notes,pinned=excluded.pinned; DELETE FROM events;DELETE FROM usage_points;DELETE FROM usage_uncertainty;DELETE FROM sessions;DELETE FROM cursors;DELETE FROM pending_projection;DELETE FROM outbox WHERE acked=0;",
       );
       this.dirty.clear();
       this.audit("rebuild-index", "preserved-annotations-bindings-tombstones");

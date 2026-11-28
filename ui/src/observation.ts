@@ -1,5 +1,13 @@
 import type { Detail, Session, Quota } from "./api";
 
+export type Platform = "codex" | "claude-code";
+export const platformName = (platform: string) =>
+  platform === "claude-code" ? "Claude Code" : platform === "codex" ? "Codex" : platform;
+export const sessionPlatform = (session: Pick<Session, "id">): Platform =>
+  session.id.startsWith("claude-code:") ? "claude-code" : "codex";
+export const quotaPlatform = (quota: Pick<Quota, "pool">): Platform =>
+  quota.pool === "claude-code" ? "claude-code" : "codex";
+
 export function quotaRemaining(
   quota: Quota,
   unavailable = false,
@@ -43,6 +51,7 @@ export function sourceKind(value: string) {
         native: "本机环境",
         "wsl-cli": "WSL",
         manual: "自定义目录",
+        "claude-code": "Claude Code",
       } as Record<string, string>
     )[value] || value
   );
@@ -60,7 +69,8 @@ export function quotasForOverview(quotas: Quota[], now = Date.now()) {
       quota.unbound ||
       !quota.accountId ||
       quota.accountId.startsWith("unknown:")
-        ? "unbound"
+        ? // Unbound observations from independent sources may be different accounts.
+          "unbound:" + (quota.displayGroup ?? "")
         : quota.accountId;
     const key = JSON.stringify([account, quota.pool, quota.window]);
     const valid =
@@ -75,6 +85,13 @@ export function quotasForOverview(quotas: Quota[], now = Date.now()) {
 }
 
 const terminal = new Set(["completed", "failed", "cancelled"]);
+/** Historical evidence is not a claim that a task is currently running. */
+export function observedState(session: Pick<Session, "state" | "lastState">) {
+  return session.state === "unknown" ? session.lastState : session.state;
+}
+export function needsAttention(session: Pick<Session, "state" | "lastState">) {
+  return ["waiting_user", "waiting_approval", "failed"].includes(observedState(session));
+}
 /** A failed observer must never keep a cached nonterminal claim current. */
 export function sessionForView(session: Session, unavailable = false): Session {
   if (!unavailable) return session;
