@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { encodeCursor, decodeCursor } from "./pagination.js";
 import { Credentials, protectedSettings } from "./credentials.js";
 import { lookbackMinutes, quotaForecast } from "./quota-forecast.js";
+import { defaultPrices, estimateCost, periodOf, type ModelPrice, type ReportRow } from "./usage-report.js";
 import {
   Event,
   Session,
@@ -765,6 +766,38 @@ export class Store {
       attribution:
         "UTC response event date; input includes cached and output includes reasoning",
       usageUncertain: uncertain,
+    };
+  }
+  /** Report rows by period, platform, project and model with an estimated cost. */
+  usageReport(params = new URLSearchParams()) {
+    const from = params.get("from") ?? "", to = params.get("to") ?? "9999";
+    const period = (["day", "week", "month"] as const).find((p) => p === params.get("period")) ?? "day";
+    const only = params.get("platform") || null;
+    const prices = this.getSetting<ModelPrice[]>("priceTable", defaultPrices);
+    const byModel = new Map(prices.map((p) => [p.model, p]));
+    const groups = new Map<string, ReportRow>();
+    for (const r of this.db
+      .prepare(
+        "SELECT u.usage,u.model,s.project,json_extract(u.event_json,'$.provider') platform,substr(u.occurred_at,1,10) day FROM usage_points u JOIN sessions s ON s.id=u.session_id WHERE u.occurred_at>=? AND u.occurred_at<=?",
+      )
+      .all(from, to) as any[]) {
+      if (only && r.platform !== only) continue;
+      const row = { period: periodOf(r.day, period), platform: r.platform, project: r.project, model: r.model };
+      const key = JSON.stringify(row);
+      const sum = groups.get(key) ?? { ...row, ...zeroUsage() };
+      const u = JSON.parse(r.usage) as Usage;
+      for (const k of Object.keys(u) as (keyof Usage)[]) sum[k] += u[k];
+      groups.set(key, sum);
+    }
+    return {
+      period,
+      rows: [...groups.values()]
+        .map((r) => ({ ...r, cost: estimateCost(r, byModel.get(r.model)) }))
+        .sort((a, b) => b.period.localeCompare(a.period) || b.total - a.total),
+      prices,
+      usageUncertain: !!this.db.prepare(
+        "SELECT 1 FROM usage_uncertainty WHERE occurred_at>=? AND occurred_at<=? AND (? IS NULL OR provider=?) LIMIT 1",
+      ).get(from, to, only, only),
     };
   }
   overview() {

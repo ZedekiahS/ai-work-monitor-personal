@@ -1,0 +1,75 @@
+// Period rows for the usage report and the local price table used for the
+// estimated cost. Token semantics follow usage_points: each point is the
+// reconciled per-response delta (cumulative checkpoints already differenced),
+// input includes cached reads (and Claude cache writes), output includes
+// reasoning. Cross-checked against ccusage (MIT, ryoppippi) for Claude rows.
+import type { Usage } from "./model.js";
+
+export type Period = "day" | "week" | "month";
+export interface ModelPrice {
+  model: string;
+  /** USD per million tokens. */
+  input: number;
+  cachedInput: number | null;
+  output: number;
+}
+export interface ReportRow extends Usage {
+  period: string;
+  platform: string;
+  project: string;
+  model: string;
+}
+
+/** Start of the UTC period that contains a YYYY-MM-DD day. Weeks start Monday. */
+export function periodOf(day: string, period: Period) {
+  if (period === "day") return day;
+  if (period === "month") return day.slice(0, 7);
+  const d = new Date(day + "T00:00:00Z");
+  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
+  return d.toISOString().slice(0, 10);
+}
+
+// Published first-party Claude API rates as of 2026-11; edit locally as needed.
+export const defaultPrices: ModelPrice[] = [
+  { model: "claude-opus-5-5", input: 4, cachedInput: 0.2, output: 20 },
+  { model: "claude-sonnet-5-5", input: 2, cachedInput: 0.1, output: 10 },
+  { model: "claude-haiku-5-5", input: 0.1, cachedInput: null, output: 0.5 },
+];
+
+export function validPrices(value: unknown): ModelPrice[] {
+  if (!Array.isArray(value) || value.length > 200)
+    throw Error("价格表需要是不超过 200 行的列表");
+  const price = (v: unknown, label: string) => {
+    if (typeof v !== "number" || !Number.isFinite(v) || v < 0 || v > 10000)
+      throw Error(`${label}需要是 0–10000 之间的数字`);
+    return v;
+  };
+  const seen = new Set<string>();
+  return value.map((row: any) => {
+    const model = typeof row?.model === "string" ? row.model.trim() : "";
+    if (!model || model.length > 120) throw Error("模型名需要 1–120 字符");
+    if (seen.has(model)) throw Error(`模型 ${model} 重复`);
+    seen.add(model);
+    return {
+      model,
+      input: price(row.input, "输入单价"),
+      cachedInput:
+        row.cachedInput === null || row.cachedInput === undefined
+          ? null
+          : price(row.cachedInput, "缓存读取单价"),
+      output: price(row.output, "输出单价"),
+    };
+  });
+}
+
+/** Estimated USD, or null when the model has no price. Not a bill. */
+export function estimateCost(u: Usage, price: ModelPrice | undefined) {
+  if (!price) return null;
+  const cached = price.cachedInput ?? price.input;
+  return (
+    ((u.input - u.cached) * price.input +
+      u.cached * cached +
+      u.output * price.output) /
+    1_000_000
+  );
+}

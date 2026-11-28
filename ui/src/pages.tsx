@@ -53,6 +53,7 @@ import {
   StateBadge,
 } from "./components";
 import { AgentTree } from "./sessions";
+import { UsageReportView } from "./usage-report";
 import { PersonalSyncPage, SyncStatus } from "./sync";
 import { desktopBridge } from "./desktop";
 
@@ -481,11 +482,14 @@ type UsageReport = {
 export function UsagePage({
   revision,
   accounts,
+  notify,
 }: {
   revision: number;
   accounts: Accounts | null;
+  notify?: (text: string, error?: boolean) => void;
 }) {
-  const [days, setDays] = useState(30),
+  const [view, setView] = useState<"trend" | "report">("trend"),
+    [days, setDays] = useState(30),
     [from, setFrom] = useState(""),
     [to, setTo] = useState(""),
     [platform, setPlatform] = useState("");
@@ -499,7 +503,7 @@ export function UsagePage({
     ...(to ? { to: new Date(to + "T23:59:59.999Z").toISOString() } : {}),
     ...(platform ? { platform } : {}),
   });
-  const r = useResource<UsageReport>(`/api/usage?${q}`, revision),
+  const r = useResource<UsageReport>(view === "trend" ? `/api/usage?${q}` : null, revision),
     d = r.data;
   const official = d?.officialUsage
     ?.slice()
@@ -511,6 +515,14 @@ export function UsagePage({
       <div className="page-heading">
         <div>
           <h1>用量与额度</h1>
+        </div>
+        <div className="segmented" aria-label="视图">
+          <button className={view === "trend" ? "active" : ""} onClick={() => setView("trend")}>
+            趋势
+          </button>
+          <button className={view === "report" ? "active" : ""} onClick={() => setView("report")}>
+            报表
+          </button>
         </div>
         <div className="segmented">
           {[7, 30, 90].map((n) => (
@@ -556,8 +568,11 @@ export function UsagePage({
         </label>
         <span className="muted small">按 UTC 日期统计</span>
       </div>
-      {r.error && <ErrorBox message={r.error} onRetry={r.refresh} />}{" "}
-      {!d ? (
+      {view === "report" && (
+        <UsageReportView query={q} revision={revision} notify={notify} />
+      )}
+      {view === "trend" && r.error && <ErrorBox message={r.error} onRetry={r.refresh} />}{" "}
+      {view === "report" ? null : !d ? (
         <Loading />
       ) : (
         <>

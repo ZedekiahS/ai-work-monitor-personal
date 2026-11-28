@@ -1,0 +1,312 @@
+import { useEffect, useState } from "react";
+import { compact, download, mutate, number, useResource } from "./api";
+import { Button, Empty, ErrorBox, Icon, Loading, Panel } from "./components";
+import { exportCsv } from "./exports";
+import { platformName } from "./observation";
+
+type Price = { model: string; input: number; cachedInput: number | null; output: number };
+type Row = {
+  period: string;
+  platform: string;
+  project: string;
+  model: string;
+  input: number;
+  cached: number;
+  output: number;
+  reasoning: number;
+  total: number;
+  cost: number | null;
+};
+type Report = { period: string; rows: Row[]; prices: Price[]; usageUncertain: boolean };
+type Group = Omit<Row, "model" | "platform" | "project" | "cost"> & {
+  label: string;
+  cost: number;
+  unpriced: number;
+};
+const periods = [
+  ["day", "按日"],
+  ["week", "按周"],
+  ["month", "按月"],
+] as const;
+const usd = (n: number) => (n < 0.01 && n > 0 ? "<$0.01" : `$${n.toFixed(2)}`);
+const periodLabel = (p: string, period: string) =>
+  period === "week" ? `${p} 起一周` : p;
+
+function group(rows: Row[], by: "project" | "platform") {
+  const out = new Map<string, Group>();
+  for (const r of rows) {
+    const label = by === "platform" ? platformName(r.platform) : r.project || "项目未识别";
+    const key = JSON.stringify([r.period, label]);
+    const g = out.get(key) ?? {
+      period: r.period,
+      label,
+      input: 0,
+      cached: 0,
+      output: 0,
+      reasoning: 0,
+      total: 0,
+      cost: 0,
+      unpriced: 0,
+    };
+    g.input += r.input;
+    g.cached += r.cached;
+    g.output += r.output;
+    g.reasoning += r.reasoning;
+    g.total += r.total;
+    if (r.cost === null) g.unpriced += r.total;
+    else g.cost += r.cost;
+    out.set(key, g);
+  }
+  return [...out.values()];
+}
+function costText(g: Pick<Group, "cost" | "unpriced" | "total">) {
+  if (g.unpriced === g.total) return "未定价";
+  return g.unpriced ? `至少 ${usd(g.cost)}` : usd(g.cost);
+}
+
+/** Usage by period and project or tool, with a cost estimate from a local price table. */
+export function UsageReportView({
+  query,
+  revision,
+  notify,
+}: {
+  query: URLSearchParams;
+  revision: number;
+  notify?: (text: string, error?: boolean) => void;
+}) {
+  const [period, setPeriod] = useState<"day" | "week" | "month">("day"),
+    [by, setBy] = useState<"project" | "platform">("project"),
+    [saved, setSaved] = useState(0);
+  const q = new URLSearchParams(query);
+  q.set("period", period);
+  const r = useResource<Report>(`/api/usage/report?${q}`, revision + saved),
+    d = r.data;
+  const groups = d ? group(d.rows, by) : [];
+  const total = groups.reduce(
+    (n, g) => ({ total: n.total + g.total, cost: n.cost + g.cost, unpriced: n.unpriced + g.unpriced }),
+    { total: 0, cost: 0, unpriced: 0 },
+  );
+  const unpricedModels = [
+    ...new Set(d?.rows.filter((x) => x.cost === null).map((x) => x.model || "模型未提供")),
+  ];
+  const exportReport = () =>
+    download(
+      `ai-usage-report-${period}-${by}.csv`,
+      exportCsv(
+        groups.map((g) => ({
+          [period === "week" ? "周开始日期(UTC)" : period === "month" ? "月份(UTC)" : "日期(UTC)"]: g.period,
+          [by === "platform" ? "工具" : "项目"]: g.label,
+          输入Token: g.input,
+          其中缓存读取: g.cached,
+          输出Token: g.output,
+          其中推理: g.reasoning,
+          合计Token: g.total,
+          "估算费用USD(非账单)": g.unpriced === g.total ? "" : Number(g.cost.toFixed(4)),
+          未定价Token: g.unpriced,
+        })),
+      ),
+      "text/csv;charset=utf-8",
+    );
+  return (
+    <>
+      <div className="filter-line">
+        <div className="segmented">
+          {periods.map(([id, title]) => (
+            <button key={id} className={period === id ? "active" : ""} onClick={() => setPeriod(id)}>
+              {title}
+            </button>
+          ))}
+        </div>
+        <div className="segmented">
+          <button className={by === "project" ? "active" : ""} onClick={() => setBy("project")}>
+            按项目
+          </button>
+          <button className={by === "platform" ? "active" : ""} onClick={() => setBy("platform")}>
+            按工具
+          </button>
+        </div>
+        <Button icon="download" disabled={!groups.length} onClick={exportReport}>
+          导出 CSV
+        </Button>
+      </div>
+      {r.error && <ErrorBox message={r.error} onRetry={r.refresh} />}
+      {!d ? (
+        !r.error && <Loading />
+      ) : (
+        <>
+          {d.usageUncertain && (
+            <div className="notice warning">
+              <Icon name="warning" />
+              <span>部分用量无法完整统计，表中是已确认的最低用量。</span>
+            </div>
+          )}
+          <Panel
+            title="用量报表"
+            subtitle={`按 UTC 日期归入周期${period === "day" ? "" : "，首尾的周或月只含所选时间范围内的部分"}。估算费用按下方本机价格表计算，只作参考，不是账单；订阅计划的实际扣费方式不同。`}
+            action={
+              <div className="chart-total">
+                <strong>{compact(total.total)}</strong>
+                <span>
+                  Token · 估算费用 {costText(total)}
+                </span>
+              </div>
+            }
+          >
+            {groups.length ? (
+              <div className="table-wrap">
+                <table className="report-table">
+                  <thead>
+                    <tr>
+                      <th>{period === "month" ? "月份" : period === "week" ? "周" : "日期"}</th>
+                      <th>{by === "platform" ? "工具" : "项目"}</th>
+                      <th>输入</th>
+                      <th>其中缓存读取</th>
+                      <th>输出</th>
+                      <th>合计 Token</th>
+                      <th>估算费用（美元）</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {groups.map((g) => (
+                      <tr key={g.period + g.label}>
+                        <td className="nowrap">{periodLabel(g.period, period)}</td>
+                        <td title={g.label}>{g.label}</td>
+                        <td>{number(g.input)}</td>
+                        <td>{number(g.cached)}</td>
+                        <td>{number(g.output)}</td>
+                        <td>{number(g.total)}</td>
+                        <td title={g.unpriced ? `其中 ${number(g.unpriced)} Token 来自未定价的模型，没有计入费用` : undefined}>
+                          {costText(g)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <Empty title="所选时间内没有用量记录" description="试试其他日期范围或平台。" icon="usage" />
+            )}
+            {unpricedModels.length > 0 && (
+              <p className="panel-note muted">
+                未定价的模型不计入费用：{unpricedModels.join("、")}。可在下方价格表补上单价。
+              </p>
+            )}
+          </Panel>
+          <PriceTable
+            prices={d.prices}
+            models={[...new Set(d.rows.map((x) => x.model).filter(Boolean))]}
+            onSaved={() => {
+              setSaved((v) => v + 1);
+              notify?.("价格表已保存");
+            }}
+            onError={(text) => notify?.(text, true)}
+          />
+        </>
+      )}
+    </>
+  );
+}
+
+type Draft = { model: string; input: string; cachedInput: string; output: string };
+const toDraft = (p: Price): Draft => ({
+  model: p.model,
+  input: String(p.input),
+  cachedInput: p.cachedInput === null ? "" : String(p.cachedInput),
+  output: String(p.output),
+});
+function PriceTable({
+  prices,
+  models,
+  onSaved,
+  onError,
+}: {
+  prices: Price[];
+  models: string[];
+  onSaved: () => void;
+  onError: (text: string) => void;
+}) {
+  const initial = () => [
+    ...prices.map(toDraft),
+    ...models
+      .filter((m) => !prices.some((p) => p.model === m))
+      .map((model) => ({ model, input: "", cachedInput: "", output: "" })),
+  ];
+  const [rows, setRows] = useState<Draft[]>(initial);
+  const [busy, setBusy] = useState(false);
+  const key = JSON.stringify([prices, models]);
+  useEffect(() => setRows(initial()), [key]);
+  const set = (i: number, field: keyof Draft, value: string) =>
+    setRows((all) => all.map((r, j) => (j === i ? { ...r, [field]: value } : r)));
+  const save = async () => {
+    const filled = rows.filter((r) => r.model.trim() && (r.input.trim() || r.output.trim()));
+    setBusy(true);
+    try {
+      await mutate("/api/prices", {
+        prices: filled.map((r) => ({
+          model: r.model.trim(),
+          input: Number(r.input || 0),
+          cachedInput: r.cachedInput.trim() === "" ? null : Number(r.cachedInput),
+          output: Number(r.output || 0),
+        })),
+      });
+      onSaved();
+    } catch (e) {
+      onError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <details className="section-disclosure">
+      <summary>价格表（美元 / 百万 Token，只存在本机）</summary>
+      <Panel
+        title="价格表"
+        subtitle="预填的是 Claude API 公开单价（2026-11）。Claude 的缓存写入按输入单价计，实际会略高。缓存读取留空时按输入单价计。不填单价的模型显示为未定价。"
+        action={
+          <Button disabled={busy} onClick={save}>
+            {busy ? "保存中…" : "保存价格表"}
+          </Button>
+        }
+      >
+        <div className="table-wrap">
+          <table className="price-table">
+            <thead>
+              <tr>
+                <th>模型</th>
+                <th>输入</th>
+                <th>缓存读取</th>
+                <th>输出</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r, i) => (
+                <tr key={i}>
+                  <td>
+                    <input aria-label="模型" value={r.model} onChange={(e) => set(i, "model", e.target.value)} />
+                  </td>
+                  {(["input", "cachedInput", "output"] as const).map((f) => (
+                    <td key={f}>
+                      <input
+                        aria-label={`${r.model} ${f === "input" ? "输入" : f === "output" ? "输出" : "缓存读取"}单价`}
+                        inputMode="decimal"
+                        placeholder={f === "cachedInput" ? "同输入" : "未定价"}
+                        value={r[f]}
+                        onChange={(e) => set(i, f, e.target.value)}
+                      />
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <button
+          className="text-button"
+          onClick={() => setRows((all) => [...all, { model: "", input: "", cachedInput: "", output: "" }])}
+        >
+          添加一行
+        </button>
+      </Panel>
+    </details>
+  );
+}

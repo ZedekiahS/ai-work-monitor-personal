@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { DatabaseSync, backup } from "node:sqlite";
 import { Store } from "../core/store.js";
+import { validPrices } from "../core/usage-report.js";
 import { receiveDesktopKey } from "../core/credentials.js";
 import { ExportSnapshots } from "../core/pagination.js";
 import { Collector } from "../collector/collector.js";
@@ -453,6 +454,10 @@ const server = http.createServer(async (req, res) => {
         json(res, 200, store.usage(url.searchParams));
         return;
       }
+      if (p === "/api/usage/report") {
+        json(res, 200, store.usageReport(url.searchParams));
+        return;
+      }
       if (p === "/api/sources") {
         json(res, 200, { sources: collectionSources(), scan: collector.scan });
         return;
@@ -639,6 +644,11 @@ const server = http.createServer(async (req, res) => {
       if (p === "/api/history-recovery/apply") {
         try { json(res, 200, await historyRecovery.apply(v.file, v.token)); }
         catch (error) { throw Error(historyRecovery.reportFailure(error, "apply")); }
+        return;
+      }
+      if (p === "/api/prices") {
+        store.setSetting("priceTable", validPrices(v.prices));
+        json(res, 200, { ok: true });
         return;
       }
       if (p === "/api/diagnose") {

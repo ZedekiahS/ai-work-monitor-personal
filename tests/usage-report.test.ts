@@ -1,0 +1,68 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { estimateCost, periodOf, validPrices } from "../core/usage-report.js";
+import { Store } from "../core/store.js";
+
+test("periods use UTC dates, weeks start on Monday", () => {
+  assert.equal(periodOf("2026-11-28", "day"), "2026-11-28");
+  assert.equal(periodOf("2026-11-28", "month"), "2026-11");
+  assert.equal(periodOf("2026-11-28", "week"), "2026-11-23"); // Saturday
+  assert.equal(periodOf("2026-11-23", "week"), "2026-11-23"); // Monday
+  assert.equal(periodOf("2026-11-22", "week"), "2026-11-16"); // Sunday
+});
+
+test("cost prices uncached input, cached reads and output separately", () => {
+  const u = { input: 1_000_000, cached: 600_000, output: 100_000, reasoning: 0, total: 1_100_000 };
+  // 0.4M * $4 + 0.6M * $0.2 + 0.1M * $20
+  assert.equal(estimateCost(u, { model: "m", input: 4, cachedInput: 0.2, output: 20 })!.toFixed(2), "3.72");
+  // Without a cached price, cached reads cost the input price.
+  assert.equal(estimateCost(u, { model: "m", input: 4, cachedInput: null, output: 20 })!.toFixed(2), "6.00");
+  assert.equal(estimateCost(u, undefined), null);
+});
+
+test("price table validation rejects bad rows", () => {
+  assert.throws(() => validPrices("x"));
+  assert.throws(() => validPrices([{ model: "", input: 1, output: 1 }]));
+  assert.throws(() => validPrices([{ model: "a", input: -1, output: 1 }]));
+  assert.throws(() => validPrices([{ model: "a", input: 1, output: 1 }, { model: "a", input: 1, output: 1 }]));
+  assert.deepEqual(validPrices([{ model: " a ", input: 1, output: 2 }]), [
+    { model: "a", input: 1, cachedInput: null, output: 2 },
+  ]);
+});
+
+test("store report groups reconciled points by period, platform, project and model", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "aiwm-report-"));
+  const store = new Store(dir);
+  t.after(() => {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const session = store.db.prepare(
+    "INSERT INTO sessions(id,title,project,project_id,model,source_id,started_at,updated_at,state,evidence,usage) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+  );
+  session.run("claude-code:s1", "t", "alpha", "p1", "claude-opus-5-5", "src", "2026-11-23T00:00:00Z", "2026-11-28T00:00:00Z", "completed", "confirmed", "{}");
+  session.run("s2", "t", "beta", "p2", "gpt-x", "src", "2026-11-23T00:00:00Z", "2026-11-28T00:00:00Z", "completed", "confirmed", "{}");
+  const point = store.db.prepare("INSERT INTO usage_points VALUES(?,?,?,?,?,?,?,?)");
+  const add = (id: string, s: string, at: string, model: string, provider: string, input: number, output: number) =>
+    point.run(id, s, at, model, "p", null, JSON.stringify({ input, cached: 0, output, reasoning: 0, total: input + output }), JSON.stringify({ provider }));
+  add("a", "claude-code:s1", "2026-11-24T10:00:00Z", "claude-opus-5-5", "claude-code", 1_000_000, 0);
+  add("b", "claude-code:s1", "2026-11-26T10:00:00Z", "claude-opus-5-5", "claude-code", 1_000_000, 0);
+  add("c", "s2", "2026-11-26T11:00:00Z", "gpt-x", "codex", 500, 500);
+  const week = store.usageReport(new URLSearchParams({ period: "week" }));
+  assert.equal(week.rows.length, 2);
+  const claude = week.rows.find((r) => r.platform === "claude-code")!;
+  assert.equal(claude.period, "2026-11-23");
+  assert.equal(claude.project, "alpha");
+  assert.equal(claude.total, 2_000_000);
+  assert.equal(claude.cost, 8); // default price table, $4 / M input
+  assert.equal(week.rows.find((r) => r.platform === "codex")!.cost, null);
+  assert.equal(store.usageReport(new URLSearchParams({ period: "day" })).rows.length, 3);
+  assert.equal(store.usageReport(new URLSearchParams({ period: "day", platform: "codex" })).rows.length, 1);
+  store.setSetting("priceTable", validPrices([{ model: "gpt-x", input: 1000, output: 1000 }]));
+  const priced = store.usageReport(new URLSearchParams({ period: "month" }));
+  assert.equal(priced.rows.find((r) => r.platform === "codex")!.cost, 1);
+  assert.equal(priced.rows.find((r) => r.platform === "claude-code")!.cost, null);
+});

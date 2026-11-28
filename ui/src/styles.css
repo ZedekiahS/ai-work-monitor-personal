@@ -3059,3 +3059,13 @@ summary {
 .quota-platform > .compact-empty {
   padding: 4px 18px 16px;
 }
+.price-table input {
+  width: 100%;
+  min-width: 70px;
+}
+.price-table td:first-child input {
+  min-width: 180px;
+}
+.report-table .nowrap {
+  white-space: nowrap;
+}
