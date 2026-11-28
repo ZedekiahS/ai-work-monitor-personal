@@ -7,7 +7,13 @@ import {
   type Overview,
   type Quota,
 } from "./api";
-import { accountName, quotaRemaining, quotaWindow } from "./observation";
+import {
+  accountName,
+  platformName,
+  quotaPlatform,
+  quotaRemaining,
+  quotaWindow,
+} from "./observation";
 import { desktopBridge, type WidgetPreferences } from "./desktop";
 
 const unbound = (q: Quota) =>
@@ -255,6 +261,8 @@ export function WidgetView({
     ? quotas.filter((q) => widgetAccountKey(q) === widgetAccountKey(selected))
     : [];
   const label = (q: Quota) =>
+    platformName(quotaPlatform(q)) +
+    " · " +
     (unbound(q)
       ? "账号待确认"
       : accountName(
@@ -371,7 +379,7 @@ export function WidgetView({
         </label>
         {!quotas.length && overview && (
           <p className="widget-muted">
-            还没有读到账号额度。请在 Codex 登录后刷新；无法获取时显示未知。
+            还没有读到账号额度。请在 Codex 登录后刷新；Claude Code 的额度暂时读不到。无法获取时显示未知。
           </p>
         )}
         {preferences.quotaKey && !selected && (

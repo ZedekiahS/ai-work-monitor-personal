@@ -538,6 +538,9 @@ export class Store {
           : " AND " + expr + "=?";
       if (account !== "unknown") args.push(account);
     }
+    const platform = params.get("platform");
+    if (platform === "claude-code") where += " AND id LIKE 'claude-code:%'";
+    else if (platform === "codex") where += " AND id NOT LIKE 'claude-code:%'";
     const q = params.get("q");
     if (q) {
       where +=
@@ -668,14 +671,19 @@ export class Store {
   usage(params = new URLSearchParams()) {
     const rows = this.db
       .prepare(
-        "SELECT u.usage,u.model,s.project,json_extract(u.event_json,'$.provider') platform,substr(u.occurred_at,1,10) day FROM usage_points u JOIN sessions s ON s.id=u.session_id WHERE u.occurred_at>=? AND u.occurred_at<=?",
+        "SELECT u.usage,u.model,s.project,s.uncertain,json_extract(u.event_json,'$.provider') platform,substr(u.occurred_at,1,10) day FROM usage_points u JOIN sessions s ON s.id=u.session_id WHERE u.occurred_at>=? AND u.occurred_at<=?",
       )
       .all(params.get("from") ?? "", params.get("to") ?? "9999") as any[];
     const days = new Map<string, Usage>(),
       models = new Map<string, number>(),
       platforms = new Map<string, number>(),
       projects = new Map<string, number>();
+    const only = params.get("platform");
+    let uncertain = false;
     for (const r of rows) {
+      if (only && r.platform !== only) continue;
+      // The lower-bound notice covers exactly the usage that is reported.
+      if (r.uncertain === 1) uncertain = true;
       const u = JSON.parse(r.usage) as Usage;
       const day = days.get(r.day) ?? zeroUsage();
       for (const k of Object.keys(day) as (keyof Usage)[]) day[k] += u[k];
@@ -708,9 +716,7 @@ export class Store {
       ).map((r) => JSON.parse(r.value)),
       attribution:
         "UTC response event date; input includes cached and output includes reasoning",
-      usageUncertain: !!this.db
-        .prepare("SELECT 1 FROM sessions WHERE uncertain=1 LIMIT 1")
-        .get(),
+      usageUncertain: uncertain,
     };
   }
   overview() {
@@ -756,16 +762,17 @@ export class Store {
       total: active.length,
       truncated: selected.size > 1000,
     };
-    const todayUsage =
-      this.usage(
-        new URLSearchParams({
-          from: day + "T00:00:00.000Z",
-          to: day + "T23:59:59.999Z",
-        }),
-      ).days[0] ?? zeroUsage();
+    const today = this.usage(
+      new URLSearchParams({
+        from: day + "T00:00:00.000Z",
+        to: day + "T23:59:59.999Z",
+      }),
+    );
+    const todayUsage = today.days[0] ?? zeroUsage();
     return {
       activity,
       todayUsage,
+      todayPlatforms: today.platforms,
       recentCompleted: sessions
         .filter((s) => s.state === "completed")
         .sort(
@@ -830,6 +837,19 @@ export class Store {
       Date.parse(v.from) >= Date.parse(v.to)
     )
       throw Error("需要有效账号、来源与不重叠的时间范围");
+    const account = this.db
+      .prepare("SELECT provider FROM accounts WHERE id=?")
+      .get(v.accountId) as { provider: string } | undefined;
+    const source = this.db
+      .prepare("SELECT json_extract(json,'$.kind') kind FROM sources WHERE id=?")
+      .get(v.sourceId) as { kind: string | null } | undefined;
+    if (
+      account &&
+      source &&
+      account.provider !==
+      (source.kind === "claude-code" ? "claude-code" : "codex")
+    )
+      throw Error("账号与来源属于不同平台，不能关联");
     if (
       this.db
         .prepare(

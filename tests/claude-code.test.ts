@@ -155,6 +155,23 @@ test("Claude blocks, cache writes, incomplete appends and replays agree in mixed
     { codex: 110, "claude-code": 88 },
   );
   assert.equal(store.overview().sessions, 3);
+  const only = (platform: string) => new URLSearchParams({ platform });
+  assert.deepEqual(
+    store.usage(only("claude-code")).platforms,
+    [{ platform: "claude-code", total: 88 }],
+  );
+  assert.equal(
+    store.usage(only("codex")).days.reduce((n, d) => n + d.total, 0),
+    110,
+  );
+  assert.deepEqual(
+    store.sessions(only("claude-code")).items.map((s) => s.id).sort(),
+    ["claude-code:same", "claude-code:user-only"],
+  );
+  assert.deepEqual(
+    store.sessions(only("codex")).items.map((s) => s.id),
+    ["same"],
+  );
   const session = store.db
     .prepare("SELECT * FROM sessions WHERE id=?")
     .get("claude-code:user-only");
@@ -340,4 +357,59 @@ test("Claude transcript turns drive live and final session state, and older curs
   assert.equal(kinds("stopped").length, before);
   assert.ok(kinds("stopped").includes("turn_cancelled"));
   assert.deepEqual(store.usage().models, usage.models.map((m) => ({ ...m, total: m.total + 2 })));
+});
+
+test("Claude stop reasons, platform-scoped uncertainty and cross-platform bindings", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "aiwm-claude-review-"));
+  const store = new Store(path.join(root, "data"));
+  t.after(() => {
+    store.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  const collector = new Collector(store);
+  const source = {
+    id: "claude",
+    kind: "claude-code",
+    path: path.join(root, "claude"),
+    label: "claude",
+    environmentId: "claude",
+  };
+  const project = path.join(source.path, "projects", "workspace");
+  fs.mkdirSync(project, { recursive: true });
+  const at = "2026-10-01T00:00:00Z";
+  const session = (id: string, stop: string) =>
+    fs.writeFileSync(
+      path.join(project, id + ".jsonl"),
+      [
+        { type: "user", sessionId: id, uuid: "p", timestamp: at, message: { content: "x" } },
+        {
+          type: "assistant", sessionId: id, uuid: "a", timestamp: at,
+          message: { id: "m", model: "claude-test", content: [], stop_reason: stop, usage: { input_tokens: 10, output_tokens: 2 } },
+        },
+      ].map((r) => JSON.stringify(r)).join("\n") + "\n",
+    );
+  session("ended", "end_turn");
+  session("truncated", "max_tokens");
+  session("refused", "refusal");
+  store.setSetting("sourceConfigs", [source]);
+  await collector.run();
+  const state = (id: string) =>
+    (store.db.prepare("SELECT state FROM sessions WHERE id=?").get("claude-code:" + id) as any).state;
+  assert.equal(state("ended"), "completed");
+  assert.notEqual(state("truncated"), "completed");
+  assert.equal(state("refused"), "failed");
+
+  // A lower-bound session on another platform does not mark Claude usage uncertain.
+  store.db.prepare("UPDATE sessions SET uncertain=1 WHERE id='claude-code:ended'").run();
+  const only = (platform: string) => new URLSearchParams({ platform });
+  assert.equal(store.usage(only("claude-code")).usageUncertain, true);
+  assert.equal(store.usage(only("codex")).usageUncertain, false);
+  store.db.prepare("UPDATE sessions SET uncertain=0").run();
+  assert.equal(store.usage().usageUncertain, false);
+
+  store.db.prepare("INSERT INTO accounts VALUES(?,?,?,?)").run("acct", "Codex", "codex", "manual");
+  assert.throws(
+    () => store.createBinding({ accountId: "acct", sourceId: "claude", from: at, to: "2026-10-02T00:00:00Z" }),
+    /不同平台/,
+  );
 });

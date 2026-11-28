@@ -1,5 +1,10 @@
 import React from "react";
-import { quotaWindow, quotaRemaining } from "./observation";
+import {
+  platformName,
+  quotaPlatform,
+  quotaWindow,
+  quotaRemaining,
+} from "./observation";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import {
   date,
@@ -326,7 +331,9 @@ export function QuotaCard({
     <article className={`quota-card ${compactView ? "quota-compact" : ""}`}>
       <div className="between">
         <strong className="quota-account" title={label}>
-          {unbound ? "Codex · 账号待确认" : label || "未命名账号"}
+          {unbound
+            ? `${platformName(quotaPlatform(quota))} · 账号待确认`
+            : label || "未命名账号"}
         </strong>
         {(expired || quota.freshness !== "fresh") && (
           <Freshness value={expired ? "stale" : quota.freshness} />

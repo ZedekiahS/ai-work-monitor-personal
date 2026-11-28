@@ -135,6 +135,12 @@ export function parseClaudeLine(
   return events;
 }
 
+const ended: Record<string, string> = {
+  end_turn: "turn_completed",
+  stop_sequence: "turn_completed",
+  refusal: "turn_failed",
+  model_context_window_exceeded: "turn_failed",
+};
 const interrupted = (block: unknown) =>
   typeof block === "string"
     ? block.startsWith("[Request interrupted by user")
@@ -191,15 +197,16 @@ function turnEvents(
     );
   if (row.isApiErrorMessage)
     events.push(event("turn_failed", row.uuid, null, {}));
-  else if (
-    msg?.model !== "<synthetic>" &&
-    typeof msg?.stop_reason === "string" &&
-    !["tool_use", "pause_turn"].includes(msg.stop_reason)
-  )
-    events.push(
-      event("turn_completed", [ctx.turnId, msg.id ?? row.uuid], null, {
-        stopReason: msg.stop_reason,
-      }),
-    );
+  else if (msg?.model !== "<synthetic>") {
+    // Only explicit outcomes end a turn. Truncation (max_tokens) may be
+    // continued by Claude Code, and unknown reasons stay unknown.
+    const kind = ended[msg?.stop_reason];
+    if (kind)
+      events.push(
+        event(kind, [ctx.turnId, msg.id ?? row.uuid], null, {
+          stopReason: msg.stop_reason,
+        }),
+      );
+  }
   return events;
 }

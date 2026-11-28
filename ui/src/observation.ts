@@ -1,5 +1,13 @@
 import type { Detail, Session, Quota } from "./api";
 
+export type Platform = "codex" | "claude-code";
+export const platformName = (platform: string) =>
+  platform === "claude-code" ? "Claude Code" : platform === "codex" ? "Codex" : platform;
+export const sessionPlatform = (session: Pick<Session, "id">): Platform =>
+  session.id.startsWith("claude-code:") ? "claude-code" : "codex";
+export const quotaPlatform = (quota: Pick<Quota, "pool">): Platform =>
+  quota.pool === "claude-code" ? "claude-code" : "codex";
+
 export function quotaRemaining(
   quota: Quota,
   unavailable = false,
@@ -61,7 +69,8 @@ export function quotasForOverview(quotas: Quota[], now = Date.now()) {
       quota.unbound ||
       !quota.accountId ||
       quota.accountId.startsWith("unknown:")
-        ? "unbound"
+        ? // Unbound observations from independent sources may be different accounts.
+          "unbound:" + (quota.displayGroup ?? "")
         : quota.accountId;
     const key = JSON.stringify([account, quota.pool, quota.window]);
     const valid =

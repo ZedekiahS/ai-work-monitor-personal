@@ -6,6 +6,8 @@ import {
   sessionForView,
   historyForDetail,
   accountName,
+  platformName,
+  sessionPlatform,
 } from "./observation";
 import {
   api,
@@ -40,6 +42,7 @@ import {
 
 export type Filters = {
   q: string;
+  platform: string;
   status: string;
   model: string;
   project: string;
@@ -50,6 +53,7 @@ export type Filters = {
 };
 export const emptyFilters: Filters = {
   q: "",
+  platform: "",
   status: "",
   model: "",
   project: "",
@@ -94,6 +98,15 @@ export function SessionFilters({
             onChange={(e) => set("q", e.target.value)}
           />
         </label>
+        <select
+          aria-label="平台筛选"
+          value={filters.platform}
+          onChange={(e) => set("platform", e.target.value)}
+        >
+          <option value="">全部平台</option>
+          <option value="codex">Codex</option>
+          <option value="claude-code">Claude Code</option>
+        </select>
         <select
           aria-label="状态筛选"
           value={filters.status}
@@ -229,7 +242,7 @@ export function SessionTable({
                       {s.relation === "fork" ? "分支" : "子 Agent"} ·{" "}
                     </span>
                   ) : null}
-                  {s.metadataOnly ? "" : ""}
+                  {platformName(sessionPlatform(s))} ·{" "}
                   {s.project || "项目未识别"} ·{" "}
                   {accounts?.accounts.find((a) => a.id === s.accountId)
                     ?.label || accountName(s.accountId)}
@@ -347,6 +360,7 @@ export function AgentTree({
               <StateBadge session={s} />
             </span>
             <span className="subline">
+              {platformName(sessionPlatform(s))} ·{" "}
               {s.relation === "fork"
                 ? "分支 · "
                 : depth
@@ -418,6 +432,7 @@ export function SessionBrowser({
       `${s.title} ${s.id} ${s.project}`
         .toLowerCase()
         .includes(filters.q.toLowerCase())) &&
+    (!filters.platform || sessionPlatform(s) === filters.platform) &&
     (!filters.status || s.state === filters.status) &&
     (!filters.model || s.model.includes(filters.model)) &&
     (!filters.project || s.project.includes(filters.project)) &&
