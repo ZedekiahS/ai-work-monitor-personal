@@ -28,6 +28,7 @@ import { readDatabaseHistory } from "../collector/database-history.js";
 import { execFile } from "node:child_process";
 import { HistoryRecovery } from "./history-recovery.js";
 import { cliPresence, inspectSourceDirectories, runCodexDoctor } from "./environment.js";
+import { checkInstructions } from "./instructions-check.js";
 const root = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   import.meta.url.includes("/dist/") ? "../.." : "..",
@@ -494,6 +495,29 @@ const server = http.createServer(async (req, res) => {
         json(res, 200, store.usageReport(url.searchParams));
         return;
       }
+      if (p === "/api/environment/projects") {
+        // Project folders seen in records: Codex session metadata, and the
+        // working directory at the start of each indexed Claude Code transcript.
+        const folders = new Set(
+          (store.db
+            .prepare("SELECT DISTINCT json_extract(json,'$.data.projectPath') p FROM events WHERE kind='session_meta' AND json_extract(json,'$.data.projectPath') IS NOT NULL")
+            .all() as { p: string }[]).map((r) => r.p),
+        );
+        for (const { path: file } of store.db
+          .prepare("SELECT path FROM cursors WHERE json_extract(context,'$.platform')='claude-code' AND json_extract(context,'$.sessionId') NOT LIKE '%:agent:%'")
+          .all() as { path: string }[]) {
+          try {
+            const fd = fs.openSync(file, "r");
+            const head = Buffer.alloc(64 * 1024);
+            const n = fs.readSync(fd, head, 0, head.length, 0);
+            fs.closeSync(fd);
+            const cwd = /"cwd":"((?:[^"\\]|\\.)*)"/.exec(head.subarray(0, n).toString("utf8"))?.[1];
+            if (cwd) folders.add(JSON.parse(`"${cwd}"`));
+          } catch {}
+        }
+        json(res, 200, { folders: [...folders].filter((f) => path.isAbsolute(f)).sort() });
+        return;
+      }
       if (p === "/api/sources") {
         json(res, 200, { sources: collectionSources(), scan: collector.scan });
         return;
@@ -665,6 +689,10 @@ const server = http.createServer(async (req, res) => {
           cli,
           ...(hooks && { hooks: { status: hooks.status, lastEvent: hooks.lastEvent } }),
         });
+        return;
+      }
+      if (p === "/api/environment/instructions-check") {
+        json(res, 200, await checkInstructions(v?.folder));
         return;
       }
       if (p === "/api/environment/codex-doctor") {

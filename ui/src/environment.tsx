@@ -5,7 +5,8 @@ import type {
   inspectSourceDirectories,
   runCodexDoctor,
 } from "../../server/environment";
-import { date, mutate, type Source } from "./api";
+import type { checkInstructions } from "../../server/instructions-check";
+import { date, mutate, useResource, type Source } from "./api";
 import { Button, ErrorBox, FormField, Panel } from "./components";
 
 type Files = Awaited<ReturnType<typeof inspectSourceDirectories>>;
@@ -19,6 +20,7 @@ type LocalReport = (
   hooks?: { status: string; lastEvent: string | null };
 };
 type Doctor = Awaited<ReturnType<typeof runCodexDoctor>>;
+type Instructions = Awaited<ReturnType<typeof checkInstructions>>;
 type Props = {
   sources: Source[];
   initialSourceId: string;
@@ -350,6 +352,67 @@ function SourcePanel({ sources, initialSourceId, onSourceSettings }: Props) {
   );
 }
 
+/** Read-only: compares AGENTS.md and CLAUDE.md in a project folder and gives hints. */
+function InstructionsCheck() {
+  const projects = useResource<{ folders?: string[] }>("/api/environment/projects");
+  const folders = projects.data?.folders ?? [];
+  const [folder, setFolder] = useState("");
+  const [report, setReport] = useState<Instructions | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function check() {
+    setReport(null);
+    setError("");
+    setBusy(true);
+    try {
+      setReport(await mutate<Instructions>("/api/environment/instructions-check", { folder: folder.trim() }));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "检查失败，请重试。");
+    } finally {
+      setBusy(false);
+    }
+  }
+  const label = { ok: "一致", info: "提示", warning: "需要注意" };
+  return (
+    <Panel
+      title="指令文件一致性"
+      subtitle="比较所选文件夹里的 AGENTS.md（Codex 读取）和 CLAUDE.md（Claude Code 读取）。只看这个文件夹本身，不含上级和子目录；只读取，不修改文件。"
+    >
+      <div className="settings-form">
+        <FormField label="项目文件夹">
+          <input
+            list="instruction-projects"
+            value={folder}
+            placeholder={folders.length ? "从记录中的项目选择，或粘贴文件夹路径" : "粘贴项目文件夹的完整路径"}
+            onChange={(event) => {
+              setFolder(event.target.value);
+              setReport(null);
+            }}
+          />
+          <datalist id="instruction-projects">
+            {folders.map((f) => <option key={f} value={f} />)}
+          </datalist>
+        </FormField>
+        <Button onClick={check} disabled={busy || !folder.trim()}>
+          {busy ? "正在检查…" : "检查指令文件"}
+        </Button>
+        {error && <ErrorBox message={error} />}
+        {report && (
+          <div role="status">
+            <p className="muted">
+              AGENTS.md：{report.files.agents ? `${report.files.agents.lines} 行` : "没有"} ·{" "}
+              {report.files.claude ? `${report.files.claude.name}：${report.files.claude.lines} 行` : "CLAUDE.md：没有"}
+            </p>
+            {report.findings.map((item) => (
+              <ResultRow key={item.title} title={`${label[item.level]} · ${item.title}`} value={item.detail} />
+            ))}
+          </div>
+        )}
+      </div>
+    </Panel>
+  );
+}
+
 export function EnvironmentPage(props: Props) {
   return (
     <>
@@ -360,6 +423,7 @@ export function EnvironmentPage(props: Props) {
         )}
       </div>
       <SourcePanel key={props.initialSourceId} {...props} />
+      <InstructionsCheck />
     </>
   );
 }
