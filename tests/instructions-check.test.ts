@@ -18,9 +18,9 @@ const levels = async (dir: string) => (await checkInstructions(dir)).findings.ma
 
 test("missing, one-sided and imported instruction files", async (t) => {
   assert.deepEqual(await levels(project(t, {})), ["info:没有找到指令文件"]);
-  assert.deepEqual(await levels(project(t, { "AGENTS.md": "# A\nrule" })), ["warning:只有 AGENTS.md"]);
+  assert.deepEqual(await levels(project(t, { "AGENTS.md": "# A\nrule" })), ["info:只有 AGENTS.md"]);
   assert.deepEqual(await levels(project(t, { "CLAUDE.md": "rule" })), ["warning:只有 CLAUDE.md"]);
-  assert.deepEqual(await levels(project(t, { "AGENTS.md": "rule", ".claude/CLAUDE.md": "@AGENTS.md" })), [
+  assert.deepEqual(await levels(project(t, { "AGENTS.md": "rule", ".claude/CLAUDE.md": "@../AGENTS.md" })), [
     "ok:.claude/CLAUDE.md 引用了 AGENTS.md",
   ]);
   const extra = await checkInstructions(project(t, { "AGENTS.md": "rule", "CLAUDE.md": "@AGENTS.md\nonly claude" }));
@@ -45,4 +45,24 @@ test("never writes and rejects relative or missing folders", async (t) => {
   assert.equal(readFileSync(join(dir, "CLAUDE.md"), "utf8"), "b");
   await assert.rejects(checkInstructions("relative/path"), /完整路径/);
   await assert.rejects(checkInstructions(join(dir, "nope")), /找不到/);
+});
+
+test("review fixes: ancestor CLAUDE.md, nested and indirect imports, moved rules", async (t) => {
+  const root = project(t, { "CLAUDE.md": "parent rules", "app/AGENTS.md": "rule" });
+  assert.deepEqual(await levels(join(root, "app")), ["warning:只有 AGENTS.md，但上级目录有 Claude 指令文件"]);
+  // .claude/CLAUDE.md imports relative to itself.
+  assert.deepEqual(await levels(project(t, { "AGENTS.md": "rule", ".claude/CLAUDE.md": "@../AGENTS.md" })), [
+    "ok:.claude/CLAUDE.md 引用了 AGENTS.md",
+  ]);
+  // "@AGENTS.md" inside .claude/ would point at .claude/AGENTS.md, which does not exist.
+  assert.equal((await checkInstructions(project(t, { "AGENTS.md": "rule", ".claude/CLAUDE.md": "@AGENTS.md" }))).findings[0].level, "warning");
+  // Through another file, and not when only mentioned in a code span.
+  assert.deepEqual(await levels(project(t, { "AGENTS.md": "rule", "CLAUDE.md": "@docs/shared.md", "docs/shared.md": "@../AGENTS.md" })), [
+    "ok:CLAUDE.md 引用了 AGENTS.md",
+  ]);
+  assert.equal((await checkInstructions(project(t, { "AGENTS.md": "rule", "CLAUDE.md": "see `@AGENTS.md`" }))).findings[0].level, "warning");
+  assert.deepEqual(
+    await levels(project(t, { "AGENTS.md": "# Build\n- run tests\n# Deploy\n- tag", "CLAUDE.md": "# Build\n- tag\n# Deploy\n- run tests" })),
+    ["warning:规则相同，但放在不同章节下"],
+  );
 });

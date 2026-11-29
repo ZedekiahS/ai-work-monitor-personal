@@ -15,8 +15,10 @@ const secretPatterns: RegExp[] = [
   /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g,
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
 ];
+// key = value, key: value and JSON "key": "value" for keys that name a credential
+// (apiKey, OPENAI_API_KEY, client_secret, refresh_token, password, ...).
 const assignment =
-  /\b(api[_-]?key|access[_-]?token|auth[_-]?token|secret|password|passwd|token)(\s*[:=]\s*)(["']?)[^\s"'`,;]{6,}\3/gi;
+  /\b([A-Za-z0-9_.-]*(?:api[_-]?key|apikey|token|secret|password|passwd|pwd|credentials?|private[_-]?key))(["']?\s*[:=]\s*)("[^"\n]*"|'[^'\n]*'|[^\s"'`,;}\]]{4,})/gi;
 const bearer = /\b(Bearer\s+)[A-Za-z0-9._~+/-]{12,}=*/g;
 const email = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
 // Windows drive and UNC paths, and home-rooted POSIX paths.
@@ -27,7 +29,10 @@ export function redact(text: string) {
   let out = text;
   for (const p of secretPatterns) out = out.replace(p, "[已隐藏的密钥]");
   out = out
-    .replace(assignment, (_m, key, sep) => `${key}${sep}[已隐藏]`)
+    .replace(assignment, (_m, key, sep, value: string) => {
+      const quote = /^["']/.test(value) ? value[0] : "";
+      return `${key}${sep}${quote}[已隐藏]${quote}`;
+    })
     .replace(bearer, "$1[已隐藏]")
     .replace(email, "[已隐藏的邮箱]")
     .replace(windowsPath, "[路径]")
@@ -101,9 +106,9 @@ export function claudeTranscriptEvents(jsonl: string, sessionId: string): Event[
       if (b?.type === "tool_use") push(row, "tool_started", { name: b.name });
       if (b?.type === "tool_result") push(row, "tool_finished", {});
     }
-    if (row.type === "assistant" && row.message?.stop_reason === "end_turn")
-      push(row, "turn_completed", { stopReason: "end_turn" });
   }
+  // Turn outcomes come from the indexed events (see the export route), so the
+  // export agrees with the task detail instead of re-deriving them here.
   return out;
 }
 
@@ -175,7 +180,7 @@ export function renderSessionHtml(
   const notice = fromTranscript
     ? "对话正文是导出时从本机 Claude Code 记录文件读取的，本程序不保存正文。"
     : claude
-      ? "没有找到这条会话的 Claude Code 记录文件，本程序也不保存正文，这份导出只包含轮次和工具调用名称。"
+      ? "没有读取这条会话的 Claude Code 记录文件（来源已停止采集，或文件已不在原处）。本程序不保存正文，这份导出只包含轮次和工具调用名称。"
       : textCount
       ? ""
       : "这条记录里没有可导出的对话正文。";

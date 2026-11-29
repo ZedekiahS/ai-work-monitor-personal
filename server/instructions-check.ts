@@ -4,6 +4,7 @@
 // .claude/CLAUDE.md and can import another file with an "@path" line.
 // Nothing here writes, renames or creates files.
 import { readFile, realpath, stat } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 
 const maxBytes = 1024 * 1024;
@@ -37,9 +38,71 @@ const headings = (text: string) =>
     .split(/\r?\n/)
     .map((l) => /^#{1,6}\s+(.+?)\s*#*$/.exec(l.trim())?.[1])
     .filter((h): h is string => !!h);
-/** Whether CLAUDE.md pulls AGENTS.md in through a Claude Code import line. */
-const importsAgents = (text: string) =>
-  /(^|\s)@(\.\/)?AGENTS\.md(\s|$)/im.test(text);
+/** "@path" imports outside code spans and fences; "\ " escapes a space. */
+function importPaths(text: string) {
+  const out: string[] = [];
+  let fence = false;
+  for (const raw of text.split(/\r?\n/)) {
+    if (/^\s*(```|~~~)/.test(raw)) {
+      fence = !fence;
+      continue;
+    }
+    if (fence) continue;
+    for (const m of raw.replace(/`[^`]*`/g, "").matchAll(/(?:^|\s)@((?:\\ |\S)+)/g))
+      out.push(m[1].replace(/\\ /g, " "));
+  }
+  return out;
+}
+/**
+ * Whether a Claude Code instruction file reaches AGENTS.md through imports.
+ * Claude Code resolves a relative import against the importing file and
+ * follows imports up to four hops.
+ */
+async function importsFile(file: string, text: string, target: string, depth = 1): Promise<boolean> {
+  if (depth > 4) return false;
+  for (const p of importPaths(text)) {
+    const full = path.resolve(
+      path.dirname(file),
+      /^~[\\/]/.test(p) ? path.join(os.homedir(), p.slice(2)) : p,
+    );
+    let real: string;
+    try {
+      real = await realpath(full);
+    } catch {
+      continue;
+    }
+    if (real === target) return true;
+    try {
+      const info = await stat(real);
+      if (info.isFile() && info.size <= maxBytes && (await importsFile(real, await readFile(real, "utf8"), target, depth + 1)))
+        return true;
+    } catch {}
+  }
+  return false;
+}
+/** Lines grouped under their nearest heading, to tell moved rules apart. */
+const sectioned = (text: string) => {
+  let heading = "";
+  const out = new Set<string>();
+  for (const raw of text.split(/\r?\n/)) {
+    const h = /^#{1,6}\s+(.+?)\s*#*$/.exec(raw.trim())?.[1];
+    if (h) heading = h;
+    else for (const l of lines(raw)) out.add(heading + "\u0000" + l);
+  }
+  return out;
+};
+/** CLAUDE.md or CLAUDE.local.md in this folder or any folder above it. */
+async function claudeAbove(dir: string) {
+  for (let d = dir; ; ) {
+    for (const name of ["CLAUDE.md", "CLAUDE.local.md"])
+      try {
+        if ((await stat(path.join(d, name))).isFile()) return path.join(d, name);
+      } catch {}
+    const up = path.dirname(d);
+    if (up === d) return null;
+    d = up;
+  }
+}
 
 export async function checkInstructions(folder: string) {
   if (typeof folder !== "string" || !path.isAbsolute(folder))
@@ -63,12 +126,23 @@ export async function checkInstructions(folder: string) {
       "没有找到指令文件",
       "根目录下没有 AGENTS.md 或 CLAUDE.md。两个工具都会按默认方式工作；如需项目规则，可以只写一份 AGENTS.md，再让 CLAUDE.md 引用它。",
     );
-  else if (agents && !claude)
-    add(
-      "warning",
-      "只有 AGENTS.md",
-      "Codex 会读取 AGENTS.md，Claude Code 默认读取 CLAUDE.md。如果希望 Claude Code 遵守同一套规则，可以新建 CLAUDE.md，内容写一行 @AGENTS.md 来引用它。",
-    );
+  else if (agents && !claude) {
+    // Claude Code v2.1.277+ reads AGENTS.md itself, but only when no CLAUDE.md
+    // or CLAUDE.local.md exists here or in any folder above.
+    const blocking = await claudeAbove(dir);
+    if (blocking)
+      add(
+        "warning",
+        "只有 AGENTS.md，但上级目录有 Claude 指令文件",
+        `上级的 ${blocking} 存在时，Claude Code 只读 CLAUDE.md，不会读这里的 AGENTS.md。如果希望 Claude Code 也遵守它，可以在这里新建 CLAUDE.md，写一行 @AGENTS.md。`,
+      );
+    else
+      add(
+        "info",
+        "只有 AGENTS.md",
+        "Codex 会读取它。Claude Code v2.1.277 及以上在没有 CLAUDE.md 时也会直接读取 AGENTS.md，两个工具规则相同。更早版本的 Claude Code 只读 CLAUDE.md，需要的话可以加一个只写 @AGENTS.md 的 CLAUDE.md。",
+      );
+  }
   else if (!agents && claude)
     add(
       "warning",
@@ -78,8 +152,9 @@ export async function checkInstructions(folder: string) {
   else if (agents && claude) {
     if (agents.real === claude.real)
       add("ok", "两个文件指向同一份内容", `${claude.name} 和 AGENTS.md 是同一个文件（链接），两个工具读到的规则相同。`);
-    else if (importsAgents(claude.text)) {
-      const own = lines(claude.text).filter((l) => !/^@(\.\/)?AGENTS\.md$/i.test(l));
+    else if (await importsFile(path.join(dir, claude.name), claude.text, agents.real)) {
+      // Lines that are only imports are not instructions of their own.
+      const own = lines(claude.text).filter((l) => !/^(@(\\ |\S)+\s*)+$/.test(l));
       add(
         "ok",
         `${claude.name} 引用了 AGENTS.md`,
@@ -92,7 +167,16 @@ export async function checkInstructions(folder: string) {
         c = new Set(lines(claude.text));
       const shared = [...a].filter((l) => c.has(l)).length;
       const similarity = Math.round((shared / Math.max(1, Math.max(a.size, c.size))) * 100);
-      if (shared === a.size && shared === c.size)
+      const sa = sectioned(agents.text),
+        sc = sectioned(claude.text);
+      const sameSections = sa.size === sc.size && [...sa].every((l) => sc.has(l));
+      if (shared === a.size && shared === c.size && !sameSections)
+        add(
+          "warning",
+          "规则相同，但放在不同章节下",
+          `AGENTS.md 和 ${claude.name} 的行相同，但有的规则所在章节不一样，可能改变它的适用范围。建议核对后保持一致，或让 ${claude.name} 只写一行 @AGENTS.md。本检查不会修改任何文件。`,
+        );
+      else if (shared === a.size && shared === c.size)
         add("ok", "两份文件内容一致", "AGENTS.md 和 " + claude.name + " 的有效内容相同。以后修改时需要两边同步；也可以改成让 " + claude.name + " 只写一行 @AGENTS.md。");
       else {
         const ha = headings(agents.text),

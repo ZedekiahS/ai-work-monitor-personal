@@ -66,3 +66,45 @@ test("store report groups reconciled points by period, platform, project and mod
   assert.equal(priced.rows.find((r) => r.platform === "codex")!.cost, 1);
   assert.equal(priced.rows.find((r) => r.platform === "claude-code")!.cost, null);
 });
+
+test("projects join by folder across tools and stay apart when only the name matches", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "aiwm-report-"));
+  const store = new Store(dir);
+  t.after(() => {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const session = store.db.prepare(
+    "INSERT INTO sessions(id,title,project,project_id,model,source_id,started_at,updated_at,state,evidence,usage) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+  );
+  const point = store.db.prepare("INSERT INTO usage_points VALUES(?,?,?,?,?,?,?,?)");
+  const add = (s: string, projectId: string, provider: string) => {
+    session.run(s, "t", "app", projectId, "m", "src", "2026-11-28T00:00:00Z", "2026-11-28T00:00:00Z", "completed", "confirmed", "{}");
+    point.run("p" + s, s, "2026-11-28T10:00:00Z", "m", projectId, null, JSON.stringify({ input: 10, cached: 0, output: 0, reasoning: 0, total: 10 }), JSON.stringify({ provider }));
+  };
+  add("codex1", "id-codex", "codex");
+  add("claude-code:c1", "id-claude", "claude-code");
+  add("codex2", "id-other", "codex");
+  const folders = new Map([
+    ["id-codex", join("/work", "a", "app")],
+    ["id-claude", join("/work", "a", "app")],
+    ["id-other", join("/work", "b", "app")],
+  ]);
+  const rows = store.usageReport(new URLSearchParams({ period: "day" }), folders).rows;
+  const byKey = new Map<string, number>();
+  for (const r of rows) byKey.set(r.projectKey, (byKey.get(r.projectKey) ?? 0) + r.total);
+  assert.equal(byKey.size, 2);
+  assert.deepEqual([...byKey.values()].sort(), [10, 20]);
+  assert.deepEqual([...new Set(rows.map((r) => r.project))].sort(), ["app（a）", "app（b）"]);
+});
+
+test("Haiku 5.5 is not priced by default", () => {
+  const dir = mkdtempSync(join(tmpdir(), "aiwm-report-"));
+  const store = new Store(dir);
+  try {
+    assert.ok(!store.usageReport().prices.some((p) => p.model === "claude-haiku-5-5"));
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

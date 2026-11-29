@@ -376,7 +376,7 @@ function InstructionsCheck() {
   return (
     <Panel
       title="指令文件一致性"
-      subtitle="比较所选文件夹里的 AGENTS.md（Codex 读取）和 CLAUDE.md（Claude Code 读取）。只看这个文件夹本身，不含上级和子目录；只读取，不修改文件。"
+      subtitle="比较所选文件夹里的 AGENTS.md（Codex 读取）和 CLAUDE.md（Claude Code 读取）。只比较这个文件夹里的两份文件，另外会查看上级目录有没有 CLAUDE.md，不看子目录；只读取，不修改文件。"
     >
       <div className="settings-form">
         <FormField label="项目文件夹">

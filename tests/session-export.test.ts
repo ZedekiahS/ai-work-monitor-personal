@@ -53,7 +53,7 @@ test("renders escaped messages, collapses tool calls and injected instructions",
 
 test("Claude Code exports without a transcript say the text is missing", () => {
   const html = renderSessionHtml({ ...session, id: "claude-code:x" }, [ev("user_message", {})]);
-  assert.ok(html.includes("没有找到这条会话的 Claude Code 记录文件"));
+  assert.ok(html.includes("没有读取这条会话的 Claude Code 记录文件"));
 });
 
 test("a record that starts mid-session says so", () => {
@@ -80,10 +80,20 @@ test("Claude transcript rows become messages and tool calls for the matching ses
     "tool_started:Bash",
     "tool_finished",
     "agent_message:done",
-    "turn_completed",
   ]);
   assert.deepEqual(kinds("claude-code:abc:agent:sub"), ["agent_message:agent text"]);
   const html = renderSessionHtml({ ...session, id: "claude-code:abc" }, claudeTranscriptEvents(jsonl, "claude-code:abc"), undefined, true);
   assert.ok(html.includes("从本机 Claude Code 记录文件读取"));
   assert.ok(html.includes(">hello<"));
+});
+
+test("credentials in JSON and env-style config are hidden, ordinary counters are kept", () => {
+  const out = redact(
+    '{"password": "hunter2 with space", "apiKey":"abcd1234", "client_secret": \'s3cr3tvalue\', "refresh_token": "rt-xyz-123"}\n' +
+      "OPENAI_API_KEY=abc123def456\nmax_tokens: 4000",
+  );
+  for (const leaked of ["hunter2", "abcd1234", "s3cr3tvalue", "rt-xyz-123", "abc123def456"])
+    assert.ok(!out.includes(leaked), leaked + " leaked: " + out);
+  assert.ok(out.includes('"password": "[已隐藏]"'));
+  assert.ok(out.includes("max_tokens: 4000"));
 });

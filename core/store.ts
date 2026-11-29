@@ -769,20 +769,31 @@ export class Store {
     };
   }
   /** Report rows by period, platform, project and model with an estimated cost. */
-  usageReport(params = new URLSearchParams()) {
+  usageReport(params = new URLSearchParams(), folders = new Map<string, string>()) {
     const from = params.get("from") ?? "", to = params.get("to") ?? "9999";
     const period = (["day", "week", "month"] as const).find((p) => p === params.get("period")) ?? "day";
     const only = params.get("platform") || null;
     const prices = this.getSetting<ModelPrice[]>("priceTable", defaultPrices);
     const byModel = new Map(prices.map((p) => [p.model, p]));
     const groups = new Map<string, ReportRow>();
+    // A project is its folder when known (the same folder has a different id in
+    // each tool), else its id. Folders that share a name stay separate.
+    const projectKey = (id: string) => {
+      const folder = folders.get(id);
+      return folder ? "folder:" + (process.platform === "win32" ? folder.toLowerCase() : folder) : id;
+    };
+    const labels = new Map<string, Set<string>>(),
+      folderOf = new Map<string, string>();
     for (const r of this.db
       .prepare(
-        "SELECT u.usage,u.model,s.project,json_extract(u.event_json,'$.provider') platform,substr(u.occurred_at,1,10) day FROM usage_points u JOIN sessions s ON s.id=u.session_id WHERE u.occurred_at>=? AND u.occurred_at<=?",
+        "SELECT u.usage,u.model,s.project,s.project_id,json_extract(u.event_json,'$.provider') platform,substr(u.occurred_at,1,10) day FROM usage_points u JOIN sessions s ON s.id=u.session_id WHERE u.occurred_at>=? AND u.occurred_at<=?",
       )
       .all(from, to) as any[]) {
       if (only && r.platform !== only) continue;
-      const row = { period: periodOf(r.day, period), platform: r.platform, project: r.project, model: r.model };
+      const pkey = projectKey(r.project_id);
+      labels.set(r.project, (labels.get(r.project) ?? new Set<string>()).add(pkey));
+      if (folders.has(r.project_id)) folderOf.set(pkey, folders.get(r.project_id)!);
+      const row = { period: periodOf(r.day, period), platform: r.platform, projectKey: pkey, project: r.project, model: r.model };
       const key = JSON.stringify(row);
       const sum = groups.get(key) ?? { ...row, ...zeroUsage() };
       const u = JSON.parse(r.usage) as Usage;
@@ -792,7 +803,15 @@ export class Store {
     return {
       period,
       rows: [...groups.values()]
-        .map((r) => ({ ...r, cost: estimateCost(r, byModel.get(r.model)) }))
+        .map((r) => {
+          // Name same-named but different projects by their parent folder.
+          const folder = folderOf.get(r.projectKey);
+          const project =
+            (labels.get(r.project)?.size ?? 0) > 1
+              ? `${r.project}（${folder ? path.basename(path.dirname(folder)) || folder : r.projectKey.slice(-6)}）`
+              : r.project;
+          return { ...r, project, cost: estimateCost(r, byModel.get(r.model)) };
+        })
         .sort((a, b) => b.period.localeCompare(a.period) || b.total - a.total),
       prices,
       usageUncertain: !!this.db.prepare(

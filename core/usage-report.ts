@@ -16,6 +16,8 @@ export interface ModelPrice {
 export interface ReportRow extends Usage {
   period: string;
   platform: string;
+  /** Folder of the project when known, else its id. */
+  projectKey: string;
   project: string;
   model: string;
 }
@@ -30,10 +32,11 @@ export function periodOf(day: string, period: Period) {
 }
 
 // Published first-party Claude API rates as of 2026-11; edit locally as needed.
+// Haiku 5.5 is left out: its price rises past 100K-token prompts and its
+// cache-read rate is unpublished, which one flat row cannot express.
 export const defaultPrices: ModelPrice[] = [
   { model: "claude-opus-5-5", input: 4, cachedInput: 0.2, output: 20 },
   { model: "claude-sonnet-5-5", input: 2, cachedInput: 0.1, output: 10 },
-  { model: "claude-haiku-5-5", input: 0.1, cachedInput: null, output: 0.5 },
 ];
 
 export function validPrices(value: unknown): ModelPrice[] {

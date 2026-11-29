@@ -86,6 +86,42 @@ const collector = new Collector(store, () => {
       "data: " + JSON.stringify({ revision, scan: collector.scan }) + "\n\n",
     );
 });
+const transcriptCwd = new Map<string, string | null>();
+/**
+ * Project folder for each project id seen in records: Codex session metadata,
+ * and the working directory at the start of each indexed Claude Code
+ * transcript. Project ids differ between tools for one folder; the folder joins them.
+ */
+function projectFolders() {
+  const folders = new Map<string, string>();
+  for (const r of store.db
+    .prepare("SELECT DISTINCT project_id id,json_extract(json,'$.data.projectPath') p FROM events WHERE kind='session_meta' AND json_extract(json,'$.data.projectPath') IS NOT NULL")
+    .all() as { id: string; p: string }[])
+    if (path.isAbsolute(r.p)) folders.set(r.id, path.normalize(r.p));
+  for (const r of store.db
+    .prepare("SELECT c.path file,s.project_id id FROM cursors c JOIN sessions s ON s.id=json_extract(c.context,'$.sessionId') WHERE json_extract(c.context,'$.platform')='claude-code'")
+    .all() as { file: string; id: string }[]) {
+    if (folders.has(r.id)) continue;
+    if (!transcriptCwd.has(r.file)) {
+      let cwd: string | null = null;
+      try {
+        const fd = fs.openSync(r.file, "r");
+        try {
+          const head = Buffer.alloc(64 * 1024);
+          const n = fs.readSync(fd, head, 0, head.length, 0);
+          const raw = /"cwd":"((?:[^"\\]|\\.)*)"/.exec(head.subarray(0, n).toString("utf8"))?.[1];
+          if (raw) cwd = JSON.parse(`"${raw}"`);
+        } finally {
+          fs.closeSync(fd);
+        }
+      } catch {}
+      transcriptCwd.set(r.file, cwd);
+    }
+    const cwd = transcriptCwd.get(r.file);
+    if (cwd && path.isAbsolute(cwd)) folders.set(r.id, path.normalize(cwd));
+  }
+  return folders;
+}
 function collectionSources() {
   const configs = collector.configs();
   const active = new Set(configs.map((source) => source.id));
@@ -434,21 +470,35 @@ const server = http.createServer(async (req, res) => {
           "Content-Type": "text/html; charset=utf-8",
           "Cache-Control": "no-store",
         });
-        // Claude Code text lives only in its transcript; read it from the indexed file.
+        // Claude Code text lives only in its transcript. Read it only while its
+        // source is still collected, and only up to the part already indexed:
+        // nothing written after collection stopped is exported.
+        const stored = store.allEvents(id);
         let transcript: Event[] | null = null;
-        if (id.startsWith("claude-code:")) {
-          const cursor = store.db
-            .prepare("SELECT path FROM cursors WHERE json_extract(context,'$.sessionId')=? LIMIT 1")
-            .get(id) as { path: string } | undefined;
+        const source = collector.configs().find((c) => c.id === session.sourceId);
+        const cursor = id.startsWith("claude-code:") && source
+          ? (store.db
+              .prepare("SELECT path,offset FROM cursors WHERE json_extract(context,'$.sessionId')=? LIMIT 1")
+              .get(id) as { path: string; offset: number } | undefined)
+          : undefined;
+        const inside = cursor && source && path.relative(path.resolve(source.path), path.resolve(cursor.path));
+        if (cursor && inside && !inside.startsWith("..") && !path.isAbsolute(inside)) {
+          let fd: number | null = null;
           try {
-            if (cursor) transcript = claudeTranscriptEvents(fs.readFileSync(cursor.path, "utf8"), id);
+            fd = fs.openSync(cursor.path, "r");
+            const indexed = Buffer.alloc(Math.min(cursor.offset, fs.fstatSync(fd).size));
+            fs.readSync(fd, indexed, 0, indexed.length, 0);
+            transcript = [
+              ...claudeTranscriptEvents(indexed.toString("utf8"), id),
+              ...stored.filter((e) => ["turn_completed", "turn_failed", "turn_cancelled"].includes(e.kind)),
+            ];
           } catch {
             transcript = null;
+          } finally {
+            if (fd !== null) fs.closeSync(fd);
           }
         }
-        res.end(
-          renderSessionHtml(session, transcript ?? store.allEvents(id), undefined, !!transcript),
-        );
+        res.end(renderSessionHtml(session, transcript ?? stored, undefined, !!transcript));
         return;
       }
       const detail = p.match(/^\/api\/sessions\/([^/]+)$/);
@@ -492,30 +542,11 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       if (p === "/api/usage/report") {
-        json(res, 200, store.usageReport(url.searchParams));
+        json(res, 200, store.usageReport(url.searchParams, projectFolders()));
         return;
       }
       if (p === "/api/environment/projects") {
-        // Project folders seen in records: Codex session metadata, and the
-        // working directory at the start of each indexed Claude Code transcript.
-        const folders = new Set(
-          (store.db
-            .prepare("SELECT DISTINCT json_extract(json,'$.data.projectPath') p FROM events WHERE kind='session_meta' AND json_extract(json,'$.data.projectPath') IS NOT NULL")
-            .all() as { p: string }[]).map((r) => r.p),
-        );
-        for (const { path: file } of store.db
-          .prepare("SELECT path FROM cursors WHERE json_extract(context,'$.platform')='claude-code' AND json_extract(context,'$.sessionId') NOT LIKE '%:agent:%'")
-          .all() as { path: string }[]) {
-          try {
-            const fd = fs.openSync(file, "r");
-            const head = Buffer.alloc(64 * 1024);
-            const n = fs.readSync(fd, head, 0, head.length, 0);
-            fs.closeSync(fd);
-            const cwd = /"cwd":"((?:[^"\\]|\\.)*)"/.exec(head.subarray(0, n).toString("utf8"))?.[1];
-            if (cwd) folders.add(JSON.parse(`"${cwd}"`));
-          } catch {}
-        }
-        json(res, 200, { folders: [...folders].filter((f) => path.isAbsolute(f)).sort() });
+        json(res, 200, { folders: [...new Set(projectFolders().values())].sort() });
         return;
       }
       if (p === "/api/sources") {

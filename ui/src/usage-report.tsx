@@ -8,6 +8,7 @@ type Price = { model: string; input: number; cachedInput: number | null; output:
 type Row = {
   period: string;
   platform: string;
+  projectKey?: string;
   project: string;
   model: string;
   input: number;
@@ -36,7 +37,8 @@ function group(rows: Row[], by: "project" | "platform") {
   const out = new Map<string, Group>();
   for (const r of rows) {
     const label = by === "platform" ? platformName(r.platform) : r.project || "项目未识别";
-    const key = JSON.stringify([r.period, label]);
+    // Projects group by folder (projectKey); two folders with one name stay apart.
+    const key = JSON.stringify([r.period, by === "platform" ? label : (r.projectKey ?? label)]);
     const g = out.get(key) ?? {
       period: r.period,
       label,
@@ -239,14 +241,20 @@ function PriceTable({
     setRows((all) => all.map((r, j) => (j === i ? { ...r, [field]: value } : r)));
   const save = async () => {
     const filled = rows.filter((r) => r.model.trim() && (r.input.trim() || r.output.trim()));
+    // A missing price must not be saved as 0, which would read as free.
+    const half = filled.find((r) => !r.input.trim() || !r.output.trim());
+    if (half) {
+      onError(`${half.model.trim()} 需要同时填写输入和输出单价；不想定价就把两项都留空。`);
+      return;
+    }
     setBusy(true);
     try {
       await mutate("/api/prices", {
         prices: filled.map((r) => ({
           model: r.model.trim(),
-          input: Number(r.input || 0),
+          input: Number(r.input),
           cachedInput: r.cachedInput.trim() === "" ? null : Number(r.cachedInput),
-          output: Number(r.output || 0),
+          output: Number(r.output),
         })),
       });
       onSaved();
@@ -261,7 +269,7 @@ function PriceTable({
       <summary>价格表（美元 / 百万 Token，只存在本机）</summary>
       <Panel
         title="价格表"
-        subtitle="预填的是 Claude API 公开单价（2026-11）。Claude 的缓存写入按输入单价计，实际会略高。缓存读取留空时按输入单价计。不填单价的模型显示为未定价。"
+        subtitle="预填的是 Claude Opus 5.5 和 Sonnet 5.5 的 API 公开单价（2026-11）；Haiku 5.5 超过 10 万 Token 的长提示词会涨价，一行单价表达不了，所以没有预填。Claude 的缓存写入按输入单价计，实际会略高。缓存读取留空时按输入单价计。不填单价的模型显示为未定价。"
         action={
           <Button disabled={busy} onClick={save}>
             {busy ? "保存中…" : "保存价格表"}
