@@ -2,7 +2,7 @@
 
 在 Windows 上，从「我的工具」打开 **AI Monitor** 可以查看 Codex 和 Claude Code 的会话与项目 Token 用量，以及 Codex 的任务状态和剩余额度。如果刚完成的会话没有出现，可以切到 **环境检查**，确认 Monitor 能否读到对应的会话日志。两项工具都随桌面客户端提供，单机使用无需注册平台账号。
 
-**获取 Windows 版**　已发布的 `v0.2.0-candidate.5` 预发布安装包打开后直接进入监控台。要使用本文展示的「我的工具」和环境检查，请从包含此 README 的源码启动。[下载个人监控台](https://github.com/ZedekiahS/ai-work-monitor-personal/releases/tag/v0.2.0-candidate.5) · [从源码启动](#从源码启动)
+**获取 Windows 版**　下载 `v0.2.0-candidate.8` 预发布版，安装 AI Work Monitor 后从「我的工具」打开监控台或环境检查。只需要桌面浮窗时，可选择同版 AI Usage Window 安装包。[下载 Windows 安装包](https://github.com/ZedekiahS/ai-work-monitor-personal/releases/tag/v0.2.0-candidate.8) · [从源码启动](#从源码启动)
 
 ## 工具怎么用
 
@@ -33,7 +33,9 @@ npm run desktop
 
 `desktop:prepare` 下载本项目锁定版本的 Electron。之后可直接用 `npm run desktop` 打开「我的工具」。关闭主窗口后，Monitor 会继续在托盘采集。要完全退出，在托盘菜单选择「退出并停止本产品采集」。
 
-也可以在构建后运行 `npm start`，用浏览器打开终端打印的完整本机链接。默认监听 `127.0.0.1:4318`，链接包含本机访问凭据，请仅在本机使用。
+桌面端优先使用 `127.0.0.1:4318`，端口被占用时自动切换到空闲的本机端口。再次打开监控台或浮窗会回到同一桌面实例。
+
+从源码启动浏览器版时，运行 `npm start` 并打开终端打印的完整本机链接。浏览器版默认固定使用 4318；需要系统分配空闲端口时，先在 PowerShell 中设置 `$env:AIWM_PORT = '0'`。启动链接含访问凭据，请仅在本机使用。
 
 ## 数据与共享
 

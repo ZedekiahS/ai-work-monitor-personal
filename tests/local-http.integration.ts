@@ -6,10 +6,53 @@ import os from "node:os";
 import net from "node:net";
 import http from "node:http";
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { Store } from "../core/store.js";
 import { SyncClient } from "../collector/sync.js";
+
+test("桌面端口冲突时服务只在实际绑定的本机端口接受请求", { timeout: 30000 }, async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aiwm-port-"));
+  const holder = net.createServer(socket => socket.end());
+  holder.listen(0, "127.0.0.1");
+  await once(holder, "listening");
+  const preferred = (holder.address() as net.AddressInfo).port;
+  const key = "test-port-fallback";
+  const child = spawn(process.execPath, ["--import", "tsx", "server/index.ts"], {
+    env: {
+      ...process.env, AIWM_PORT: String(preferred), AIWM_LAUNCH_TOKEN: key,
+      AIWM_DATA_DIR: path.join(dir, "data"), CODEX_HOME: path.join(dir, "codex"),
+      CLAUDE_CONFIG_DIR: path.join(dir, "claude"), AIWM_QUOTA_DISABLED: "1",
+    },
+    stdio: ["ignore", "ignore", "ignore", "ipc"], windowsHide: true,
+  });
+  const exited = once(child, "exit");
+  t.after(async () => {
+    child.kill();
+    await exited;
+    await new Promise<void>(resolve => holder.close(() => resolve()));
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const port = await Promise.race([
+    new Promise<number>(resolve => child.on("message", (msg: any) => {
+      if (msg?.type === "credential-key-request")
+        child.send({ type: "credential-key", key: Buffer.alloc(32, 1).toString("base64") });
+      if (msg?.type === "listening") resolve(msg.port);
+    })),
+    exited.then(() => { throw Error("服务在绑定端口前退出"); }),
+  ]);
+  assert.ok(Number.isInteger(port) && port > 0 && port !== preferred);
+  const base = "http://127.0.0.1:" + port;
+  const auth = { Authorization: "Bearer " + key };
+  assert.equal((await fetch(base + "/api/overview")).status, 401);
+  assert.equal((await fetch(base + "/api/overview", { headers: { ...auth, Origin: base } })).status, 200);
+  assert.equal((await fetch(base + "/api/overview", {
+    headers: { ...auth, Origin: "http://127.0.0.1:" + preferred },
+  })).status, 403);
+  assert.equal(holder.listening, true);
+});
+
 test(
   "真实本机HTTP：鉴权/Origin、私密正文不导出、备注、备份恢复和删除标记",
   { timeout: 60000 },

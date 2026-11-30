@@ -12,7 +12,7 @@ const source = fs.readFileSync(
 );
 const redirected =
   "C:\\Users\\tester\\AppData\\Local\\Packages\\sandbox.{12345678-1234-1234-1234-123456789abc}\\AC";
-type Fault = "spawn" | "exit" | "credentials" | "none";
+type Fault = "spawn" | "exit" | "credentials" | "silent" | "none";
 
 async function runStartup(
   options: {
@@ -22,6 +22,9 @@ async function runStartup(
     fault?: Fault;
     ownsLock?: boolean;
     portOccupied?: boolean;
+    requestedPort?: number;
+    reportedPort?: number;
+    slowDatabase?: boolean;
     secondInstance?: boolean;
     minimized?: boolean;
     widgetDefault?: boolean;
@@ -31,6 +34,10 @@ async function runStartup(
 ) {
   const actions: string[] = [];
   const openedPages: string[] = [];
+  const openedOrigins: string[] = [];
+  const requestOrigins: string[] = [];
+  let widgetBase: string | undefined, preferredPort: string | undefined;
+  let pollNotifications: (() => Promise<void>) | undefined;
   let openFromWidget: ((page: string) => Promise<void>) | undefined;
   const errors: { title: string; message: string }[] = [];
   const writes: { file: string; value: string }[] = [];
@@ -69,6 +76,7 @@ async function runStartup(
     }
     async loadURL(url: string) {
       openedPages.push(new URL(url).hash);
+      openedOrigins.push(new URL(url).origin);
       actions.push("window:load");
     }
     show() {
@@ -107,12 +115,12 @@ async function runStartup(
       writes.push({ file, value: String(value) }),
     unlinkSync: () => actions.push("fs:unlink"),
   };
-  let faultDelivered = false;
   const context = {
     require(name: string) {
       if (name === "./widget.cjs") return {
-        createWidget: ({ showMonitor }: { showMonitor: (page: string) => Promise<void> }) => {
+        createWidget: ({ showMonitor, base }: { showMonitor: (page: string) => Promise<void>; base: string }) => {
           openFromWidget = showMonitor;
+          widgetBase = base;
           return { state: () => ({ visible: false }), show: async () => { actions.push("widget:show"); }, close() {} };
         },
       };
@@ -139,33 +147,40 @@ async function runStartup(
         };
       if (name === "node:child_process")
         return {
-          spawn: () => {
+          spawn: (_exe: string, _args: string[], { env }: { env: Record<string, string> }) => {
             actions.push("spawn");
+            preferredPort = env.AIWM_PORT;
+            queueMicrotask(() => {
+              if (options.fault === "spawn") {
+                child.emit("error", Object.assign(new Error("PRIVATE_SPAWN_COMMAND_DO_NOT_LOG"), { code: "EACCES" }));
+                return;
+              }
+              if (options.slowDatabase) child.emit("message", { type: "database-preparing" });
+              if (options.fault === "exit") {
+                child.exitCode = 7;
+                child.connected = false;
+                child.emit("exit", 7, null);
+                return;
+              }
+              if (options.fault === "credentials") {
+                child.emit("message", { type: "credential-key-request" });
+                return;
+              }
+              const bound = () => {
+                if (options.fault === "silent") return;
+                actions.push("collector:listening");
+                const port = options.reportedPort ?? (options.portOccupied ? 53001 : Number(env.AIWM_PORT));
+                child.emit("message", { type: "listening", port });
+              };
+              if (options.slowDatabase) {
+                // Stand in for a migration lasting past the original deadline.
+                setImmediate(() => {
+                  child.emit("message", { type: "database-ready" });
+                  bound();
+                });
+              } else bound();
+            });
             return child;
-          },
-        };
-      if (name === "node:net")
-        return {
-          createServer: () => {
-            actions.push("net:create");
-            return {
-              listen: (_port: number, _host: string, callback: () => void) => {
-                actions.push("net:listen");
-                if (!options.portOccupied) callback();
-              },
-              address: () => ({ port: 4318 }),
-              close: (callback: () => void) => callback(),
-              on(event: string, callback: (error: Error) => void) {
-                if (event === "error" && options.portOccupied)
-                  queueMicrotask(() =>
-                    callback(
-                      Object.assign(new Error("fixture port occupied"), {
-                        code: "EADDRINUSE",
-                      }),
-                    ),
-                  );
-              },
-            };
           },
         };
       if (name === "node:fs") return mockedFs;
@@ -180,6 +195,7 @@ async function runStartup(
         LOCALAPPDATA:
           options.localAppData ?? "C:\\Users\\tester\\AppData\\Local",
         PRIVATE_ENV_DO_NOT_LOG: "PRIVATE_SECRET_DO_NOT_LOG",
+        AIWM_PORT: options.requestedPort?.toString(),
         AIWM_DEFAULT_VIEW: options.widgetDefault ? "widget" : "monitor",
       },
     },
@@ -189,32 +205,15 @@ async function runStartup(
     AbortSignal,
     Date,
     console,
-    setTimeout: (callback: () => void) => {
-      queueMicrotask(callback);
-      return 0;
+    setTimeout: (callback: () => void) => setImmediate(callback),
+    clearTimeout: clearImmediate,
+    setInterval: (callback: () => Promise<void>) => {
+      pollNotifications = callback;
+      return { unref() {} };
     },
-    clearTimeout() {},
-    setInterval: () => ({ unref() {} }),
-    async fetch() {
+    async fetch(url: string) {
       actions.push("fetch");
-      if (!faultDelivered && options.fault && options.fault !== "none") {
-        faultDelivered = true;
-        if (options.fault === "spawn")
-          child.emit(
-            "error",
-            Object.assign(new Error("PRIVATE_SPAWN_COMMAND_DO_NOT_LOG"), {
-              code: "EACCES",
-            }),
-          );
-        if (options.fault === "exit") {
-          child.exitCode = 7;
-          child.connected = false;
-          child.emit("exit", 7, null);
-        }
-        if (options.fault === "credentials")
-          child.emit("message", { type: "credential-key-request" });
-        for (let i = 0; i < 5; i++) await Promise.resolve();
-      }
+      requestOrigins.push(new URL(url).origin);
       return {
         ok: !options.fault || options.fault === "none",
         json: async () => ({ items: [] }),
@@ -228,7 +227,8 @@ async function runStartup(
   await Promise.resolve();
   if (options.secondInstance) app.emit("second-instance", {}, [], "", { view: options.widgetSecond ? "widget" : "monitor" });
   if (options.widgetPage) await openFromWidget?.(options.widgetPage);
-  return { actions, openedPages, errors, writes, readyRegistrations };
+  await pollNotifications?.();
+  return { actions, openedPages, openedOrigins, requestOrigins, preferredPort, widgetBase, errors, writes, readyRegistrations };
 }
 
 test("desktop starts at My Tools and a widget shortcut opens the requested Monitor page", async () => {
@@ -259,6 +259,39 @@ test("widget request to running Monitor opens widget without another collector",
   assert.equal(result.actions.filter(v => v === 'spawn').length, 1);
   assert.equal(result.actions.filter(v => v === 'window:new').length, 1);
   assert.equal(result.actions.filter(v => v === 'widget:show').length, 1);
+});
+
+test("desktop and widget always use the port announced by the shared collector", async () => {
+  for (const requestedPort of [undefined, 4321]) {
+    for (const portOccupied of [false, true]) {
+      const result = await runStartup({ requestedPort, portOccupied, widgetDefault: true, secondInstance: true, widgetPage: "overview" });
+      const origin = "http://127.0.0.1:" + (portOccupied ? 53001 : requestedPort ?? 4318);
+      assert.equal(result.preferredPort, String(requestedPort ?? 4318));
+      assert.equal(result.widgetBase, origin);
+      assert.deepEqual(result.openedOrigins, [origin, origin]);
+      assert.deepEqual(result.requestOrigins, [origin]);
+      assert.equal(result.actions.filter(a => a === "spawn").length, 1);
+    }
+  }
+});
+
+test("no launch credential is sent before a valid bound port arrives", async () => {
+  for (const options of [{ fault: "silent" as const }, { reportedPort: 0 }, { reportedPort: 65536 }]) {
+    const result = await runStartup(options);
+    assert.deepEqual(result.openedOrigins, []);
+    assert.deepEqual(result.requestOrigins, []);
+    assert.equal(result.errors.length, 1);
+    assert.match(result.writes[0].value, options.fault ? /COLLECTOR_READY_TIMEOUT/ : /LOCAL_PORT_UNAVAILABLE/);
+  }
+});
+
+test("a slow history upgrade does not exhaust the port deadline, but a silent collector still times out after it", async () => {
+  const upgraded = await runStartup({ slowDatabase: true, portOccupied: true });
+  assert.deepEqual(upgraded.errors, []);
+  assert.deepEqual(upgraded.openedOrigins, ["http://127.0.0.1:53001"]);
+  const silent = await runStartup({ slowDatabase: true, fault: "silent" });
+  assert.deepEqual(silent.openedOrigins, []);
+  assert.match(silent.writes[0].value, /COLLECTOR_READY_TIMEOUT/);
 });
 
 for (const minimized of [false, true]) {
@@ -310,7 +343,7 @@ test("ordinary user, other packages, development and non-Windows entries retain 
   ]) {
     const result = await runStartup(options);
     assert.equal(result.errors.length, 0, JSON.stringify(options));
-    assert.ok(result.actions.includes("net:listen"));
+    assert.ok(result.actions.includes("collector:listening"));
     assert.ok(result.actions.includes("spawn"));
     assert.ok(result.actions.includes("window:load"));
   }
@@ -322,7 +355,7 @@ for (const [fault, code] of [
   ["credentials", "CREDENTIAL_DECRYPT_FAILED"],
 ] as const) {
   test(`startup ${fault} failure gives a customer action and keeps a safe code only in diagnostics`, async () => {
-    const result = await runStartup({ fault });
+    const result = await runStartup({ fault, slowDatabase: true });
     assert.equal(result.errors.length, 1);
     assert.match(result.errors[0].message, /本机监控服务未能启动.*联系支持/);
     assert.doesNotMatch(result.errors[0].message, new RegExp(code));

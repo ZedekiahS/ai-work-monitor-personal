@@ -36,6 +36,7 @@ const dataDir = path.resolve(
   process.env.AIWM_DATA_DIR ?? path.join(root, ".data"),
 );
 // Preserve committed WAL data and Monitor configuration before any schema change.
+process.send?.({ type: "database-preparing" });
 const existingFile = path.join(dataDir, "monitor.sqlite");
 if (fs.existsSync(existingFile)) {
   const old = new DatabaseSync(existingFile, { readOnly: true });
@@ -59,7 +60,8 @@ if (fs.existsSync(existingFile)) {
 await receiveDesktopKey();
 const store = new Store(dataDir);
 migrateHookSwitch(store);
-const port = Number(process.env.AIWM_PORT ?? 4318);
+const preferredPort = Number(process.env.AIWM_PORT || 4318);
+let port: number;
 const launchToken =
   process.env.AIWM_LAUNCH_TOKEN ?? randomBytes(32).toString("base64url");
 if (store.getSetting("indexParserVersion", 0) < 4) {
@@ -68,6 +70,7 @@ if (store.getSetting("indexParserVersion", 0) < 4) {
   store.setSetting("indexParserVersion", 4);
 }
 await store.recomputeDerived({ backup: true });
+process.send?.({ type: "database-ready" });
 const viewers = new Set<http.ServerResponse>();
 let revision = 0;
 let maintenance = false;
@@ -1150,15 +1153,29 @@ const server = http.createServer(async (req, res) => {
     activeApi.delete(res);
   }
 });
-server.listen(port, "127.0.0.1", () => {
-  console.log(
-    `AI Work Monitor: http://127.0.0.1:${port}/?launch=${launchToken}`,
-  );
+server.once("listening", () => {
+  const address = server.address();
+  if (!address || typeof address === "string") throw Error("缺少本机监听端口");
+  port = address.port;
+  if (process.send) process.send({ type: "listening", port });
+  else console.log(`AI Work Monitor: http://127.0.0.1:${port}/?launch=${launchToken}`);
   collector.start();
   sync.start();
   if (process.env.AIWM_QUOTA_DISABLED !== "1") quotaScheduler.start();
   if (!fs.existsSync(path.join(dataDir, "diagnostics.json"))) runDiagnostics();
 });
+// The desktop already owns the single-instance lock. Keep the standalone
+// command's fixed-port behaviour so a second launch cannot silently start
+// another collector on the same default database. It can request port 0.
+if (process.send && preferredPort !== 0) {
+  const retry = (error: NodeJS.ErrnoException) => {
+    if (error.code !== "EADDRINUSE" && error.code !== "EACCES") throw error;
+    server.listen(0, "127.0.0.1");
+  };
+  server.once("error", retry);
+  server.once("listening", () => server.off("error", retry));
+}
+server.listen(preferredPort, "127.0.0.1");
 let shuttingDown = false;
 const shutdown = async () => {
   if (shuttingDown) return;

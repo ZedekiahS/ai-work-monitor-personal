@@ -13,7 +13,6 @@ const { spawn } = require("node:child_process");
 const path = require("node:path");
 const fs = require("node:fs");
 const crypto = require("node:crypto");
-const net = require("node:net");
 const { createWidget } = require("./widget.cjs");
 const requestedView =
   process.env.AIWM_DEFAULT_VIEW === "widget" ||
@@ -71,16 +70,6 @@ if (!ownsSingleInstanceLock) {
     opening?.catch(() => recordStartupFailure("WINDOW_OPEN_FAILED"));
   });
 }
-async function freePort() {
-  return new Promise((resolve, reject) => {
-    const s = net.createServer();
-    s.listen(Number(process.env.AIWM_PORT || 4318), "127.0.0.1", () => {
-      const port = s.address().port;
-      s.close(() => resolve(port));
-    });
-    s.on("error", reject);
-  });
-}
 // quit() does not stop evaluating this module. Only the lock owner may
 // register the ready callback that opens ports and starts the collector.
 const ready = ownsSingleInstanceLock ? app.whenReady() : null;
@@ -102,9 +91,6 @@ ready
       app.quit();
       return;
     }
-    startupStage = "LOCAL_PORT_UNAVAILABLE";
-    const port = await freePort();
-    base = `http://127.0.0.1:${port}`;
     const root = app.isPackaged
       ? app.getAppPath()
       : path.resolve(__dirname, "..");
@@ -126,11 +112,15 @@ ready
       env: {
         ...process.env,
         AIWM_DATA_DIR: data,
-        AIWM_PORT: String(port),
+        AIWM_PORT: process.env.AIWM_PORT || "4318",
         AIWM_LAUNCH_TOKEN: launchToken,
         NODE_ENV: "production",
       },
     });
+    // Only the spawned collector knows which loopback port it actually bound.
+    const { promise: listening, resolve: finishStartup } = Promise.withResolvers();
+    const startDeadline = () => setTimeout(() => finishStartup(null), 30000);
+    let deadline = startDeadline();
     child.on("error", (error) => {
       collectorSpawnFailed = true;
       recordStartupFailure(
@@ -140,11 +130,31 @@ ready
             ? "COLLECTOR_RUNTIME_MISSING"
             : "COLLECTOR_SPAWN_FAILED",
       );
+      finishStartup(null);
     });
     child.on("exit", () => {
       if (!quitting) recordStartupFailure("COLLECTOR_EXIT");
+      finishStartup(null);
     });
     child.on("message", async (message) => {
+      if (message?.type === "database-preparing") {
+        // Upgrading a large history can take longer than port binding.
+        clearTimeout(deadline);
+        return;
+      }
+      if (message?.type === "database-ready") {
+        clearTimeout(deadline);
+        deadline = startDeadline();
+        return;
+      }
+      if (message?.type === "listening") {
+        const port = message.port;
+        if (!Number.isInteger(port) || port < 1 || port > 65535) {
+          recordStartupFailure("LOCAL_PORT_UNAVAILABLE");
+          finishStartup(null);
+        } else finishStartup(port);
+        return;
+      }
       if (message?.type !== "credential-key-request") return;
       let credentialStage = "CREDENTIAL_STORAGE_UNAVAILABLE";
       try {
@@ -181,34 +191,26 @@ ready
         credentialStage = "CREDENTIAL_IPC_FAILED";
         if (child?.connected)
           child.send({ type: "credential-key", key: encoded }, (error) => {
-            if (error) recordStartupFailure("CREDENTIAL_IPC_FAILED");
+            if (error) {
+              recordStartupFailure("CREDENTIAL_IPC_FAILED");
+              finishStartup(null);
+            }
           });
       } catch {
         recordStartupFailure(credentialStage);
+        finishStartup(null);
         if (child?.connected)
           child.send({ type: "credential-key", key: null }, () => {});
       }
     });
-    let ready = false;
-    for (let i = 0; i < 150; i++) {
-      if (startupFailure) break;
-      try {
-        const r = await fetch(base + "/api/settings", {
-          headers: { Authorization: "Bearer " + launchToken },
-          signal: AbortSignal.timeout(500),
-        });
-        if (r.ok && !startupFailure) {
-          ready = true;
-          break;
-        }
-      } catch {}
-      await new Promise((r) => setTimeout(r, 200));
-    }
-    if (!ready) {
+    const port = await listening;
+    clearTimeout(deadline);
+    if (!port || startupFailure) {
       if (!startupFailure) recordStartupFailure("COLLECTOR_READY_TIMEOUT");
       showStartupFailure();
       return;
     }
+    base = `http://127.0.0.1:${port}`;
     openMonitor = async (page) => {
       if (win) {
         if (win.isMinimized()) win.restore();
