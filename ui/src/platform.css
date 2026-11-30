@@ -94,7 +94,7 @@
 }
 .tool-cards {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(235px, 100%), 1fr));
   gap: 16px;
 }
 .tool-card {
@@ -125,6 +125,10 @@
 .tool-environment .tool-card-icon {
   background: #22343b;
   color: #a4cfdf;
+}
+.tool-instructions .tool-card-icon {
+  background: #383127;
+  color: #e2c693;
 }
 .tool-card h2 {
   margin: 0 26px 5px 0;
@@ -206,5 +210,18 @@
   .tool-card > svg {
     right: 15px;
     top: calc(50% - 9px);
+  }
+}
+@media (max-width: 480px) {
+  .tool-rail {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(68px, 1fr));
+    gap: 2px;
+    padding: 4px;
+  }
+  .tool-rail .tool-link {
+    flex-direction: column;
+    gap: 3px;
+    padding: 5px 2px;
   }
 }

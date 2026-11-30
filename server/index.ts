@@ -28,6 +28,8 @@ import { execFile } from "node:child_process";
 import { HistoryRecovery } from "./history-recovery.js";
 import { cliPresence, inspectSourceDirectories, runCodexDoctor } from "./environment.js";
 import { checkInstructions } from "./instructions-check.js";
+import { instructionProfiles } from "../core/instruction-profiles.js";
+import { InstructionConflict, ProjectInstructions } from "./project-instructions.js";
 const root = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   import.meta.url.includes("/dist/") ? "../.." : "..",
@@ -59,6 +61,7 @@ if (fs.existsSync(existingFile)) {
 }
 await receiveDesktopKey();
 const store = new Store(dataDir);
+const projectInstructions = new ProjectInstructions(dataDir);
 migrateHookSwitch(store);
 const preferredPort = Number(process.env.AIWM_PORT || 4318);
 let port: number;
@@ -195,12 +198,12 @@ function json(res: http.ServerResponse, status: number, value: any) {
   });
   res.end(JSON.stringify(value));
 }
-async function body(req: http.IncomingMessage) {
+async function body(req: http.IncomingMessage, byteLimit = 1024 * 1024) {
   let size = 0;
   const chunks: Buffer[] = [];
   for await (const b of req) {
     size += b.length;
-    if (size > 1024 * 1024) throw Error("请求超过 1 MiB");
+    if (size > byteLimit) throw Error("请求内容过大");
     chunks.push(b);
   }
   return chunks.length
@@ -491,6 +494,12 @@ const server = http.createServer(async (req, res) => {
         json(res, 200, { folders: [...new Set(store.projectFolders().values())].sort() });
         return;
       }
+      if (p === "/api/instructions/projects") {
+        const recent = store.getSetting<string[]>("instructionProjects", []);
+        const monitored = [...store.projectFolders().values()].sort();
+        json(res, 200, { folders: [...new Set([...recent, ...monitored])] });
+        return;
+      }
       if (p === "/api/sources") {
         json(res, 200, { sources: collectionSources(), scan: collector.scan });
         return;
@@ -632,8 +641,27 @@ const server = http.createServer(async (req, res) => {
       }
     }
     if (req.method === "POST") {
-      const v = await body(req);
+      // A one-MiB UTF-8 instruction can expand when JSON escapes its characters.
+      const v = await body(req, p === "/api/instructions/save" ? 6 * 1024 * 1024 + 8192 : undefined);
       if (maintenance || shuttingDown) { json(res, 503, { error: "监控服务正在维护或退出，请稍后" }); return; }
+      if (p === "/api/instructions/open") {
+        const project = await projectInstructions.open(v?.folder);
+        const recent = store.getSetting<string[]>("instructionProjects", []);
+        if (recent[0] !== project.folder)
+          store.setSetting("instructionProjects", [project.folder, ...recent.filter(f => f !== project.folder)].slice(0, 30));
+        const clients = instructionProfiles.map(({ id, label, note, projectFiles }) => ({
+          id, label, note, defaultFile: projectFiles[0],
+        }));
+        json(res, 200, { ...project, clients });
+        return;
+      }
+      if (p === "/api/instructions/save" || p === "/api/instructions/restore") {
+        const file = p === "/api/instructions/save"
+          ? await projectInstructions.save(v?.folder, v?.path, v?.revision, v?.text)
+          : await projectInstructions.restore(v?.folder, v?.path, v?.revision, v?.backupId);
+        json(res, 200, file);
+        return;
+      }
       if (p === "/api/environment/source-check") {
         const sourceId = v?.sourceId;
         const source = sourceId === undefined ? undefined : collector.configs().find((item) => item.id === sourceId);
@@ -1146,7 +1174,7 @@ const server = http.createServer(async (req, res) => {
     if (ownsMaintenance && maintenance) {
       resumeMonitorWrites();
     }
-    json(res, 400, {
+    json(res, e instanceof InstructionConflict ? 409 : 400, {
       error: e instanceof Error ? e.message.slice(0, 180) : "操作失败",
     });
   } finally {

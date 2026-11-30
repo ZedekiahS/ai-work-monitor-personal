@@ -12,6 +12,7 @@ import { SessionBrowser, SessionDetail } from "./sessions";
 import { AccountsPage, OverviewPage, SettingsPage, UsagePage } from "./pages";
 import { EmployeeConnector } from "./sync";
 import { EnvironmentPage } from "./environment";
+import { ProjectInstructionsPage } from "./project-instructions";
 import { UsageWidget } from "./widget";
 
 const navigation = [
@@ -36,16 +37,23 @@ const toolLinks = [
     icon: "environment",
     description: "检查各平台的日志目录、采集状态和本机 CLI。",
   },
+  {
+    id: "instructions",
+    title: "项目指令",
+    icon: "instructions",
+    description: "查看各 Agent 的项目规则，比较差异并保存修改。",
+  },
 ] as const;
 const isMonitor = (id: string) =>
   id === "history" || navigation.some((item) => item.id === id);
-function readRoute(previousMonitor = "") {
+function readRoute(previousMonitor = "", visitedInstructions = false) {
   const hash = location.hash.slice(1);
   const id = hash.split("?")[0];
-  if (isMonitor(id)) return { tool: "monitor", monitor: hash, hash };
+  if (isMonitor(id)) return { tool: "monitor", monitor: hash, hash, visitedInstructions };
   return {
-    tool: id === "environment" ? id : "home",
+    tool: id === "environment" || id === "instructions" ? id : "home",
     monitor: previousMonitor,
+    visitedInstructions: visitedInstructions || id === "instructions",
     hash,
   };
 }
@@ -117,7 +125,7 @@ function EnvironmentTool({ hash }: { hash: string }) {
 function Platform() {
   const [route, setRoute] = useState(() => readRoute());
   useEffect(() => {
-    const change = () => setRoute((previous) => readRoute(previous.monitor));
+    const change = () => setRoute((previous) => readRoute(previous.monitor, previous.visitedInstructions));
     window.addEventListener("hashchange", change);
     return () => window.removeEventListener("hashchange", change);
   }, []);
@@ -166,6 +174,13 @@ function Platform() {
       {route.tool === "environment" && (
         <div className="platform-content">
           <EnvironmentTool hash={route.hash} />
+        </div>
+      )}
+      {route.visitedInstructions && (
+        <div className="platform-content" hidden={route.tool !== "instructions"}>
+          <main id={route.tool === "instructions" ? "main" : undefined} tabIndex={-1}>
+            <ProjectInstructionsPage />
+          </main>
         </div>
       )}
       {route.monitor && (

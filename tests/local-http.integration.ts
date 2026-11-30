@@ -56,7 +56,7 @@ test("桌面端口冲突时服务只在实际绑定的本机端口接受请求",
 test(
   "真实本机HTTP：鉴权/Origin、私密正文不导出、备注、备份恢复和删除标记",
   { timeout: 60000 },
-  async () => {
+  async (t) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aiwm-http-"));
     const source = path.join(dir, "source");
     fs.mkdirSync(path.join(source, "sessions"), { recursive: true });
@@ -100,6 +100,11 @@ test(
         cwd: process.cwd(),
         env: {
           ...process.env,
+          USERPROFILE: dir,
+          HOME: dir,
+          KIMI_CODE_HOME: path.join(dir, "kimi-home"),
+          DSH_HOME: path.join(dir, "deepseek-home"),
+          DSH_AGENTS_HOME: path.join(dir, "deepseek-shared"),
           AIWM_DATA_DIR: path.join(dir, "monitor"),
           CODEX_HOME: source,
           CODEX_CLI_PATH: path.join(dir, "missing-test-cli.exe"),
@@ -139,6 +144,34 @@ test(
         await delay(100);
       }
       assert.equal(ready, true);
+      await t.test("项目指令通过本机鉴权接口保存、检测冲突和恢复；多客户端共用同一项目文件", async () => {
+        const folder = fs.mkdtempSync(path.join(dir, "instructions-"));
+        const file = path.join(folder, "AGENTS.md");
+        fs.writeFileSync(file, "原规则\r\n");
+        fs.writeFileSync(path.join(folder, "CLAUDE.md"), "@AGENTS.md\n");
+        const open = await request("/api/instructions/open", "POST", { folder });
+        assert.equal(open.status, 200, JSON.stringify(open.data));
+        const opened = open.data.folder;
+        const shared = open.data.files.filter((f: any) => f.scope === "project" && f.path === "AGENTS.md");
+        assert.equal(shared.length, 1);
+        const clientNames = open.data.clients.filter((c: any) => shared[0].agents.includes(c.id)).map((c: any) => c.label);
+        for (const name of ["Codex", "Kimi", "DeepSeek"])
+          assert.ok(clientNames.some((s: string) => s.includes(name)), name);
+        assert.equal((await request("/api/instructions/projects")).data.folders[0], opened);
+        const payload = { folder: opened, path: shared[0].path, revision: shared[0].revision, text: "新规则\r\n" };
+        const url = "/api/instructions/save";
+        assert.equal((await fetch(base + url, { method: "POST", body: JSON.stringify(payload) })).status, 401);
+        assert.equal((await fetch(base + url, { method: "POST", headers: { ...headers, Origin: "https://example.invalid" }, body: JSON.stringify(payload) })).status, 403);
+        const saved = await request(url, "POST", payload);
+        assert.equal(saved.status, 200, JSON.stringify(saved.data));
+        assert.equal(fs.readFileSync(file, "utf8"), payload.text);
+        assert.equal((await request(url, "POST", { ...payload, text: "过期草稿" })).status, 409);
+        const restored = await request("/api/instructions/restore", "POST", {
+          folder: opened, path: shared[0].path, revision: saved.data.revision, backupId: saved.data.backups[0].id,
+        });
+        assert.equal(restored.status, 200, JSON.stringify(restored.data));
+        assert.equal(fs.readFileSync(file, "utf8"), "原规则\r\n");
+      });
       const local = (await request("/api/sources")).data.sources[0];
       const check = (sourceId: string) => request("/api/environment/source-check", "POST", { sourceId });
       const inspected = await check(local.id);

@@ -1,6 +1,6 @@
 # AI Work Monitor · Windows 个人工具箱
 
-在 Windows 上，从「我的工具」打开 **AI Monitor** 可以查看 Codex 和 Claude Code 的会话与项目 Token 用量，以及 Codex 的任务状态和剩余额度。如果刚完成的会话没有出现，可以切到 **环境检查**，确认 Monitor 能否读到对应的会话日志。两项工具都随桌面客户端提供，单机使用无需注册平台账号。
+在 Windows 上，从「我的工具」打开 **AI Monitor** 可以查看 Codex 和 Claude Code 的会话与项目 Token 用量，以及 Codex 的任务状态和剩余额度。如果刚完成的会话没有出现，可以切到 **环境检查**，确认 Monitor 能否读到对应的会话日志。当前源码版还提供 **项目指令**，可在平台内查看和编辑 Codex、Claude Code、Kimi Code CLI、DeepSeek Harness 使用的规则文件。
 
 **获取 Windows 版**　下载 `v0.2.0-candidate.8` 预发布版，安装 AI Work Monitor 后从「我的工具」打开监控台或环境检查。只需要桌面浮窗时，可选择同版 AI Usage Window 安装包。[下载 Windows 安装包](https://github.com/ZedekiahS/ai-work-monitor-personal/releases/tag/v0.2.0-candidate.8) · [从源码启动](#从源码启动)
 
@@ -12,9 +12,12 @@
 | 接入 Claude Code | 在 **AI Monitor → 监控设置 → 采集来源 → 添加来源** 选择 **Claude Code · 桌面端或 CLI**。路径留空使用本机配置目录，也可指定含 `projects` 的目录。环境检查可验证日志是否可读、已采集会话数和最近活动。 |
 | 查还剩多少额度、哪个项目用得多 | 在 **AI Monitor → 总览** 查看 Codex 账号额度和重置时间。在 **用量** 查看各平台、项目和模型的 Token 统计。 |
 | 排查会话为什么没出现 | 在任务页检查采集来源。已筛选的来源会直接带入。多个来源尚未筛选时，先选择要检查的来源。可分别查看日志文件能否打开、Monitor 中该来源的最新会话活动，以及本机 CLI 和 Hooks 状态。经「来源设置」返回任务后，可继续查看原来的筛选和页码。 |
+| 核对多个 Agent 的项目规则（源码版） | 从 **我的工具 → 项目指令** 选择项目目录，在平台内比较、编辑和保存规则。不同客户端共用的文件只列一次。保存前会校验磁盘版本并备份旧内容，用户级规则只读。 |
 | 调整提醒或复用一套偏好 | 进入 **AI Monitor → 监控设置 → 通知预设与偏好文件**。可导出当前的通知与刷新偏好，也可选择提醒预设或导入偏好文件，核对差异后应用。 |
 
 左栏可以随时切换工具。在 AI Monitor 内，第二栏提供总览、任务、用量、账号与设备和监控设置。下图使用示例任务。
+
+项目指令按启动会话的客户端识别。Kimi Code CLI 可同时使用项目中的 `.kimi-code/AGENTS.md` 与 `AGENTS.md`。DeepSeek Harness 的默认约定包括 `AGENTS.md`、`CLAUDE.md` 和对应的 `.local.md` 文件；通过 Codex 或 Claude Code 使用 DeepSeek 模型时，查看对应客户端的规则。工具展示所选目录及已知用户级文件，Monitor 的会话与用量采集范围仍为 Codex 和 Claude Code。[DeepSeek Harness 指令说明](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/context/agent-instructions/README.zh.md) · [Kimi Code 项目指令](https://moonshotai.github.io/kimi-code/en/customization/agents)
 
 ![AI Monitor 总览，左栏切换工具，第二栏切换监控页面](docs/images/monitor-overview.png)
 
