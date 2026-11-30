@@ -66,3 +66,36 @@ test("review fixes: ancestor CLAUDE.md, nested and indirect imports, moved rules
     ["warning:规则相同，但放在不同章节下"],
   );
 });
+
+test("compares ancestor instructions, the entire heading hierarchy and the order of rules", async (t) => {
+  const root = project(t, { ".claude/CLAUDE.md": "parent", "sub/AGENTS.md": "child" });
+  const inherited = await checkInstructions(join(root, "sub"));
+  assert.equal(inherited.findings[0].level, "warning");
+  assert.ok(inherited.findings[0].detail.includes(join(root, ".claude", "CLAUDE.md")));
+
+  const dev = "# Development\n## Commands\n", release = "# Release\n## Commands\n";
+  for (const [agents, claude] of [
+    [dev + "test\n" + release + "publish", dev + "publish\n" + release + "test"],
+    ["# Release\nreview\npublish", "# Release\npublish\nreview"],
+    ["# Release\nreview\nreview", "# Release\nreview"],
+  ]) {
+    assert.equal((await checkInstructions(project(t, { "AGENTS.md": agents, "CLAUDE.md": claude }))).findings[0].level, "warning");
+  }
+});
+
+test("direct and indirect shared imports retain extra and unresolved Claude instructions", async (t) => {
+  for (const order of ["@AGENTS.md\n@release.md", "@release.md\n@AGENTS.md"]) {
+    const dir = project(t, { "AGENTS.md": "shared", "CLAUDE.md": order, "release.md": "publish carefully" });
+    const finding = (await checkInstructions(dir)).findings[0];
+    assert.equal(finding.level, "warning");
+    assert.match(finding.detail, /release\.md/);
+  }
+  const dir = project(t, {
+    "AGENTS.md": "shared", "CLAUDE.md": "@docs/shared.md",
+    "docs/shared.md": "@../AGENTS.md\n@missing.md\nextra review",
+  });
+  const finding = (await checkInstructions(dir)).findings[0];
+  assert.equal(finding.level, "warning");
+  assert.match(finding.detail, /1 行/);
+  assert.match(finding.detail, /missing\.md/);
+});

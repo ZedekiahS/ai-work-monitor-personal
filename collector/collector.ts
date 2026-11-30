@@ -4,7 +4,8 @@ import os from "node:os";
 import { randomUUID } from "node:crypto";
 import { setImmediate as yieldNow } from "node:timers/promises";
 import { Store } from "../core/store.js";
-import { ParserContext, Scan, Source, hash } from "../core/model.js";
+import { extendTranscriptDigest, readIndexedTranscript, transcriptSignature, type TranscriptCursor } from "./transcript-integrity.js";
+import { ParserContext, Scan, Source } from "../core/model.js";
 import { parseLine } from "./codex.js";
 import { claudeParsingVersion, parseClaudeLine } from "./claude.js";
 import { claudeTranscript, historyDirectories, isTranscript, platformOf } from "./platforms.js";
@@ -202,6 +203,22 @@ export class Collector {
     this.scan.finishedAt = new Date().toISOString();
     this.onChange();
   }
+  indexedClaudeTranscript(sessionId: string, sourceId: string) {
+    const source = this.configs().find((c) => c.id === sourceId && platformOf(c.kind) === "claude-code");
+    if (!source) return null;
+    const cursors = this.store.db.prepare(
+      `SELECT path,offset,signature,json_extract(context,'$.transcriptDigest') AS digest FROM cursors
+       WHERE json_extract(context,'$.sessionId')=? AND json_extract(context,'$.sourceId')=?
+       AND json_extract(context,'$.platform')='claude-code' ORDER BY offset DESC,path`,
+    ).all(sessionId, sourceId) as unknown as TranscriptCursor[];
+    for (const cursor of cursors) {
+      const relative = path.relative(path.resolve(source.path, "projects"), path.resolve(cursor.path));
+      if (!claudeTranscript(relative) || relative.startsWith(".." + path.sep) || path.isAbsolute(relative)) continue;
+      const text = readIndexedTranscript(cursor);
+      if (text !== null) return text;
+    }
+    return null;
+  }
   async ingestFile(
     file: string,
     c: SourceConfig,
@@ -210,13 +227,11 @@ export class Collector {
     const claude = platformOf(c.kind) === "claude-code";
     const transcript = claude ? claudeTranscript(path.relative(path.join(c.path, "projects"), file)) : null;
     if (claude && !transcript) return 0;
-    const info = fs.statSync(file);
     const fd = fs.openSync(file, "r");
     let count = 0;
     try {
-      const head = Buffer.alloc(Math.min(128, info.size));
-      fs.readSync(fd, head, 0, head.length, 0);
-      const signature = hash(head.toString("hex"));
+      const info = fs.fstatSync(fd);
+      const signature = transcriptSignature(fd, info.size);
       const previous = this.store.db
         .prepare("SELECT * FROM cursors WHERE path=?")
         .get(file) as any;
@@ -316,6 +331,9 @@ export class Collector {
           start = end + 1;
         }
         if (start) {
+          if (transcript) {
+            context.transcriptDigest = extendTranscriptDigest(context.transcriptDigest ?? "", pending.subarray(0, start));
+          }
           this.store.transaction(() => {
             for (const e of parsed)
               if (

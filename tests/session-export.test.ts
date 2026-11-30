@@ -97,3 +97,14 @@ test("credentials in JSON and env-style config are hidden, ordinary counters are
   assert.ok(out.includes('"password": "[已隐藏]"'));
   assert.ok(out.includes("max_tokens: 4000"));
 });
+
+test("export redacts the complete JSON credential and preserves neighboring fields", () => {
+  for (const sample of ['fixture "quoted" text', 'fixture \\ "quoted" ending', 'fixture \\']) {
+    const message = JSON.stringify({ password: sample, ordinary: "visible" });
+    assert.deepEqual(JSON.parse(redact(message)), { password: "[已隐藏]", ordinary: "visible" });
+    const html = renderSessionHtml(session, [ev("user_message", { text: message })]);
+    assert.ok(html.includes("[已隐藏]"));
+    assert.ok(html.includes("visible"));
+    assert.ok(!html.includes("fixture") && !html.includes("quoted") && !html.includes("ending"));
+  }
+});

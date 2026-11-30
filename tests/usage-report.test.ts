@@ -96,6 +96,11 @@ test("projects join by folder across tools and stay apart when only the name mat
   assert.equal(byKey.size, 2);
   assert.deepEqual([...byKey.values()].sort(), [10, 20]);
   assert.deepEqual([...new Set(rows.map((r) => r.project))].sort(), ["app（a）", "app（b）"]);
+  for (const [id, folder] of folders) folders.set(id, join(folder, "..", "services", "app"));
+  const nested = store.usageReport(new URLSearchParams(), folders).rows;
+  assert.deepEqual([...new Set(nested.map((r) => r.project))].sort(), [
+    `app（${join("a", "services")}）`, `app（${join("b", "services")}）`,
+  ]);
 });
 
 test("Haiku 5.5 is not priced by default", () => {
@@ -107,4 +112,29 @@ test("Haiku 5.5 is not priced by default", () => {
     store.close();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("the saved Haiku default stays unpriced until explicitly confirmed; custom rates survive", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "aiwm-haiku-review-"));
+  const store = new Store(dir);
+  t.after(() => { store.close(); rmSync(dir, { recursive: true, force: true }); });
+  const model = "claude-haiku-5-5", at = "2026-11-29T10:00:00.000Z";
+  const legacy = { model, input: 0.1, cachedInput: null, output: 0.5 };
+  store.db.prepare("INSERT INTO sessions(id,title,project,project_id,model,source_id,started_at,updated_at,state,evidence,usage) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
+    .run("s", "test", "p", "p", model, "source", at, at, "completed", "confirmed", "{}");
+  store.db.prepare("INSERT INTO usage_points VALUES(?,?,?,?,?,?,?,?)").run("p", "s", at, model, "p", null,
+    JSON.stringify({ input: 200000, cached: 0, output: 0, reasoning: 0, total: 200000 }), JSON.stringify({ provider: "claude-code" }));
+  const other = { model: "custom", input: 1, cachedInput: null, output: 2 };
+  store.setSetting("priceTable", [legacy, other]);
+  const pending = store.usageReport();
+  assert.equal(pending.haikuPriceNeedsReview, true);
+  assert.equal(pending.rows[0].cost, null);
+  assert.deepEqual(pending.prices, [legacy, other]);
+  assert.deepEqual(store.getSetting("priceTable", []), [legacy, other]);
+  store.setSetting("priceTable", validPrices([{ ...legacy, confirmedLegacyRate: true }, other]));
+  assert.equal(store.usageReport().rows[0].cost, 0.02);
+  assert.equal(store.usageReport().haikuPriceNeedsReview, false);
+  store.setSetting("priceTable", validPrices([{ ...legacy, input: 0.5 }, other]));
+  assert.equal(store.usageReport().rows[0].cost, 0.1);
+  assert.equal(store.usageReport().haikuPriceNeedsReview, false);
 });

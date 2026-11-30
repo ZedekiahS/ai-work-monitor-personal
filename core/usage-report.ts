@@ -11,6 +11,7 @@ export interface ModelPrice {
   /** USD per million tokens. */
   input: number;
   cachedInput: number | null;
+  confirmedLegacyRate?: true;
   output: number;
 }
 export interface ReportRow extends Usage {
@@ -33,11 +34,17 @@ export function periodOf(day: string, period: Period) {
 
 // Published first-party Claude API rates as of 2026-11; edit locally as needed.
 // Haiku 5.5 is left out: its price rises past 100K-token prompts and its
-// cache-read rate is unpublished, which one flat row cannot express.
+// cache-read rate also depends on that tier. A flat row cannot express both.
 export const defaultPrices: ModelPrice[] = [
   { model: "claude-opus-5-5", input: 4, cachedInput: 0.2, output: 20 },
   { model: "claude-sonnet-5-5", input: 2, cachedInput: 0.1, output: 10 },
 ];
+
+// Saved tables from earlier releases included this prefilled row even when
+// the user only edited another model. Other custom rates remain usable.
+export function isLegacyHaikuRate(p: ModelPrice) {
+  return p.model === "claude-haiku-5-5" && p.input === 0.1 && p.output === 0.5 && p.cachedInput === null;
+}
 
 export function validPrices(value: unknown): ModelPrice[] {
   if (!Array.isArray(value) || value.length > 200)
@@ -61,13 +68,14 @@ export function validPrices(value: unknown): ModelPrice[] {
           ? null
           : price(row.cachedInput, "缓存读取单价"),
       output: price(row.output, "输出单价"),
+      ...(isLegacyHaikuRate({ ...row, model }) && row.confirmedLegacyRate === true ? { confirmedLegacyRate: true as const } : {}),
     };
   });
 }
 
 /** Estimated USD, or null when the model has no price. Not a bill. */
 export function estimateCost(u: Usage, price: ModelPrice | undefined) {
-  if (!price) return null;
+  if (!price || (isLegacyHaikuRate(price) && !price.confirmedLegacyRate)) return null;
   const cached = price.cachedInput ?? price.input;
   return (
     ((u.input - u.cached) * price.input +

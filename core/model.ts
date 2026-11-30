@@ -92,6 +92,8 @@ export interface Session {
 export interface ParserContext {
   platform?: "claude-code";
   claudeParsingVersion?: number;
+  transcriptDigest?: string;
+  projectPath?: string;
   deviceId: string;
   environmentId: string;
   sourceId: string;
