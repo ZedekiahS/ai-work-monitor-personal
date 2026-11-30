@@ -2,7 +2,7 @@ import path from "node:path";
 import { claudeStopReasons, hash, type Event, type ParserContext } from "../core/model.js";
 
 // Bump to re-read indexed transcripts when the parser emits new facts.
-export const claudeParsingVersion = 2;
+export const claudeParsingVersion = 3;
 
 const counter = (value: unknown) =>
   Number.isSafeInteger(value) && Number(value) >= 0;
@@ -60,6 +60,7 @@ export function parseClaudeLine(
     ctx.projectId = cwd
       ? "project:" + hash(ctx.environmentId + ":" + cwd)
       : "unknown";
+    ctx.projectPath = cwd && path.isAbsolute(cwd) ? cwd : undefined;
     const projectLabel = cwd ? path.basename(cwd) : "未知项目";
     events.push(
       event("session_meta", ctx.sessionId, null, {

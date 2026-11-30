@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { encodeCursor, decodeCursor } from "./pagination.js";
 import { Credentials, protectedSettings } from "./credentials.js";
 import { lookbackMinutes, quotaForecast } from "./quota-forecast.js";
-import { defaultPrices, estimateCost, periodOf, type ModelPrice, type ReportRow } from "./usage-report.js";
+import { defaultPrices, estimateCost, isLegacyHaikuRate, periodOf, type ModelPrice, type ReportRow } from "./usage-report.js";
 import {
   Event,
   Session,
@@ -768,8 +768,24 @@ export class Store {
       usageUncertain: uncertain,
     };
   }
+  projectFolders() {
+    const folders = new Map<string, string>();
+    const rows = this.db.prepare(`
+      SELECT DISTINCT project_id id,json_extract(json,'$.data.projectPath') folder
+      FROM events WHERE kind='session_meta' AND json_extract(json,'$.data.projectPath') IS NOT NULL
+      UNION
+      SELECT s.project_id,json_extract(c.context,'$.projectPath')
+      FROM cursors c JOIN sessions s ON s.id=json_extract(c.context,'$.sessionId')
+        AND s.project_id=json_extract(c.context,'$.projectId')
+      WHERE json_extract(c.context,'$.platform')='claude-code' AND json_extract(c.context,'$.projectPath') IS NOT NULL
+    `).all() as { id: string; folder: string }[];
+    for (const row of rows) {
+      if (row.id !== "unknown" && path.isAbsolute(row.folder)) folders.set(row.id, path.normalize(row.folder));
+    }
+    return folders;
+  }
   /** Report rows by period, platform, project and model with an estimated cost. */
-  usageReport(params = new URLSearchParams(), folders = new Map<string, string>()) {
+  usageReport(params = new URLSearchParams(), folders = this.projectFolders()) {
     const from = params.get("from") ?? "", to = params.get("to") ?? "9999";
     const period = (["day", "week", "month"] as const).find((p) => p === params.get("period")) ?? "day";
     const only = params.get("platform") || null;
@@ -800,20 +816,39 @@ export class Store {
       for (const k of Object.keys(u) as (keyof Usage)[]) sum[k] += u[k];
       groups.set(key, sum);
     }
+    const displayNames = new Map<string, string>();
+    for (const [label, keys] of labels) {
+      if (keys.size < 2) continue;
+      const parents = new Map<string, string[]>();
+      for (const key of keys) {
+        const folder = folderOf.get(key);
+        if (!folder) {
+          displayNames.set(key, `${label}（${key}）`);
+          continue;
+        }
+        const dir = path.dirname(folder);
+        const root = path.parse(dir).root;
+        parents.set(key, [root, ...dir.slice(root.length).split(path.sep).filter(Boolean)]);
+      }
+      for (const [key, parts] of parents) {
+        let depth = 1;
+        const suffix = (segments: string[]) => path.join(...segments.slice(-depth));
+        while (depth < parts.length && [...parents].some(([other, segments]) =>
+          other !== key && path.relative(suffix(parts), suffix(segments)) === "")) depth++;
+        displayNames.set(key, `${label}（${suffix(parts)}）`);
+      }
+    }
     return {
       period,
       rows: [...groups.values()]
-        .map((r) => {
-          // Name same-named but different projects by their parent folder.
-          const folder = folderOf.get(r.projectKey);
-          const project =
-            (labels.get(r.project)?.size ?? 0) > 1
-              ? `${r.project}（${folder ? path.basename(path.dirname(folder)) || folder : r.projectKey.slice(-6)}）`
-              : r.project;
-          return { ...r, project, cost: estimateCost(r, byModel.get(r.model)) };
-        })
+        .map((r) => ({
+          ...r,
+          project: displayNames.get(r.projectKey) ?? r.project,
+          cost: estimateCost(r, byModel.get(r.model)),
+        }))
         .sort((a, b) => b.period.localeCompare(a.period) || b.total - a.total),
       prices,
+      haikuPriceNeedsReview: prices.some((p) => isLegacyHaikuRate(p) && !p.confirmedLegacyRate),
       usageUncertain: !!this.db.prepare(
         "SELECT 1 FROM usage_uncertainty WHERE occurred_at>=? AND occurred_at<=? AND (? IS NULL OR provider=?) LIMIT 1",
       ).get(from, to, only, only),

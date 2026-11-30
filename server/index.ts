@@ -12,7 +12,6 @@ import { DatabaseSync, backup } from "node:sqlite";
 import { Store } from "../core/store.js";
 import { validPrices } from "../core/usage-report.js";
 import { claudeTranscriptEvents, renderSessionHtml } from "../core/session-export.js";
-import type { Event } from "../core/model.js";
 import { receiveDesktopKey } from "../core/credentials.js";
 import { ExportSnapshots } from "../core/pagination.js";
 import { Collector } from "../collector/collector.js";
@@ -37,6 +36,7 @@ const dataDir = path.resolve(
   process.env.AIWM_DATA_DIR ?? path.join(root, ".data"),
 );
 // Preserve committed WAL data and Monitor configuration before any schema change.
+process.send?.({ type: "database-preparing" });
 const existingFile = path.join(dataDir, "monitor.sqlite");
 if (fs.existsSync(existingFile)) {
   const old = new DatabaseSync(existingFile, { readOnly: true });
@@ -60,7 +60,8 @@ if (fs.existsSync(existingFile)) {
 await receiveDesktopKey();
 const store = new Store(dataDir);
 migrateHookSwitch(store);
-const port = Number(process.env.AIWM_PORT ?? 4318);
+const preferredPort = Number(process.env.AIWM_PORT || 4318);
+let port: number;
 const launchToken =
   process.env.AIWM_LAUNCH_TOKEN ?? randomBytes(32).toString("base64url");
 if (store.getSetting("indexParserVersion", 0) < 4) {
@@ -69,6 +70,7 @@ if (store.getSetting("indexParserVersion", 0) < 4) {
   store.setSetting("indexParserVersion", 4);
 }
 await store.recomputeDerived({ backup: true });
+process.send?.({ type: "database-ready" });
 const viewers = new Set<http.ServerResponse>();
 let revision = 0;
 let maintenance = false;
@@ -86,42 +88,6 @@ const collector = new Collector(store, () => {
       "data: " + JSON.stringify({ revision, scan: collector.scan }) + "\n\n",
     );
 });
-const transcriptCwd = new Map<string, string | null>();
-/**
- * Project folder for each project id seen in records: Codex session metadata,
- * and the working directory at the start of each indexed Claude Code
- * transcript. Project ids differ between tools for one folder; the folder joins them.
- */
-function projectFolders() {
-  const folders = new Map<string, string>();
-  for (const r of store.db
-    .prepare("SELECT DISTINCT project_id id,json_extract(json,'$.data.projectPath') p FROM events WHERE kind='session_meta' AND json_extract(json,'$.data.projectPath') IS NOT NULL")
-    .all() as { id: string; p: string }[])
-    if (path.isAbsolute(r.p)) folders.set(r.id, path.normalize(r.p));
-  for (const r of store.db
-    .prepare("SELECT c.path file,s.project_id id FROM cursors c JOIN sessions s ON s.id=json_extract(c.context,'$.sessionId') WHERE json_extract(c.context,'$.platform')='claude-code'")
-    .all() as { file: string; id: string }[]) {
-    if (folders.has(r.id)) continue;
-    if (!transcriptCwd.has(r.file)) {
-      let cwd: string | null = null;
-      try {
-        const fd = fs.openSync(r.file, "r");
-        try {
-          const head = Buffer.alloc(64 * 1024);
-          const n = fs.readSync(fd, head, 0, head.length, 0);
-          const raw = /"cwd":"((?:[^"\\]|\\.)*)"/.exec(head.subarray(0, n).toString("utf8"))?.[1];
-          if (raw) cwd = JSON.parse(`"${raw}"`);
-        } finally {
-          fs.closeSync(fd);
-        }
-      } catch {}
-      transcriptCwd.set(r.file, cwd);
-    }
-    const cwd = transcriptCwd.get(r.file);
-    if (cwd && path.isAbsolute(cwd)) folders.set(r.id, path.normalize(cwd));
-  }
-  return folders;
-}
 function collectionSources() {
   const configs = collector.configs();
   const active = new Set(configs.map((source) => source.id));
@@ -466,39 +432,15 @@ const server = http.createServer(async (req, res) => {
           json(res, 409, { error: "这条会话只有元数据，没有可导出的历史记录" });
           return;
         }
-        res.writeHead(200, {
-          "Content-Type": "text/html; charset=utf-8",
-          "Cache-Control": "no-store",
-        });
-        // Claude Code text lives only in its transcript. Read it only while its
-        // source is still collected, and only up to the part already indexed:
-        // nothing written after collection stopped is exported.
         const stored = store.allEvents(id);
-        let transcript: Event[] | null = null;
-        const source = collector.configs().find((c) => c.id === session.sourceId);
-        const cursor = id.startsWith("claude-code:") && source
-          ? (store.db
-              .prepare("SELECT path,offset FROM cursors WHERE json_extract(context,'$.sessionId')=? LIMIT 1")
-              .get(id) as { path: string; offset: number } | undefined)
-          : undefined;
-        const inside = cursor && source && path.relative(path.resolve(source.path), path.resolve(cursor.path));
-        if (cursor && inside && !inside.startsWith("..") && !path.isAbsolute(inside)) {
-          let fd: number | null = null;
-          try {
-            fd = fs.openSync(cursor.path, "r");
-            const indexed = Buffer.alloc(Math.min(cursor.offset, fs.fstatSync(fd).size));
-            fs.readSync(fd, indexed, 0, indexed.length, 0);
-            transcript = [
-              ...claudeTranscriptEvents(indexed.toString("utf8"), id),
-              ...stored.filter((e) => ["turn_completed", "turn_failed", "turn_cancelled"].includes(e.kind)),
-            ];
-          } catch {
-            transcript = null;
-          } finally {
-            if (fd !== null) fs.closeSync(fd);
-          }
-        }
-        res.end(renderSessionHtml(session, transcript ?? stored, undefined, !!transcript));
+        const text = id.startsWith("claude-code:") ? collector.indexedClaudeTranscript(id, session.sourceId) : null;
+        const events = text === null ? stored : [
+          ...claudeTranscriptEvents(text, id),
+          ...stored.filter((e) => ["turn_completed", "turn_failed", "turn_cancelled"].includes(e.kind)),
+        ];
+        const html = renderSessionHtml(session, events, undefined, text !== null);
+        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+        res.end(html);
         return;
       }
       const detail = p.match(/^\/api\/sessions\/([^/]+)$/);
@@ -542,11 +484,11 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       if (p === "/api/usage/report") {
-        json(res, 200, store.usageReport(url.searchParams, projectFolders()));
+        json(res, 200, store.usageReport(url.searchParams));
         return;
       }
       if (p === "/api/environment/projects") {
-        json(res, 200, { folders: [...new Set(projectFolders().values())].sort() });
+        json(res, 200, { folders: [...new Set(store.projectFolders().values())].sort() });
         return;
       }
       if (p === "/api/sources") {
@@ -1211,15 +1153,29 @@ const server = http.createServer(async (req, res) => {
     activeApi.delete(res);
   }
 });
-server.listen(port, "127.0.0.1", () => {
-  console.log(
-    `AI Work Monitor: http://127.0.0.1:${port}/?launch=${launchToken}`,
-  );
+server.once("listening", () => {
+  const address = server.address();
+  if (!address || typeof address === "string") throw Error("缺少本机监听端口");
+  port = address.port;
+  if (process.send) process.send({ type: "listening", port });
+  else console.log(`AI Work Monitor: http://127.0.0.1:${port}/?launch=${launchToken}`);
   collector.start();
   sync.start();
   if (process.env.AIWM_QUOTA_DISABLED !== "1") quotaScheduler.start();
   if (!fs.existsSync(path.join(dataDir, "diagnostics.json"))) runDiagnostics();
 });
+// The desktop already owns the single-instance lock. Keep the standalone
+// command's fixed-port behaviour so a second launch cannot silently start
+// another collector on the same default database. It can request port 0.
+if (process.send && preferredPort !== 0) {
+  const retry = (error: NodeJS.ErrnoException) => {
+    if (error.code !== "EADDRINUSE" && error.code !== "EACCES") throw error;
+    server.listen(0, "127.0.0.1");
+  };
+  server.once("error", retry);
+  server.once("listening", () => server.off("error", retry));
+}
+server.listen(preferredPort, "127.0.0.1");
 let shuttingDown = false;
 const shutdown = async () => {
   if (shuttingDown) return;

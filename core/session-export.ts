@@ -18,7 +18,7 @@ const secretPatterns: RegExp[] = [
 // key = value, key: value and JSON "key": "value" for keys that name a credential
 // (apiKey, OPENAI_API_KEY, client_secret, refresh_token, password, ...).
 const assignment =
-  /\b([A-Za-z0-9_.-]*(?:api[_-]?key|apikey|token|secret|password|passwd|pwd|credentials?|private[_-]?key))(["']?\s*[:=]\s*)("[^"\n]*"|'[^'\n]*'|[^\s"'`,;}\]]{4,})/gi;
+  /\b([A-Za-z0-9_.-]*(?:api[_-]?key|apikey|token|secret|password|passwd|pwd|credentials?|private[_-]?key))(["']?\s*[:=]\s*)("(?:\\[^\r\n]|[^"\\\r\n])*"|'(?:\\[^\r\n]|[^'\\\r\n])*'|[^\s"'`,;}\]]{4,})/gi;
 const bearer = /\b(Bearer\s+)[A-Za-z0-9._~+/-]{12,}=*/g;
 const email = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
 // Windows drive and UNC paths, and home-rooted POSIX paths.
@@ -180,7 +180,7 @@ export function renderSessionHtml(
   const notice = fromTranscript
     ? "对话正文是导出时从本机 Claude Code 记录文件读取的，本程序不保存正文。"
     : claude
-      ? "没有读取这条会话的 Claude Code 记录文件（来源已停止采集，或文件已不在原处）。本程序不保存正文，这份导出只包含轮次和工具调用名称。"
+      ? "没有读取这条会话的 Claude Code 记录文件（来源已停用、文件不可读或与索引不一致）。本程序不保存正文，这份导出只包含轮次和工具调用名称。"
       : textCount
       ? ""
       : "这条记录里没有可导出的对话正文。";

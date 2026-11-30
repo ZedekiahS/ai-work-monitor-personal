@@ -414,3 +414,74 @@ test("Claude stop reasons, platform-scoped uncertainty and cross-platform bindin
     /不同平台/,
   );
 });
+
+test("Claude export uses only the verified indexed prefix, including after restart and a v2 replay", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "aiwm-indexed-claude-"));
+  const dir = path.join(root, "monitor");
+  let store = new Store(dir);
+  t.after(() => { store.close(); fs.rmSync(root, { recursive: true, force: true }); });
+  const source = { kind: "claude-code", id: "source", environmentId: "env", path: root, label: "fixture" };
+  const logs = path.join(root, "projects", "workspace");
+  fs.mkdirSync(logs, { recursive: true });
+  const file = path.join(logs, "sample.jsonl");
+  const row = (uuid: string, text: string) => JSON.stringify({
+    sessionId: "sample", type: "user", uuid, timestamp: "2026-11-29T10:00:00Z",
+    cwd: path.join(root, "example"), message: { content: text },
+  }) + "\n";
+  const first = row("one", "a".repeat(200));
+  const second = row("two", "original");
+  fs.writeFileSync(file, first);
+  store.setSetting("sourceConfigs", [source]);
+  let collector = new Collector(store);
+  const read = () => collector.indexedClaudeTranscript("claude-code:sample", source.id);
+  await collector.run();
+  fs.appendFileSync(file, second);
+  assert.equal(read(), first);
+  await collector.run();
+  assert.equal(read(), first + second);
+  store.close();
+  store = new Store(dir);
+  collector = new Collector(store);
+  assert.equal(read(), first + second);
+
+  // Keep the session, size and original 128-byte signature while changing later bytes.
+  fs.writeFileSync(file, first + row("two", "replaced"));
+  assert.equal(read(), null);
+  fs.writeFileSync(file, first);
+  assert.equal(read(), null);
+  fs.writeFileSync(file, first + second);
+  store.db.exec("UPDATE cursors SET context=json_set(json_remove(context,'$.transcriptDigest','$.projectPath'),'$.claudeParsingVersion',2)");
+  assert.equal(read(), null);
+  await collector.run();
+  assert.equal(read(), first + second);
+  assert.deepEqual([...store.projectFolders().values()], [path.join(root, "example")]);
+  store.setSetting("sourceConfigs", []);
+  assert.equal(read(), null);
+});
+
+test("indexed project folder joins Codex and Claude usage with spaced JSON and a long first record", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "aiwm-shared-project-"));
+  const store = new Store(path.join(root, "monitor"));
+  t.after(() => { store.close(); fs.rmSync(root, { recursive: true, force: true }); });
+  const cwd = path.join(root, "shared"), at = "2026-11-29T10:00:00.000Z";
+  const codex = { id: "a", environmentId: "env-a", label: "Codex", kind: "manual", path: path.join(root, "codex") };
+  const claude = { id: "b", environmentId: "env-b", label: "Claude", kind: "claude-code", path: path.join(root, "claude") };
+  const a = path.join(codex.path, "sessions"), b = path.join(claude.path, "projects", "workspace");
+  fs.mkdirSync(a, { recursive: true }); fs.mkdirSync(b, { recursive: true });
+  fs.writeFileSync(path.join(a, "a.jsonl"), [
+    { type: "session_meta", ordinal: 0, timestamp: at, payload: { id: "a", cwd } },
+    { type: "token_usage_record", ordinal: 1, timestamp: at, payload: { response_id: "r", usage: { input_tokens: 20, output_tokens: 2 } } },
+  ].map(x => JSON.stringify(x)).join("\n") + "\n");
+  const file = path.join(b, "b.jsonl");
+  fs.writeFileSync(file, [
+    { type: "user", sessionId: "b", uuid: "u", timestamp: at, message: { content: "x".repeat(70000) }, cwd },
+    { type: "assistant", sessionId: "b", uuid: "r", timestamp: at, message: { model: "m", id: "m", content: [], usage: { input_tokens: 8, output_tokens: 3 } } },
+  ].map(x => JSON.stringify(x).replace('"cwd":', '"cwd": ')).join("\n") + "\n");
+  store.setSetting("sourceConfigs", [codex, claude]);
+  await new Collector(store).run();
+  fs.renameSync(file, file + ".archived");
+  assert.deepEqual([...new Set(store.projectFolders().values())], [cwd]);
+  const rows = store.usageReport().rows;
+  assert.equal(new Set(rows.map(row => row.projectKey)).size, 1);
+  assert.deepEqual(Object.fromEntries(rows.map(row => [row.platform, row.total])), { codex: 22, "claude-code": 11 });
+});

@@ -4,7 +4,7 @@ import { Button, Empty, ErrorBox, Icon, Loading, Panel } from "./components";
 import { exportCsv } from "./exports";
 import { platformName } from "./observation";
 
-type Price = { model: string; input: number; cachedInput: number | null; output: number };
+import { isLegacyHaikuRate, type ModelPrice as Price } from "../../core/usage-report";
 type Row = {
   period: string;
   platform: string;
@@ -18,8 +18,9 @@ type Row = {
   total: number;
   cost: number | null;
 };
-type Report = { period: string; rows: Row[]; prices: Price[]; usageUncertain: boolean };
+type Report = { period: string; rows: Row[]; prices: Price[]; haikuPriceNeedsReview?: boolean; usageUncertain: boolean };
 type Group = Omit<Row, "model" | "platform" | "project" | "cost"> & {
+  key: string;
   label: string;
   cost: number;
   unpriced: number;
@@ -40,6 +41,7 @@ function group(rows: Row[], by: "project" | "platform") {
     // Projects group by folder (projectKey); two folders with one name stay apart.
     const key = JSON.stringify([r.period, by === "platform" ? label : (r.projectKey ?? label)]);
     const g = out.get(key) ?? {
+      key,
       period: r.period,
       label,
       input: 0,
@@ -170,7 +172,7 @@ export function UsageReportView({
                   </thead>
                   <tbody>
                     {groups.map((g) => (
-                      <tr key={g.period + g.label}>
+                      <tr key={g.key}>
                         <td className="nowrap">{periodLabel(g.period, period)}</td>
                         <td title={g.label}>{g.label}</td>
                         <td>{number(g.input)}</td>
@@ -194,6 +196,9 @@ export function UsageReportView({
               </p>
             )}
           </Panel>
+          {d.haikuPriceNeedsReview && (
+            <p className="notice warning">旧版 Haiku 5.5 单价待复核，报表暂按未定价显示。请在价格表中修改费率，或确认继续使用旧单价。</p>
+          )}
           <PriceTable
             prices={d.prices}
             models={[...new Set(d.rows.map((x) => x.model).filter(Boolean))]}
@@ -209,13 +214,23 @@ export function UsageReportView({
   );
 }
 
-type Draft = { model: string; input: string; cachedInput: string; output: string };
+type Draft = { model: string; input: string; cachedInput: string; output: string; confirmedLegacyRate?: boolean };
 const toDraft = (p: Price): Draft => ({
+  confirmedLegacyRate: p.confirmedLegacyRate,
   model: p.model,
   input: String(p.input),
   cachedInput: p.cachedInput === null ? "" : String(p.cachedInput),
   output: String(p.output),
 });
+function draftPrice(r: Draft): Price {
+  return {
+    model: r.model.trim(),
+    input: Number(r.input),
+    cachedInput: r.cachedInput.trim() === "" ? null : Number(r.cachedInput),
+    output: Number(r.output),
+    ...(r.confirmedLegacyRate ? { confirmedLegacyRate: true } : {}),
+  };
+}
 function PriceTable({
   prices,
   models,
@@ -238,7 +253,7 @@ function PriceTable({
   const key = JSON.stringify([prices, models]);
   useEffect(() => setRows(initial()), [key]);
   const set = (i: number, field: keyof Draft, value: string) =>
-    setRows((all) => all.map((r, j) => (j === i ? { ...r, [field]: value } : r)));
+    setRows((all) => all.map((r, j) => (j === i ? { ...r, [field]: value, confirmedLegacyRate: false } : r)));
   const save = async () => {
     const filled = rows.filter((r) => r.model.trim() && (r.input.trim() || r.output.trim()));
     // A missing price must not be saved as 0, which would read as free.
@@ -250,12 +265,7 @@ function PriceTable({
     setBusy(true);
     try {
       await mutate("/api/prices", {
-        prices: filled.map((r) => ({
-          model: r.model.trim(),
-          input: Number(r.input),
-          cachedInput: r.cachedInput.trim() === "" ? null : Number(r.cachedInput),
-          output: Number(r.output),
-        })),
+        prices: filled.map(draftPrice),
       });
       onSaved();
     } catch (e) {
@@ -291,6 +301,16 @@ function PriceTable({
                 <tr key={i}>
                   <td>
                     <input aria-label="模型" value={r.model} onChange={(e) => set(i, "model", e.target.value)} />
+                    {isLegacyHaikuRate(draftPrice(r)) && (
+                      <label className="check">
+                        <input type="checkbox" checked={!!r.confirmedLegacyRate}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            setRows((all) => all.map((row, j) => j === i ? { ...row, confirmedLegacyRate: checked } : row));
+                          }} />
+                        确认沿用这组 Haiku 5.5 固定单价
+                      </label>
+                    )}
                   </td>
                   {(["input", "cachedInput", "output"] as const).map((f) => (
                     <td key={f}>
