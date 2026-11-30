@@ -8,6 +8,7 @@ const {
   shell,
   safeStorage,
   dialog,
+  ipcMain,
 } = require("electron");
 const { spawn } = require("node:child_process");
 const path = require("node:path");
@@ -237,6 +238,7 @@ ready
       });
       win.webContents.setWindowOpenHandler(({ url }) => {
         if (
+          url === "https://skills.sh/" ||
           /^https:\/\/(github\.com|learn\.chatgpt\.com|developers\.openai\.com)\//.test(
             url,
           )
@@ -265,6 +267,12 @@ ready
       showMonitor: openMonitor,
       isQuitting: () => quitting,
       reportError: recordStartupFailure,
+    });
+    ipcMain.handle("aiwm-pick-directory", async (event) => {
+      if (!win || event.sender !== win.webContents || !widget.trusted(event))
+        throw Error("请从本机主窗口选择文件夹。");
+      const result = await dialog.showOpenDialog(win, { properties: ["openDirectory"] });
+      return result.canceled ? null : result.filePaths[0] ?? null;
     });
     if (pendingView === "widget") await widget.show();
     else {

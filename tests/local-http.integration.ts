@@ -144,6 +144,45 @@ test(
         await delay(100);
       }
       assert.equal(ready, true);
+      await t.test("我的 Skills 从真实文件夹预览并导入，再从项目目录读取随附文件", async () => {
+        const folder = fs.mkdtempSync(path.join(dir, "skills-project-"));
+        const sourceFolder = path.join(dir, "test-report");
+        fs.mkdirSync(path.join(sourceFolder, "references"), { recursive: true });
+        fs.writeFileSync(path.join(sourceFolder, "SKILL.md"), "---\nname: test-report\ndescription: Summarize test results\n---\n# Test reports");
+        fs.writeFileSync(path.join(sourceFolder, "references", "example.md"), "Test report example");
+        const scan = () => request("/api/skills/scan", "POST", { folder });
+        const initial = await scan();
+        assert.equal(initial.status, 200, JSON.stringify(initial.data));
+        const root = initial.data.roots.find((r: any) => r.importable && r.agents.includes("claude-code") &&
+          r.path === path.join(folder, ".claude", "skills"))?.path;
+        assert.ok(root, "Claude Code project skills target");
+        const rejected = await request("/api/skills/import/preview", "POST", { folder, sourceFolder, root: dir });
+        assert.equal(rejected.status, 400);
+        const preview = await request("/api/skills/import/preview", "POST", { folder, sourceFolder, root });
+        assert.equal(preview.status, 200, JSON.stringify(preview.data));
+        assert.equal(fs.existsSync(path.join(root, "test-report")), false);
+        assert.equal((await request("/api/skills/import/apply", "POST", { token: preview.data.token })).status, 200);
+        const refreshed = await scan();
+        const installed = refreshed.data.skills.find((s: any) => s.name === "test-report");
+        assert.ok(installed);
+        const file = await request("/api/skills/preview", "POST", { folder, id: installed.id, file: "references/example.md" });
+        assert.equal(file.status, 200);
+        assert.equal(file.data.text, "Test report example");
+        fs.writeFileSync(path.join(sourceFolder, "references", "example.md"), "Updated report");
+        const change = await request("/api/skills/import/preview", "POST", { folder, sourceFolder, root });
+        assert.equal(change.data.exists, true);
+        assert.equal(change.data.changes.find((f: any) => f.path === "references/example.md")?.status, "modified");
+        fs.writeFileSync(path.join(root, "test-report", "references", "example.md"), "Local edit");
+        const stale = await request("/api/skills/import/apply", "POST", { token: change.data.token, overwrite: true });
+        assert.equal(stale.status, 409);
+        assert.equal(fs.readFileSync(path.join(root, "test-report", "references", "example.md"), "utf8"), "Local edit");
+        const codexSkill = path.join(folder, ".agents", "skills", "test-report");
+        fs.mkdirSync(codexSkill, { recursive: true });
+        fs.copyFileSync(path.join(sourceFolder, "SKILL.md"), path.join(codexSkill, "SKILL.md"));
+        const verification = await request("/api/skills/verify-codex", "POST", { folder });
+        assert.equal(verification.status, 503, "test CLI is absent; discovery must not become a verified result");
+        assert.equal(verification.data.statuses, undefined);
+      });
       await t.test("项目指令通过本机鉴权接口保存、检测冲突和恢复；多客户端共用同一项目文件", async () => {
         const folder = fs.mkdtempSync(path.join(dir, "instructions-"));
         const file = path.join(folder, "AGENTS.md");

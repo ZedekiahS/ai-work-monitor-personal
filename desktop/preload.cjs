@@ -1,5 +1,6 @@
 const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("aiwmDesktop", {
+  pickDirectory: () => ipcRenderer.invoke("aiwm-pick-directory"),
   widget: (action, value) => ipcRenderer.invoke("aiwm-widget", action, value),
   onWidgetError: (callback) => {
     const listener = (_event, message) => callback(message);

@@ -61,7 +61,7 @@ function compareLines(before: string, after: string): Hunk[] {
   return hunks;
 }
 
-function Difference({ before, after, left, right }: {
+export function Difference({ before, after, left, right }: {
   before: string; after: string; left: string; right: string;
 }) {
   const hunks = useMemo(() => compareLines(before, after), [before, after]);

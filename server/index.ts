@@ -30,6 +30,9 @@ import { cliPresence, inspectSourceDirectories, runCodexDoctor } from "./environ
 import { checkInstructions } from "./instructions-check.js";
 import { instructionProfiles } from "../core/instruction-profiles.js";
 import { InstructionConflict, ProjectInstructions } from "./project-instructions.js";
+import { SkillError, SkillInventory } from "./skill-inventory.js";
+import { SkillImporter, SkillImportConflict } from "./skill-import.js";
+import { verifyCodexSkills } from "./skill-verification.js";
 const root = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   import.meta.url.includes("/dist/") ? "../.." : "..",
@@ -62,6 +65,8 @@ if (fs.existsSync(existingFile)) {
 await receiveDesktopKey();
 const store = new Store(dataDir);
 const projectInstructions = new ProjectInstructions(dataDir);
+const skillInventory = new SkillInventory();
+const skillImporter = new SkillImporter();
 migrateHookSwitch(store);
 const preferredPort = Number(process.env.AIWM_PORT || 4318);
 let port: number;
@@ -644,6 +649,32 @@ const server = http.createServer(async (req, res) => {
       // A one-MiB UTF-8 instruction can expand when JSON escapes its characters.
       const v = await body(req, p === "/api/instructions/save" ? 6 * 1024 * 1024 + 8192 : undefined);
       if (maintenance || shuttingDown) { json(res, 503, { error: "监控服务正在维护或退出，请稍后" }); return; }
+      if (p === "/api/skills/scan") {
+        const result = await skillInventory.scan(v?.folder);
+        const clients = instructionProfiles.map(({ id, label }) => ({ id, label }));
+        json(res, 200, { ...result, clients });
+        return;
+      }
+      if (p === "/api/skills/preview") {
+        json(res, 200, await skillInventory.preview(v?.folder, v?.id, v?.file));
+        return;
+      }
+      if (p === "/api/skills/verify-codex") {
+        if (!v?.folder) throw Error("请先选择要核对的项目。");
+        json(res, 200, await verifyCodexSkills(skillInventory.scan(v.folder)));
+        return;
+      }
+      if (p === "/api/skills/import/preview") {
+        const { roots } = skillInventory.roots(v?.folder);
+        const target = roots.find(root => root.scope === "project" && root.importable && root.path === v?.root);
+        if (!target) throw Error("请选择当前项目中可导入的 Skill 目录。");
+        json(res, 200, await skillImporter.preview(v?.sourceFolder, target.path));
+        return;
+      }
+      if (p === "/api/skills/import/apply") {
+        json(res, 200, await skillImporter.apply(v?.token, v?.overwrite === true));
+        return;
+      }
       if (p === "/api/instructions/open") {
         const project = await projectInstructions.open(v?.folder);
         const recent = store.getSetting<string[]>("instructionProjects", []);
@@ -1174,7 +1205,9 @@ const server = http.createServer(async (req, res) => {
     if (ownsMaintenance && maintenance) {
       resumeMonitorWrites();
     }
-    json(res, e instanceof InstructionConflict ? 409 : 400, {
+    const status = e instanceof SkillError ? e.status :
+      e instanceof InstructionConflict || e instanceof SkillImportConflict ? 409 : 400;
+    json(res, status, {
       error: e instanceof Error ? e.message.slice(0, 180) : "操作失败",
     });
   } finally {

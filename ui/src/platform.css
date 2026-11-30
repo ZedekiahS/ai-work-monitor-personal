@@ -94,7 +94,7 @@
 }
 .tool-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(235px, 100%), 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
 }
 .tool-card {
@@ -129,6 +129,10 @@
 .tool-instructions .tool-card-icon {
   background: #383127;
   color: #e2c693;
+}
+.tool-skills .tool-card-icon {
+  background: #302c40;
+  color: #cdbce9;
 }
 .tool-card h2 {
   margin: 0 26px 5px 0;
@@ -215,7 +219,7 @@
 @media (max-width: 480px) {
   .tool-rail {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(68px, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 2px;
     padding: 4px;
   }

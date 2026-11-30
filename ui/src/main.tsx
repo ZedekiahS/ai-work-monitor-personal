@@ -13,6 +13,7 @@ import { AccountsPage, OverviewPage, SettingsPage, UsagePage } from "./pages";
 import { EmployeeConnector } from "./sync";
 import { EnvironmentPage } from "./environment";
 import { ProjectInstructionsPage } from "./project-instructions";
+import { SkillsPage } from "./skills";
 import { UsageWidget } from "./widget";
 
 const navigation = [
@@ -43,6 +44,12 @@ const toolLinks = [
     icon: "instructions",
     description: "查看各 Agent 的项目规则，比较差异并保存修改。",
   },
+  {
+    id: "skills",
+    title: "我的 Skills",
+    icon: "skills",
+    description: "按项目查看各 Agent 的本地 Skills，预览文件并导入。",
+  },
 ] as const;
 const isMonitor = (id: string) =>
   id === "history" || navigation.some((item) => item.id === id);
@@ -51,7 +58,7 @@ function readRoute(previousMonitor = "", visitedInstructions = false) {
   const id = hash.split("?")[0];
   if (isMonitor(id)) return { tool: "monitor", monitor: hash, hash, visitedInstructions };
   return {
-    tool: id === "environment" || id === "instructions" ? id : "home",
+    tool: id === "environment" || id === "instructions" || id === "skills" ? id : "home",
     monitor: previousMonitor,
     visitedInstructions: visitedInstructions || id === "instructions",
     hash,
@@ -181,6 +188,11 @@ function Platform() {
           <main id={route.tool === "instructions" ? "main" : undefined} tabIndex={-1}>
             <ProjectInstructionsPage />
           </main>
+        </div>
+      )}
+      {route.tool === "skills" && (
+        <div className="platform-content">
+          <main id="main" tabIndex={-1}><SkillsPage /></main>
         </div>
       )}
       {route.monitor && (

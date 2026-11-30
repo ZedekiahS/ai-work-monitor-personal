@@ -59,7 +59,7 @@ export async function inspectSourceDirectories(root: string, platform: Platform 
 }
 
 // npm installs a command shim on Windows. Launch its Node entry point directly.
-function cliCommand(platform: Platform): string[] {
+export function cliCommand(platform: Platform): string[] {
   const claude = platform === "claude-code";
   const name = claude ? "claude" : "codex";
   const configured = claude ? process.env.CLAUDE_CLI_PATH : process.env.CODEX_CLI_PATH;

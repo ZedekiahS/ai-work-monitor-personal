@@ -20,6 +20,9 @@ import {
 } from "./api";
 
 const paths: Record<string, ReactNode> = {
+  skills: (
+    <path d="m3 8 9-5 9 5-9 5-9-5Zm0 5 9 5 9-5M3 18l9 5 9-5" />
+  ),
   instructions: (
     <>
       <path d="M6 3h9l4 4v14H6zM14 3v5h5M9 12h7m-7 4h5" />

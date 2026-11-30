@@ -4,6 +4,7 @@ import { App } from "./main";
 import "./styles.css";
 import "./platform.css";
 import "./project-instructions.css";
+import "./skills.css";
 import "./widget.css";
 
 createRoot(document.getElementById("root")!).render(

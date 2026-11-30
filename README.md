@@ -13,11 +13,14 @@
 | 查还剩多少额度、哪个项目用得多 | 在 **AI Monitor → 总览** 查看 Codex 账号额度和重置时间。在 **用量** 查看各平台、项目和模型的 Token 统计。 |
 | 排查会话为什么没出现 | 在任务页检查采集来源。已筛选的来源会直接带入。多个来源尚未筛选时，先选择要检查的来源。可分别查看日志文件能否打开、Monitor 中该来源的最新会话活动，以及本机 CLI 和 Hooks 状态。经「来源设置」返回任务后，可继续查看原来的筛选和页码。 |
 | 核对多个 Agent 的项目规则（源码版） | 从 **我的工具 → 项目指令** 选择项目目录，在平台内比较、编辑和保存规则。不同客户端共用的文件只列一次。保存前会校验磁盘版本并备份旧内容，用户级规则只读。 |
+| 管理本地 Skills（源码版） | 打开 **我的工具 → 我的 Skills** 查看用户级目录，选择项目后可按客户端筛选、搜索名称或路径，并预览 `SKILL.md` 和随附文件。点击 **导入本地 Skill**，选择来源文件夹和项目内的目标目录，核对文件差异后再确认。 |
 | 调整提醒或复用一套偏好 | 进入 **AI Monitor → 监控设置 → 通知预设与偏好文件**。可导出当前的通知与刷新偏好，也可选择提醒预设或导入偏好文件，核对差异后应用。 |
 
 左栏可以随时切换工具。在 AI Monitor 内，第二栏提供总览、任务、用量、账号与设备和监控设置。下图使用示例任务。
 
 项目指令按启动会话的客户端识别。Kimi Code CLI 可同时使用项目中的 `.kimi-code/AGENTS.md` 与 `AGENTS.md`。DeepSeek Harness 的默认约定包括 `AGENTS.md`、`CLAUDE.md` 和对应的 `.local.md` 文件；通过 Codex 或 Claude Code 使用 DeepSeek 模型时，查看对应客户端的规则。工具展示所选目录及已知用户级文件，Monitor 的会话与用量采集范围仍为 Codex 和 Claude Code。[DeepSeek Harness 指令说明](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/context/agent-instructions/README.zh.md) · [Kimi Code 项目指令](https://moonshotai.github.io/kimi-code/en/customization/agents)
+
+「我的 Skills」按 Codex、Claude Code、Kimi Code CLI 和 DeepSeek Harness 的本地目录约定查找含 `SKILL.md` 的文件夹。同一物理目录只列一次，详情保留各客户端的发现路径。选择项目后，在 Skill 详情点击 **用 Codex 核对**，可以从本机 Codex 的项目清单确认它已启用、已停用或未被列出。其他客户端展示目录发现结果。扫描范围限已知目录中的文件夹式 Skills，插件、单文件 Skill 和单次会话自定义目录另行管理。打开 **浏览开源 Skills** 可前往公共目录。[Codex Skills](https://learn.chatgpt.com/docs/build-skills) · [Claude Code Skills](https://code.claude.com/docs/en/skills) · [Kimi Code CLI Skills](https://moonshotai.github.io/kimi-code/en/customization/skills) · [DeepSeek Harness 本地 Skills](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/skill/skill-filesystem/README.md)
 
 ![AI Monitor 总览，左栏切换工具，第二栏切换监控页面](docs/images/monitor-overview.png)
 
