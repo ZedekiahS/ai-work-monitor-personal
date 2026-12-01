@@ -1,3 +1,5 @@
+import type { RuntimeInfo } from "../../core/runtime-info";
+
 export type WidgetPreferences = {
   visible: boolean;
   pinned: boolean;
@@ -7,7 +9,7 @@ export type WidgetPreferences = {
 };
 declare global {
   interface Window {
-    aiwmDesktop?: {
+    aiwmDesktop?: RuntimeControls & {
       pickDirectory?(): Promise<string | null>;
       widget(
         action: string,
@@ -19,3 +21,19 @@ declare global {
 }
 export const desktopBridge = () =>
   typeof window === "undefined" ? undefined : window.aiwmDesktop;
+
+export type RuntimeRow = Omit<RuntimeInfo, "startedAt" | "port"> & {
+  id: string;
+  startedAt: string | null;
+  port: number | null;
+  state: "starting" | "running" | "stopping" | "stopped" | "failed";
+  error?: string;
+};
+
+export type RuntimeControls = {
+  runtimeList(): Promise<RuntimeRow[]>;
+  runtimeStart(): Promise<void>;
+  runtimeOpen(id: string): Promise<void>;
+  runtimeRestart(id: string): Promise<void>;
+  runtimeStop(id: string): Promise<void>;
+};

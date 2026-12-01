@@ -39,6 +39,8 @@ import { migrationLimits, type MigrationBundle } from "../core/environment-migra
 import { MigrationInventory } from "./migration-inventory.js";
 import { MigrationRestore, MigrationConflict } from "./migration-restore.js";
 import { scanMigrationMcp, selectMcp, validateMcp, compareMcp, inspectEnvironmentMcp } from "./migration-mcp.js";
+import { captureRuntimeStart } from "./runtime-info.js";
+import type { RuntimeInfo } from "../core/runtime-info.js";
 const root = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   import.meta.url.includes("/dist/") ? "../.." : "..",
@@ -48,6 +50,8 @@ const dataDir = path.resolve(
 );
 // Preserve committed WAL data and Monitor configuration before any schema change.
 process.send?.({ type: "database-preparing" });
+const runtimeStart = captureRuntimeStart(root, process.env.AIWM_RUNTIME_KIND, import.meta.url.endsWith(".js"));
+let runtimeInfo: RuntimeInfo;
 const existingFile = path.join(dataDir, "monitor.sqlite");
 if (fs.existsSync(existingFile)) {
   const old = new DatabaseSync(existingFile, { readOnly: true });
@@ -351,6 +355,10 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     if (req.method === "GET") {
+      if (p === "/api/runtime/self") {
+        json(res, 200, runtimeInfo);
+        return;
+      }
       if (p === "/api/quota/sources") {
         const current = store.db
           .prepare(
@@ -1276,7 +1284,8 @@ server.once("listening", () => {
   const address = server.address();
   if (!address || typeof address === "string") throw Error("缺少本机监听端口");
   port = address.port;
-  if (process.send) process.send({ type: "listening", port });
+  runtimeInfo = { ...runtimeStart, port };
+  if (process.send) process.send({ type: "listening", port, runtimeInfo });
   else console.log(`AI Work Monitor: http://127.0.0.1:${port}/?launch=${launchToken}`);
   collector.start();
   sync.start();

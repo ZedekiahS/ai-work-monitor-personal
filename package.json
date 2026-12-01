@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "tsx server/index.ts",
     "ui:dev": "vite --config ui/vite.config.ts",
-    "build": "npm run build:protocol && node scripts/clean-client-dist.mjs && tsc -p tsconfig.json && vite build --config ui/vite.config.ts",
+    "build": "npm run build:protocol && node scripts/clean-client-dist.mjs && node scripts/write-build-info.mjs && tsc -p tsconfig.json && vite build --config ui/vite.config.ts",
     "start": "node dist/server/index.js",
     "diagnose": "tsx scripts/diagnose.ts",
     "test": "tsx --test tests/*.test.ts ui/observation.test.ts",

@@ -11,6 +11,7 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { Store } from "../core/store.js";
 import { SyncClient } from "../collector/sync.js";
+import type { RuntimeInfo } from "../core/runtime-info.js";
 
 test("桌面端口冲突时服务只在实际绑定的本机端口接受请求", { timeout: 30000 }, async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aiwm-port-"));
@@ -34,17 +35,27 @@ test("桌面端口冲突时服务只在实际绑定的本机端口接受请求",
     await new Promise<void>(resolve => holder.close(() => resolve()));
     fs.rmSync(dir, { recursive: true, force: true });
   });
-  const port = await Promise.race([
-    new Promise<number>(resolve => child.on("message", (msg: any) => {
+  const listening = await Promise.race([
+    new Promise<{ port: number; runtimeInfo: RuntimeInfo }>(resolve => child.on("message", (msg: any) => {
       if (msg?.type === "credential-key-request")
         child.send({ type: "credential-key", key: Buffer.alloc(32, 1).toString("base64") });
-      if (msg?.type === "listening") resolve(msg.port);
+      if (msg?.type === "listening") resolve(msg);
     })),
     exited.then(() => { throw Error("服务在绑定端口前退出"); }),
   ]);
+  const { port, runtimeInfo } = listening;
   assert.ok(Number.isInteger(port) && port > 0 && port !== preferred);
   const base = "http://127.0.0.1:" + port;
   const auth = { Authorization: "Bearer " + key };
+  assert.equal((await fetch(base + "/api/runtime/self")).status, 401);
+  const current = await fetch(base + "/api/runtime/self", { headers: auth });
+  assert.equal(current.status, 200);
+  assert.deepEqual(await current.json(), runtimeInfo);
+  assert.equal(runtimeInfo.port, port);
+  assert.equal(runtimeInfo.kind, "source");
+  assert.equal(runtimeInfo.root, process.cwd());
+  assert.equal(runtimeInfo.buildCommit, null);
+  assert.equal(runtimeInfo.buildDirty, null);
   assert.equal((await fetch(base + "/api/overview")).status, 401);
   assert.equal((await fetch(base + "/api/overview", { headers: { ...auth, Origin: base } })).status, 200);
   assert.equal((await fetch(base + "/api/overview", {

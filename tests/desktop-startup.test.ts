@@ -122,6 +122,7 @@ async function runStartup(
   };
   const context = {
     require(name: string) {
+      if (name === "./runtime-desk.cjs") return { createRuntimeDesk: () => ({ close: async () => {} }) };
       if (name === "./widget.cjs") return {
         createWidget: ({ showMonitor, base }: { showMonitor: (page: string) => Promise<void>; base: string }) => {
           openFromWidget = showMonitor;

@@ -1,0 +1,26 @@
+.runtime-page { max-width: 1180px; padding-bottom: 32px; }
+.runtime-panel .panel-heading { border-bottom: 1px solid var(--line); }
+.runtime-panel .panel-heading > .button { flex-shrink: 0; }
+.runtime-instance { padding: 20px 24px; }
+.runtime-instance + .runtime-instance { border-top: 1px solid var(--line); }
+.runtime-instance-heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.runtime-instance-heading h3 { font-size: 17px; }
+.runtime-instance-heading h3 code { color: var(--muted); font-size: 13px; font-weight: 500; margin-left: 6px; }
+.runtime-page code { font-family: "Cascadia Code", Consolas, monospace; overflow-wrap: anywhere; }
+.runtime-state { font-size: 12px; color: var(--muted); }
+.runtime-state::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; background: currentColor; }
+.runtime-state.state-running { color: var(--mint); }
+.runtime-state.state-starting, .runtime-state.state-stopping, .runtime-dirty { color: var(--amber); }
+.runtime-state.state-failed, .runtime-error { color: var(--danger); }
+.runtime-details { display: grid; grid-template-columns: minmax(80px, .55fr) minmax(130px, 1fr) minmax(150px, 2fr); gap: 12px 24px; margin: 14px 0 18px; }
+.runtime-details dt { color: var(--muted); font-size: 12px; }
+.runtime-details dd { margin: 3px 0 0; font-size: 14px; overflow-wrap: anywhere; }
+.runtime-root, .runtime-checkout { grid-column: 1 / -1; }
+.runtime-dirty { display: block; font-size: 12px; }
+.runtime-error { margin-bottom: 12px; overflow-wrap: anywhere; }
+@media (max-width: 720px) {
+  .runtime-instance { padding: 16px; }
+  .runtime-details { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .runtime-details > div:nth-child(4) { grid-column: 1 / -1; }
+  .runtime-page .button { min-height: 44px; }
+}

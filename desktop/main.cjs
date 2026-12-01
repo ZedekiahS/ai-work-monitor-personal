@@ -15,6 +15,7 @@ const path = require("node:path");
 const fs = require("node:fs");
 const crypto = require("node:crypto");
 const { createWidget } = require("./widget.cjs");
+const { createRuntimeDesk } = require("./runtime-desk.cjs");
 const requestedView =
   process.env.AIWM_DEFAULT_VIEW === "widget" ||
   process.argv?.includes("--widget")
@@ -26,6 +27,7 @@ let pendingView = requestedView,
 let win,
   tray,
   child,
+  runtimeDesk,
   quitting = false;
 const launchToken = crypto.randomBytes(32).toString("base64url");
 let base = "";
@@ -114,6 +116,7 @@ ready
         ...process.env,
         AIWM_DATA_DIR: data,
         AIWM_PORT: process.env.AIWM_PORT || "4318",
+        AIWM_RUNTIME_KIND: app.isPackaged ? "installed" : "source",
         AIWM_LAUNCH_TOKEN: launchToken,
         NODE_ENV: "production",
       },
@@ -274,6 +277,10 @@ ready
       const result = await dialog.showOpenDialog(win, { properties: ["openDirectory"] });
       return result.canceled ? null : result.filePaths[0] ?? null;
     });
+    runtimeDesk = createRuntimeDesk({
+      electron: require("electron"), runtime, stateRoot: path.join(app.getPath("userData"), "runtime-previews"),
+      mainWindow: () => win, trusted: widget.trusted,
+    });
     if (pendingView === "widget") await widget.show();
     else {
       await openMonitor();
@@ -357,9 +364,25 @@ ready
     showStartupFailure();
   });
 let collectorStopping = false;
+let closingDesk = false;
 app.on("before-quit", (event) => {
   quitting = true;
   widget?.close();
+  if (runtimeDesk) {
+    event.preventDefault();
+    if (!closingDesk) {
+      closingDesk = true;
+      runtimeDesk.close().then(() => {
+        runtimeDesk = null;
+        app.quit();
+      }).catch(() => {
+        closingDesk = false;
+        quitting = false;
+        dialog.showErrorBox("退出未完成", "预览实例尚未全部退出，请重试退出。");
+      });
+    }
+    return;
+  }
   if (
     child &&
     !collectorSpawnFailed &&

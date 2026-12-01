@@ -16,6 +16,7 @@ import { ProjectInstructionsPage } from "./project-instructions";
 import { SkillsPage } from "./skills";
 import { ReviewHandoffPage } from "./review-handoff";
 import { EnvironmentMigrationPage } from "./environment-migration";
+import { RuntimePage } from "./runtime";
 import { UsageWidget } from "./widget";
 
 const navigation = [
@@ -64,6 +65,12 @@ const toolLinks = [
     icon: "migration",
     description: "备份项目指令、Skills 和 MCP 清单，在另一台电脑逐项核对和恢复。",
   },
+  {
+    id: "runtime",
+    title: "本地运行台",
+    icon: "runtime",
+    description: "核对工具箱的版本、提交和端口，打开或重启本地预览实例。",
+  },
 ] as const;
 const isMonitor = (id: string) =>
   id === "history" || navigation.some((item) => item.id === id);
@@ -72,7 +79,7 @@ function readRoute(previousMonitor = "", visitedInstructions = false, visitedHan
   const id = hash.split("?")[0];
   if (isMonitor(id)) return { tool: "monitor", monitor: hash, hash, visitedInstructions, visitedHandoff };
   return {
-    tool: id === "environment" || id === "instructions" || id === "skills" || id === "handoff" || id === "migration" ? id : "home",
+    tool: id === "environment" || id === "instructions" || id === "skills" || id === "handoff" || id === "migration" || id === "runtime" ? id : "home",
     monitor: previousMonitor,
     visitedInstructions: visitedInstructions || id === "instructions",
     visitedHandoff: visitedHandoff || id === "handoff",
@@ -213,6 +220,11 @@ function Platform() {
       {route.tool === "migration" && (
         <div className="platform-content">
           <main id="main" tabIndex={-1}><EnvironmentMigrationPage /></main>
+        </div>
+      )}
+      {route.tool === "runtime" && (
+        <div className="platform-content">
+          <main id="main" tabIndex={-1}><RuntimePage /></main>
         </div>
       )}
       {route.visitedHandoff && (
