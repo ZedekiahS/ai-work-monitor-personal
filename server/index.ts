@@ -5,7 +5,7 @@ import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { DatabaseSync, backup } from "node:sqlite";
@@ -35,6 +35,10 @@ import { SkillImporter, SkillImportConflict } from "./skill-import.js";
 import { verifyCodexSkills } from "./skill-verification.js";
 import { inspectHandoff, readHandoffDiff } from "./review-handoff.js";
 import { formatReviewPackage } from "./review-package.js";
+import { migrationLimits, type MigrationBundle } from "../core/environment-migration.js";
+import { MigrationInventory } from "./migration-inventory.js";
+import { MigrationRestore, MigrationConflict } from "./migration-restore.js";
+import { scanMigrationMcp, selectMcp, validateMcp, compareMcp } from "./migration-mcp.js";
 const root = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   import.meta.url.includes("/dist/") ? "../.." : "..",
@@ -69,6 +73,10 @@ const store = new Store(dataDir);
 const projectInstructions = new ProjectInstructions(dataDir);
 const skillInventory = new SkillInventory();
 const skillImporter = new SkillImporter();
+const migrationInventory = new MigrationInventory();
+const migrationRestore = new MigrationRestore(migrationInventory);
+const migrationChecksum = (items: unknown, mcp: unknown) =>
+  createHash("sha256").update(JSON.stringify([items, mcp])).digest("hex");
 migrateHookSwitch(store);
 const preferredPort = Number(process.env.AIWM_PORT || 4318);
 let port: number;
@@ -649,8 +657,43 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "POST") {
       // A one-MiB UTF-8 instruction can expand when JSON escapes its characters.
-      const v = await body(req, p === "/api/instructions/save" ? 6 * 1024 * 1024 + 8192 : undefined);
+      const v = await body(req, p === "/api/migration/preview" ? migrationLimits.requestBytes :
+        p === "/api/instructions/save" ? 6 * 1024 * 1024 + 8192 : undefined);
       if (maintenance || shuttingDown) { json(res, 503, { error: "监控服务正在维护或退出，请稍后" }); return; }
+      if (p === "/api/migration/scan") {
+        const inventory = migrationInventory.scan(v?.folder);
+        const mcp = await scanMigrationMcp(v?.folder);
+        json(res, 200, { items: inventory.items, mcp: [...mcp.entries.values()].map(x => x.item),
+          warnings: [...inventory.warnings, ...mcp.warnings] });
+        return;
+      }
+      if (p === "/api/migration/export") {
+        const items = migrationInventory.pack(v?.folder, v?.ids);
+        const mcp = Array.isArray(v?.mcpIds) && !v.mcpIds.length ? [] :
+          selectMcp(await scanMigrationMcp(v?.folder), v?.mcpIds);
+        if (!items.length && !mcp.length) throw Error("请至少选择一项要备份的内容。");
+        const bundle: MigrationBundle = { format: "ai-work-environment", version: 1, items, mcp,
+          sha256: migrationChecksum(items, mcp) };
+        if (Buffer.byteLength(JSON.stringify(bundle)) > migrationLimits.requestBytes - 65536)
+          throw Error("备份包过大，请分批导出。");
+        json(res, 200, { bundle, filename: `ai-work-environment-${new Date().toISOString().slice(0, 10)}.json` });
+        return;
+      }
+      if (p === "/api/migration/preview") {
+        if (v?.bundle?.format !== "ai-work-environment" || v.bundle.version !== 1)
+          throw Error("请选择本工具导出的受支持版本备份包。");
+        if (v.bundle.sha256 !== migrationChecksum(v.bundle.items, v.bundle.mcp))
+          throw Error("备份内容与校验值不符，请检查传输是否完整并重新选择原备份。");
+        const mcp = validateMcp(v?.bundle?.mcp);
+        const target = mcp.length ? await scanMigrationMcp(v?.folder) : null;
+        const result = migrationRestore.preview(v?.folder, v?.bundle);
+        json(res, 200, { ...result, mcp: target ? compareMcp(mcp, target) : [], warnings: [...result.warnings, ...(target?.warnings ?? [])] });
+        return;
+      }
+      if (p === "/api/migration/apply") {
+        json(res, 200, migrationRestore.apply(v?.token, v?.ids, v?.overwrite));
+        return;
+      }
       if (p === "/api/handoff/inspect") {
         json(res, 200, await inspectHandoff(v?.folder, v?.revision));
         return;
@@ -1217,7 +1260,7 @@ const server = http.createServer(async (req, res) => {
       resumeMonitorWrites();
     }
     const status = e instanceof SkillError ? e.status :
-      e instanceof InstructionConflict || e instanceof SkillImportConflict ? 409 : 400;
+      e instanceof InstructionConflict || e instanceof SkillImportConflict || e instanceof MigrationConflict ? 409 : 400;
     json(res, status, {
       error: e instanceof Error ? e.message.slice(0, 180) : "操作失败",
     });

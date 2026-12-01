@@ -152,6 +152,60 @@ test(
         await delay(100);
       }
       assert.equal(ready, true);
+      await t.test("环境备份下载件跨项目恢复，校验内容、覆盖冲突、MCP 清单和二进制附件", async () => {
+        const from = fs.mkdtempSync(path.join(dir, "migration-source-"));
+        const to = fs.mkdtempSync(path.join(dir, "migration-target-"));
+        const root = ".claude/skills/report";
+        for (const folder of [from, to]) fs.mkdirSync(path.join(folder, root), { recursive: true });
+        const asset = Buffer.alloc(820 * 1024, 0xd3);
+        fs.writeFileSync(path.join(from, "AGENTS.md"), "new rules\r\n");
+        fs.writeFileSync(path.join(from, root, "SKILL.md"), "# Report\n");
+        fs.writeFileSync(path.join(from, root, "asset.bin"), asset);
+        fs.writeFileSync(path.join(from, ".mcp.json"), JSON.stringify({ mcpServers: { docs: {
+          type: "http", url: "https://PRIVATE_TEST.invalid/mcp", headers: { Authorization: "PRIVATE_TEST_TOKEN" },
+        } } }));
+        fs.writeFileSync(path.join(to, "AGENTS.md"), "previous rules");
+        fs.writeFileSync(path.join(to, root, "keep.md"), "target-only");
+        const post = (op: string, body: unknown) => request("/api/migration/" + op, "POST", body);
+        const scan = await post("scan", { folder: from });
+        assert.equal(scan.status, 200);
+        const ids = scan.data.items.filter((i: { scope: string }) => i.scope === "project").map((i: { id: string }) => i.id);
+        assert.equal(ids.length, 2);
+        const mcpIds = scan.data.mcp.map((m: { id: string }) => m.id);
+        assert.equal(mcpIds.length, 1);
+        const exported = await post("export", { folder: from, ids, mcpIds });
+        assert.equal(exported.status, 200);
+        const bundle = exported.data.bundle;
+        assert.match(bundle.sha256, /^[a-f0-9]{64}$/);
+        assert.doesNotMatch(JSON.stringify(bundle), /PRIVATE_TEST|migration-source-/);
+        assert.ok(JSON.stringify(bundle).length > 1024 * 1024);
+        const corrupted = structuredClone(bundle);
+        corrupted.items[0].files[0].data = "YQ==";
+        assert.equal((await post("preview", { folder: to, bundle: corrupted })).status, 400);
+        async function preview() {
+          const { data, status } = await post("preview", { folder: to, bundle });
+          assert.equal(status, 200, data.error);
+          return data;
+        }
+        const initial = await preview();
+        assert.equal(initial.mcp[0].targetState, "missing");
+        assert.equal(initial.mcp[0].requiresAuth, true);
+        assert.equal(initial.items.find((i: { name: string }) => i.name === "AGENTS.md").status, "changed");
+        const apply = (token: string, overwrite: boolean) => post("apply", { token, ids, overwrite });
+        assert.equal((await apply(initial.token, false)).status, 400);
+        fs.writeFileSync(path.join(to, "AGENTS.md"), "edited since preview");
+        assert.equal((await apply(initial.token, true)).status, 409);
+        assert.equal(fs.existsSync(path.join(to, root, "asset.bin")), false);
+        const fresh = await preview();
+        const applied = await apply(fresh.token, true);
+        assert.equal(applied.status, 200, applied.data.error);
+        assert.deepEqual(applied.data, { restored: 2, unchanged: 0 });
+        assert.deepEqual((await apply(fresh.token, true)).data, applied.data);
+        assert.equal(fs.readFileSync(path.join(to, "AGENTS.md"), "utf8"), "new rules\r\n");
+        assert.deepEqual(fs.readFileSync(path.join(to, root, "asset.bin")), asset);
+        assert.equal(fs.readFileSync(path.join(to, root, "keep.md"), "utf8"), "target-only");
+        assert.equal(fs.existsSync(path.join(to, ".mcp.json")), false);
+      });
       await t.test("协作台从提交和暂存区生成审查包，只导出勾选文件的 Git 快照", async () => {
         const folder = fs.mkdtempSync(path.join(dir, "handoff-project-"));
         const git = (...args: string[]) => execFileSync("git", ["-C", folder, ...args], {
