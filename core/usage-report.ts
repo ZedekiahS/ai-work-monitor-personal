@@ -14,7 +14,12 @@ export interface ModelPrice {
   confirmedLegacyRate?: true;
   output: number;
 }
-export interface ReportRow extends Usage {
+export interface ReportUsage extends Usage {
+  /** Input and cached reads from the same points with usable cache evidence. */
+  cacheKnownInput: number;
+  cacheKnownRead: number;
+}
+export interface ReportRow extends ReportUsage {
   period: string;
   platform: string;
   /** Folder of the project when known, else its id. */

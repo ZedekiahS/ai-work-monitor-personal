@@ -3,15 +3,15 @@ import { compact, download, mutate, number, useResource } from "./api";
 import { Button, Empty, ErrorBox, Icon, Loading, Panel } from "./components";
 import { exportCsv } from "./exports";
 import { platformName } from "./observation";
+import { CacheReadShare, cacheShare, cacheShareLabel, sumCacheCoverage, type CacheCoverage } from "./cache-read-share";
 
 import { isLegacyHaikuRate, type ModelPrice as Price } from "../../core/usage-report";
-type Row = {
+type Row = CacheCoverage & {
   period: string;
   platform: string;
   projectKey?: string;
   project: string;
   model: string;
-  input: number;
   cached: number;
   output: number;
   reasoning: number;
@@ -33,19 +33,23 @@ const periods = [
 const usd = (n: number) => (n < 0.01 && n > 0 ? "<$0.01" : `$${n.toFixed(2)}`);
 const periodLabel = (p: string, period: string) =>
   period === "week" ? `${p} 起一周` : p;
+const projectKey = (row: Row) => row.projectKey ?? (row.project || "项目未识别");
+const modelLabel = (row: Row) => row.model || "模型未提供";
 
 function group(rows: Row[], by: "project" | "platform") {
   const out = new Map<string, Group>();
   for (const r of rows) {
     const label = by === "platform" ? platformName(r.platform) : r.project || "项目未识别";
     // Projects group by folder (projectKey); two folders with one name stay apart.
-    const key = JSON.stringify([r.period, by === "platform" ? label : (r.projectKey ?? label)]);
+    const key = JSON.stringify([r.period, by === "platform" ? label : projectKey(r)]);
     const g = out.get(key) ?? {
       key,
       period: r.period,
       label,
       input: 0,
       cached: 0,
+      cacheKnownInput: 0,
+      cacheKnownRead: 0,
       output: 0,
       reasoning: 0,
       total: 0,
@@ -54,6 +58,8 @@ function group(rows: Row[], by: "project" | "platform") {
     };
     g.input += r.input;
     g.cached += r.cached;
+    g.cacheKnownInput += r.cacheKnownInput ?? 0;
+    g.cacheKnownRead += r.cacheKnownRead ?? 0;
     g.output += r.output;
     g.reasoning += r.reasoning;
     g.total += r.total;
@@ -80,34 +86,56 @@ export function UsageReportView({
 }) {
   const [period, setPeriod] = useState<"day" | "week" | "month">("day"),
     [by, setBy] = useState<"project" | "platform">("project"),
+    [project, setProject] = useState(""), [model, setModel] = useState(""),
     [saved, setSaved] = useState(0);
   const q = new URLSearchParams(query);
   q.set("period", period);
   const r = useResource<Report>(`/api/usage/report?${q}`, revision + saved),
     d = r.data;
-  const groups = d ? group(d.rows, by) : [];
+  const rows = d?.rows ?? [];
+  const projects = new Map(rows.map(row => [projectKey(row), row.project || "项目未识别"]));
+  const selectedProject = projects.has(project) ? project : "";
+  const projectRows = selectedProject ? rows.filter(row => projectKey(row) === selectedProject) : rows;
+  const models = [...new Set(projectRows.map(modelLabel))].sort();
+  const selectedModel = models.includes(model) ? model : "";
+  const filtered = selectedModel ? projectRows.filter(row => modelLabel(row) === selectedModel) : projectRows;
+  useEffect(() => {
+    if (!d) return;
+    if (project !== selectedProject) setProject(selectedProject);
+    if (model !== selectedModel) setModel(selectedModel);
+  }, [d, project, model, selectedProject, selectedModel]);
+  const groups = group(filtered, by);
   const total = groups.reduce(
     (n, g) => ({ total: n.total + g.total, cost: n.cost + g.cost, unpriced: n.unpriced + g.unpriced }),
     { total: 0, cost: 0, unpriced: 0 },
   );
   const unpricedModels = [
-    ...new Set(d?.rows.filter((x) => x.cost === null).map((x) => x.model || "模型未提供")),
+    ...new Set(filtered.filter((x) => x.cost === null).map(modelLabel)),
   ];
   const exportReport = () =>
     download(
       `ai-usage-report-${period}-${by}.csv`,
       exportCsv(
-        groups.map((g) => ({
-          [period === "week" ? "周开始日期(UTC)" : period === "month" ? "月份(UTC)" : "日期(UTC)"]: g.period,
-          [by === "platform" ? "工具" : "项目"]: g.label,
-          输入Token: g.input,
-          其中缓存读取: g.cached,
-          输出Token: g.output,
-          其中推理: g.reasoning,
-          合计Token: g.total,
-          "估算费用USD(非账单)": g.unpriced === g.total ? "" : Number(g.cost.toFixed(4)),
-          未定价Token: g.unpriced,
-        })),
+        groups.map((g) => {
+          const share = cacheShare(g);
+          return {
+            [period === "week" ? "周开始日期(UTC)" : period === "month" ? "月份(UTC)" : "日期(UTC)"]: g.period,
+            [by === "platform" ? "工具" : "项目"]: g.label,
+            输入Token: g.input,
+            其中缓存读取: g.cached,
+            输出Token: g.output,
+            其中推理: g.reasoning,
+            合计Token: g.total,
+            "估算费用USD(非账单)": g.unpriced === g.total ? "" : Number(g.cost.toFixed(4)),
+            未定价Token: g.unpriced,
+            可核对输入Token: g.cacheKnownInput,
+            可核对缓存读取Token: g.cacheKnownRead,
+            [cacheShareLabel]: share.rate,
+            缓存记录覆盖: share.coverage,
+            ...(by === "platform" && selectedProject ? { 筛选项目: projects.get(selectedProject) } : {}),
+            ...(selectedModel ? { 筛选模型: selectedModel } : {}),
+          };
+        }),
       ),
       "text/csv;charset=utf-8",
     );
@@ -121,6 +149,14 @@ export function UsageReportView({
             </button>
           ))}
         </div>
+        <select aria-label="报表项目筛选" value={selectedProject} onChange={e => setProject(e.target.value)}>
+          <option value="">全部项目</option>
+          {[...projects].map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+        </select>
+        <select aria-label="报表模型筛选" value={selectedModel} onChange={e => setModel(e.target.value)}>
+          <option value="">全部模型</option>
+          {models.map(label => <option key={label} value={label}>{label}</option>)}
+        </select>
         <div className="segmented">
           <button className={by === "project" ? "active" : ""} onClick={() => setBy("project")}>
             按项目
@@ -141,7 +177,7 @@ export function UsageReportView({
           {d.usageUncertain && (
             <div className="notice warning">
               <Icon name="warning" />
-              <span>部分用量无法完整统计，表中是已确认的最低用量。</span>
+              <span>所选日期和平台有部分用量无法完整统计。Token 数为已确认的最低用量，缓存读取占比仅统计可核对的输入。</span>
             </div>
           )}
           <Panel
@@ -153,6 +189,7 @@ export function UsageReportView({
                 <span>
                   Token · 估算费用 {costText(total)}
                 </span>
+                {groups.length > 0 && <CacheReadShare labeled row={sumCacheCoverage(groups)}/>}
               </div>
             }
           >
@@ -165,6 +202,7 @@ export function UsageReportView({
                       <th>{by === "platform" ? "工具" : "项目"}</th>
                       <th>输入</th>
                       <th>其中缓存读取</th>
+                      <th>{cacheShareLabel}</th>
                       <th>输出</th>
                       <th>合计 Token</th>
                       <th>估算费用（美元）</th>
@@ -177,6 +215,7 @@ export function UsageReportView({
                         <td title={g.label}>{g.label}</td>
                         <td>{number(g.input)}</td>
                         <td>{number(g.cached)}</td>
+                        <td><CacheReadShare row={g}/></td>
                         <td>{number(g.output)}</td>
                         <td>{number(g.total)}</td>
                         <td title={g.unpriced ? `其中 ${number(g.unpriced)} Token 来自未定价的模型，没有计入费用` : undefined}>

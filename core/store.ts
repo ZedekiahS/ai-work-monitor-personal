@@ -5,7 +5,8 @@ import { randomUUID } from "node:crypto";
 import { encodeCursor, decodeCursor } from "./pagination.js";
 import { Credentials, protectedSettings } from "./credentials.js";
 import { lookbackMinutes, quotaForecast } from "./quota-forecast.js";
-import { defaultPrices, estimateCost, isLegacyHaikuRate, periodOf, type ModelPrice, type ReportRow } from "./usage-report.js";
+import { defaultPrices, estimateCost, isLegacyHaikuRate, periodOf, type ModelPrice, type ReportRow, type ReportUsage } from "./usage-report.js";
+import { legacyResponseCacheKnown } from "./usage.js";
 import {
   Event,
   Session,
@@ -20,6 +21,23 @@ import {
   hash,
 } from "./model.js";
 export const derivedProjectionVersion = 7;
+type ReportPoint = {
+  usage: string; platform: string; day: string; model: string; project: string; project_id: string;
+  cacheReadKnown: number | null; legacyResponse: number | null;
+};
+const emptyReportUsage = (): ReportUsage => ({ ...zeroUsage(), cacheKnownInput: 0, cacheKnownRead: 0 });
+
+function addReportPoint(sum: ReportUsage, point: ReportPoint) {
+  const usage = JSON.parse(point.usage) as Usage;
+  for (const key of Object.keys(usage) as (keyof Usage)[]) sum[key] += usage[key];
+  if (point.cacheReadKnown === 1 || (point.cacheReadKnown === null && point.legacyResponse === 1 &&
+      legacyResponseCacheKnown(point.platform, usage))) {
+    sum.cacheKnownInput += usage.input;
+    sum.cacheKnownRead += usage.cached;
+  }
+  return usage.total;
+}
+
 export const resolvedBindingsSql = `SELECT b.id,b.account_id,b.source_id,b.from_at,b.to_at,b.evidence,
   CASE WHEN a.provider != CASE WHEN json_extract(s.json,'$.kind')='claude-code' THEN 'claude-code' ELSE 'codex' END
     AND s.id IS NOT NULL THEN 1 ELSE b.revoked END AS revoked
@@ -716,30 +734,36 @@ export class Store {
       usageUncertain: !!r.uncertain,
     };
   }
+  private reportPoints(from: string, to: string, platform: string | null) {
+    return this.db.prepare(`
+      SELECT u.usage,u.model,s.project,s.project_id,substr(u.occurred_at,1,10) day,
+        json_extract(u.event_json,'$.provider') platform,
+        json_extract(u.event_json,'$.data.cacheReadKnown') cacheReadKnown,
+        ((json_extract(u.event_json,'$.data.usageBasis')='response_record'
+          OR (json_extract(u.event_json,'$.data.usageBasis')='mixed_coverage_lower_bound'
+              AND json_extract(u.event_json,'$.kind')='usage_response'))
+          AND coalesce(json_extract(u.event_json,'$.data.usageUncertain'),0)=0) legacyResponse
+      FROM usage_points u JOIN sessions s ON s.id=u.session_id
+      WHERE u.occurred_at>=? AND u.occurred_at<=? AND (? IS NULL OR platform=?)
+    `).all(from, to, platform, platform) as ReportPoint[];
+  }
   usage(params = new URLSearchParams()) {
     const from = params.get("from") ?? "", to = params.get("to") ?? "9999";
-    const rows = this.db
-      .prepare(
-        "SELECT u.usage,u.model,s.project,json_extract(u.event_json,'$.provider') platform,substr(u.occurred_at,1,10) day FROM usage_points u JOIN sessions s ON s.id=u.session_id WHERE u.occurred_at>=? AND u.occurred_at<=?",
-      )
-      .all(from, to) as any[];
-    const days = new Map<string, Usage>(),
+    const days = new Map<string, ReportUsage>(),
       models = new Map<string, number>(),
       platforms = new Map<string, number>(),
       projects = new Map<string, number>();
-    const only = params.get("platform");
+    const only = params.get("platform") || null;
     const uncertain = !!this.db.prepare(
       "SELECT 1 FROM usage_uncertainty WHERE occurred_at>=? AND occurred_at<=? AND (? IS NULL OR provider=?) LIMIT 1",
-    ).get(from, to, only || null, only || null);
-    for (const r of rows) {
-      if (only && r.platform !== only) continue;
-      const u = JSON.parse(r.usage) as Usage;
-      const day = days.get(r.day) ?? zeroUsage();
-      for (const k of Object.keys(day) as (keyof Usage)[]) day[k] += u[k];
+    ).get(from, to, only, only);
+    for (const r of this.reportPoints(from, to, only)) {
+      const day = days.get(r.day) ?? emptyReportUsage();
+      const total = addReportPoint(day, r);
       days.set(r.day, day);
-      models.set(r.model, (models.get(r.model) ?? 0) + u.total);
-      platforms.set(r.platform, (platforms.get(r.platform) ?? 0) + u.total);
-      projects.set(r.project, (projects.get(r.project) ?? 0) + u.total);
+      models.set(r.model, (models.get(r.model) ?? 0) + total);
+      platforms.set(r.platform, (platforms.get(r.platform) ?? 0) + total);
+      projects.set(r.project, (projects.get(r.project) ?? 0) + total);
     }
     return {
       days: [...days]
@@ -800,20 +824,14 @@ export class Store {
     };
     const labels = new Map<string, Set<string>>(),
       folderOf = new Map<string, string>();
-    for (const r of this.db
-      .prepare(
-        "SELECT u.usage,u.model,s.project,s.project_id,json_extract(u.event_json,'$.provider') platform,substr(u.occurred_at,1,10) day FROM usage_points u JOIN sessions s ON s.id=u.session_id WHERE u.occurred_at>=? AND u.occurred_at<=?",
-      )
-      .all(from, to) as any[]) {
-      if (only && r.platform !== only) continue;
+    for (const r of this.reportPoints(from, to, only)) {
       const pkey = projectKey(r.project_id);
       labels.set(r.project, (labels.get(r.project) ?? new Set<string>()).add(pkey));
       if (folders.has(r.project_id)) folderOf.set(pkey, folders.get(r.project_id)!);
       const row = { period: periodOf(r.day, period), platform: r.platform, projectKey: pkey, project: r.project, model: r.model };
       const key = JSON.stringify(row);
-      const sum = groups.get(key) ?? { ...row, ...zeroUsage() };
-      const u = JSON.parse(r.usage) as Usage;
-      for (const k of Object.keys(u) as (keyof Usage)[]) sum[k] += u[k];
+      const sum = groups.get(key) ?? { ...row, ...emptyReportUsage() };
+      addReportPoint(sum, r);
       groups.set(key, sum);
     }
     const displayNames = new Map<string, string>();
@@ -903,7 +921,7 @@ export class Store {
         to: day + "T23:59:59.999Z",
       }),
     );
-    const todayUsage = today.days[0] ?? zeroUsage();
+    const { cacheKnownInput: _input, cacheKnownRead: _read, ...todayUsage } = today.days[0] ?? emptyReportUsage();
     return {
       activity,
       todayUsage,

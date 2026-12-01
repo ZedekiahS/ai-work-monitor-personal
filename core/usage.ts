@@ -29,7 +29,14 @@ function difference(a: Usage, b: Usage): Usage {
     Object.fromEntries(keys.map((k) => [k, Math.max(0, a[k] - b[k])])),
   );
 }
-type Node = { event: Event; usage: Usage; snapshot: boolean; id: string };
+// A historical direct response retained a positive count only if it was reported.
+// The old Codex parser also clamped out-of-range values to the input total.
+export function legacyResponseCacheKnown(provider: string, usage: Usage): boolean {
+  return Number.isSafeInteger(usage.input) && Number.isSafeInteger(usage.cached) && usage.cached > 0 &&
+    ((provider === "codex" && usage.cached < usage.input) ||
+      (provider === "claude-code" && usage.cached <= usage.input));
+}
+type Node = { event: Event; usage: Usage; snapshot: boolean; cacheKnown: boolean; id: string };
 
 /**
  * A cumulative checkpoint covers the interval since its prior checkpoint, not
@@ -111,6 +118,7 @@ export function reconcileUsage(events: Event[]): UsageProjection {
         ? usageOf(inheritedBaseline.data.usage)
         : zeroUsage(),
       unknownForkBaseline = forked.has(sessionKey) && !inheritedBaseline,
+      previousCacheKnown = !inheritedBaseline || inheritedBaseline.data.cacheReadReported === true,
       epoch: string | null = null;
     for (const e of rows) {
       const u = usageOf(e.data.usage);
@@ -122,11 +130,16 @@ export function reconcileUsage(events: Event[]): UsageProjection {
       if (explicitEpoch !== null) epoch = explicitEpoch;
       if (explicitReset) {
         previous = zeroUsage();
+        previousCacheKnown = true;
         unknownForkBaseline = false;
         segments.push([]);
       }
       let d = u;
+      let cacheKnown = e.data.cacheReadReported === true;
       if (e.kind === "usage_snapshot") {
+        const cachedDelta = u.cached - previous.cached;
+        cacheKnown = cacheKnown && previousCacheKnown && cachedDelta >= 0 && cachedDelta <= u.input - previous.input;
+        previousCacheKnown = e.data.cacheReadReported === true;
         if (unknownForkBaseline) {
           // A fork's first owned cumulative counter may include its parent's
           // history. Without a retained inherited checkpoint, only subsequent
@@ -148,6 +161,7 @@ export function reconcileUsage(events: Event[]): UsageProjection {
         event: e,
         usage: d,
         snapshot: e.kind === "usage_snapshot",
+        cacheKnown,
         id:
           e.kind === "usage_response"
             ? "usage:v3:response:" +
@@ -213,6 +227,11 @@ export function reconcileUsage(events: Event[]): UsageProjection {
         for (const n of cumulative) add(snapshotTotal, n.usage);
         const append = (n: Node, u: Usage) => {
           if (!u.total) return;
+          // Direct rows retain their reported counts even when a checkpoint
+          // overlaps. A mixed checkpoint residual has no exact allocation.
+          const cacheReadKnown = n.event.data.usageUncertain !== true && (n.event.data.cacheReadReported === undefined
+            ? !n.snapshot && legacyResponseCacheKnown(n.event.provider, u)
+            : n.cacheKnown && !(mixed && n.snapshot));
           points.push({
             id: n.id,
             usage: u,
@@ -220,6 +239,7 @@ export function reconcileUsage(events: Event[]): UsageProjection {
               ...n.event,
               data: {
                 ...n.event.data,
+                cacheReadKnown,
                 usageAllocationUncertain: mixed,
                 usageBasis: mixed
                   ? "mixed_coverage_lower_bound"

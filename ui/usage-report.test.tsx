@@ -1,16 +1,21 @@
 import React from "react";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { UsageReportView } from "./src/usage-report";
+import { UsagePage } from "./src/pages";
 
 Object.assign(globalThis, { React, IS_REACT_ACT_ENVIRONMENT: true });
+
+function content(node: ReactTestInstance | string): string {
+  return typeof node === "string" ? node : node.children.map(content).join("");
+}
 
 test("the report and downloaded CSV use the same project labels and cross-platform totals", async (t) => {
   const first = "app（team-a/shared）", second = "app（team-b/shared）";
   const row = (projectKey: string, project: string, platform: string, total: number) => ({
     period: "2026-11-26", projectKey, project, platform, model: "test",
-    input: total, cached: 0, output: 0, reasoning: 0, total, cost: null,
+    input: total, cached: 0, cacheKnownRead: 0, cacheKnownInput: total, output: 0, reasoning: 0, total, cost: null,
   });
   const rows = [row("a", first, "codex", 7), row("a", first, "claude-code", 5), row("b", second, "codex", 3)];
   const fetchBlob = globalThis.fetch;
@@ -23,7 +28,8 @@ test("the report and downloaded CSV use the same project labels and cross-platfo
   try {
     for (const [label, total] of [[first, "12"], [second, "3"]] as const) {
       const cells = view.root.findByProps({ title: label }).parent!.findAllByType("td");
-      assert.equal(cells[5].children.join(""), total);
+      const headers = view.root.findByProps({ className: "report-table" }).findAllByType("th").map(content);
+      assert.equal(content(cells[headers.indexOf("合计 Token")]), total);
     }
     view.root.findAllByType("button").find(b => b.children.includes("导出 CSV"))!.props.onClick();
     assert.equal(link.download, "ai-usage-report-day-project.csv");
@@ -34,6 +40,64 @@ test("the report and downloaded CSV use the same project labels and cross-platfo
       return [cells[1], cells[6]];
     }), [[first, "12"], [second, "3"]]);
   } finally { await act(async () => view.unmount()); }
+});
+
+test("缓存读取占比按可核对的输入加权，报表的项目和模型筛选也限定导出范围", async t => {
+  const data = [
+    { platform: "codex", projectKey: "a", project: "app（a）", model: "m1", input: 10, cacheKnownInput: 10, cacheKnownRead: 9 },
+    { platform: "claude-code", projectKey: "a", project: "app（a）", model: "m2", input: 90, cacheKnownInput: 90, cacheKnownRead: 0 },
+    { platform: "codex", projectKey: "b", project: "app（b）", model: "m1", input: 250, cacheKnownInput: 0, cacheKnownRead: 0 },
+  ].map(row => ({ ...row, period: "2026-11-26", cached: row.cacheKnownRead, output: 1, reasoning: 0, total: row.input + 1, cost: null }));
+  const fetchBlob = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", async (url: string) => Response.json({
+    rows: url.includes("platform=claude-code") ? [data[1]] : data, prices: [], usageUncertain: true,
+  }));
+  const link = { href: "", download: "", click() {} };
+  Object.assign(globalThis, { document: { createElement: () => link } });
+  t.after(() => { Reflect.deleteProperty(globalThis, "document"); });
+  let view!: ReactTestRenderer;
+  const render = (query = "") => <UsageReportView query={new URLSearchParams(query)} revision={0}/>;
+  await act(async () => { view = create(render()); });
+  t.after(() => act(async () => view.unmount()));
+  const summary = () => content(view.root.findByProps({ className: "chart-total" }));
+  const select = (label: string, value: string) => act(async () => {
+    view.root.findByProps({ "aria-label": label }).props.onChange({ target: { value } });
+  });
+  assert.match(summary(), /输入 Token 缓存读取占比 9%9 \/ 100 · 部分输入可核对/);
+  const unknown = view.root.findByProps({ title: "app（b）" }).parent!;
+  assert.match(content(unknown), /—无可核对输入/);
+  await select("报表项目筛选", "a");
+  await select("报表模型筛选", "m2");
+  assert.match(summary(), /输入 Token 缓存读取占比 0%0 \/ 90/);
+  assert.doesNotMatch(summary(), /部分输入可核对/);
+  view.root.findAllByType("button").find(b => b.children.includes("导出 CSV"))!.props.onClick();
+  const csv = await (await fetchBlob(link.href)).text();
+  const [columns, values] = csv.trim().split("\r\n").map(line => line.slice(1, -1).split('","'));
+  const exported = Object.fromEntries(columns.map((k, i) => [k, values[i]]));
+  assert.equal(exported["输入 Token 缓存读取占比"], "0%");
+  assert.equal(exported["可核对缓存读取Token"], "0");
+  assert.equal(exported["可核对输入Token"], "90");
+  assert.equal(exported["筛选模型"], "m2");
+  assert.equal(exported["缓存记录覆盖"], "全部输入可核对");
+  await select("报表项目筛选", "b");
+  assert.match(summary(), /—无可核对输入/);
+  await act(async () => view.update(render("platform=claude-code")));
+  assert.equal(view.root.findByProps({ "aria-label": "报表项目筛选" }).props.value, "");
+  assert.match(summary(), /0%0 \/ 90/);
+});
+
+test("每日明细区分零输入、缺失缓存计数和已确认的零读取", async t => {
+  const days = [[0, 0], [20, 0], [30, 30]].map(([input, known], i) => ({
+    date: `2026-11-2${i}`, input, cached: 0, cacheKnownRead: 0, cacheKnownInput: known, output: 1, total: input + 1, reasoning: 0,
+  }));
+  t.mock.method(globalThis, "fetch", async () => Response.json({ days, models: [], projects: [], quotas: [] }));
+  let view!: ReactTestRenderer;
+  await act(async () => { view = create(<UsagePage revision={0} accounts={null}/>); });
+  t.after(() => act(async () => view.unmount()));
+  const table = view.root.findByProps({ className: "chart-details" });
+  const ratios = table.findAllByProps({ className: "cache-share" }).map(content);
+  assert.deepEqual(ratios, ["—无输入", "—无可核对输入", "0%0 / 30"]);
+  assert.match(content(view.root.findByProps({ className: "chart-total" })), /0%0 \/ 30 · 部分输入可核对/);
 });
 
 test("editing another price does not confirm the old Haiku rate; the checkbox explicitly opts in", async (t) => {

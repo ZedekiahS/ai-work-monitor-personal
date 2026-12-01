@@ -83,6 +83,14 @@ test(
         timestamp: at,
         payload: { type: "task_started", turn_id: "t1" },
       },
+      ...[
+        { input_tokens: 2000, cached_input_tokens: 1500 },
+        { input_tokens: 100, cached_input_tokens: 0 },
+        { input_tokens: 50 },
+      ].map((usage, index) => ({
+        type: "token_usage_record", timestamp: at, ordinal: 3 + index,
+        payload: { response_id: "response-" + index, usage: { ...usage, output_tokens: 1 } },
+      })),
     ];
     fs.writeFileSync(
       path.join(source, "sessions", "fixture.jsonl"),
@@ -144,6 +152,16 @@ test(
         await delay(100);
       }
       assert.equal(ready, true);
+      await t.test("缓存读取占比的可核对输入在每日明细和用量报表中一致", async () => {
+        for (const [url, field] of [["/api/usage", "days"], ["/api/usage/report", "rows"]]) {
+          const { status, data } = await request(url + "?platform=codex&from=" + at.slice(0, 10));
+          assert.equal(status, 200);
+          assert.equal(data[field].length, 1);
+          const { input, cached, total, cacheKnownRead, cacheKnownInput } = data[field][0];
+          assert.deepEqual({ input, cached, total }, { input: 2150, cached: 1500, total: 2153 });
+          assert.deepEqual({ cacheKnownRead, cacheKnownInput }, { cacheKnownRead: 1500, cacheKnownInput: 2100 });
+        }
+      });
       await t.test("我的 Skills 从真实文件夹预览并导入，再从项目目录读取随附文件", async () => {
         const folder = fs.mkdtempSync(path.join(dir, "skills-project-"));
         const sourceFolder = path.join(dir, "test-report");
