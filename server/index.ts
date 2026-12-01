@@ -35,6 +35,7 @@ import { SkillImporter, SkillImportConflict } from "./skill-import.js";
 import { verifyCodexSkills } from "./skill-verification.js";
 import { inspectHandoff, readHandoffDiff } from "./review-handoff.js";
 import { formatReviewPackage } from "./review-package.js";
+import { sessionReferenceConfig } from "./session-reference-config.js";
 import { migrationLimits, type MigrationBundle } from "../core/environment-migration.js";
 import { MigrationInventory } from "./migration-inventory.js";
 import { MigrationRestore, MigrationConflict } from "./migration-restore.js";
@@ -692,6 +693,10 @@ const server = http.createServer(async (req, res) => {
       }
       if (p === "/api/migration/apply") {
         json(res, 200, migrationRestore.apply(v?.token, v?.ids, v?.overwrite));
+        return;
+      }
+      if (p === "/api/session-references/config") {
+        json(res, 200, sessionReferenceConfig(v?.folder, root, store.file));
         return;
       }
       if (p === "/api/handoff/inspect") {

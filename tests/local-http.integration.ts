@@ -254,6 +254,15 @@ test(
         }).trim();
         git("init", "--quiet");
         const selected = "review me.txt", other = "unselected.txt";
+        const cfg = await request("/api/session-references/config", "POST", { folder });
+        assert.equal(cfg.status, 200, JSON.stringify(cfg.data));
+        const service = JSON.parse(cfg.data.claude).mcpServers.aiwm_sessions;
+        assert.equal(service.type, "stdio");
+        assert.deepEqual(service.args.slice(1, 4), ["--project", fs.realpathSync.native(folder), "--database"]);
+        assert.equal(path.basename(service.args[4]), "monitor.sqlite");
+        assert.ok(fs.existsSync(service.args[0]));
+        assert.ok(cfg.data.codex.includes(JSON.stringify(service.args)));
+        assert.equal(fs.existsSync(path.join(folder, ".mcp.json")), false);
         fs.writeFileSync(path.join(folder, selected), "committed-review-marker\n");
         fs.writeFileSync(path.join(folder, other), "unselected-content-marker\n");
         git("add", "--", selected, other);

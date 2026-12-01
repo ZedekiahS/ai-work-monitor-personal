@@ -47,6 +47,22 @@ async function mount(t: TestContext, override?: (request: Request) => Response |
   return { view, requests, click, button, field, change, open, submit, contents };
 }
 
+test("当前项目的两个客户端都能取得引用配置，换项目后清除旧路径", async t => {
+  const h = await mount(t, ({ url, body }) => url.endsWith("/session-references/config")
+    ? Response.json({ project: body.folder, codex: "TOML cfg", claude: "JSON cfg" }) : undefined);
+  assert.ok(h.button("配置只读会话引用")?.props.disabled);
+  await h.change("项目文件夹", folder);
+  await h.click("配置只读会话引用");
+  assert.equal(h.requests.at(-1)?.body.folder, folder);
+  const snippet = () => h.view.root.findByProps({ "aria-label": "会话引用配置" }).props.value;
+  assert.equal(snippet(), "TOML cfg");
+  await h.change("客户端", "claude");
+  assert.equal(snippet(), "JSON cfg");
+  await h.change("项目文件夹", "/another");
+  assert.ok(h.button("配置只读会话引用"));
+  assert.doesNotMatch(h.contents(), /JSON cfg/);
+});
+
 test("勾选的文件和手填说明生成交接包，预览、复制、保存为同一份 Markdown", async t => {
   const fetchBlob = globalThis.fetch;
   const write = t.mock.fn(async (_s: string) => undefined);

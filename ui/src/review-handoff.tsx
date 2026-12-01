@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { inspectHandoff } from "../../server/review-handoff";
 import type { formatReviewPackage } from "../../server/review-package";
+import type { sessionReferenceConfig } from "../../server/session-reference-config";
 import { download, mutate, useResource } from "./api";
 import { Button, CopyButton, ErrorBox, Panel } from "./components";
 import { desktopBridge } from "./desktop";
@@ -150,6 +151,36 @@ function ReviewDraft({ initial }: { initial: Inspection }) {
   </>;
 }
 
+function ReferenceSetup({ folder }: { folder: string }) {
+  const [config, setConfig] = useState<ReturnType<typeof sessionReferenceConfig> | null>(null);
+  const [client, setClient] = useState<"codex" | "claude">("codex");
+  const [busy, setBusy] = useState(false), [error, setError] = useState("");
+  async function load() {
+    setBusy(true);
+    setError("");
+    try { setConfig(await mutate<ReturnType<typeof sessionReferenceConfig>>("/api/session-references/config", { folder })); }
+    catch (e) { setError(message(e)); }
+    finally { setBusy(false); }
+  }
+  if (!config) return <>
+    <Button type="button" disabled={!folder || busy} onClick={load}>{busy ? "正在读取配置…" : "配置只读会话引用"}</Button>
+    {error && <ErrorBox message={error}/>}
+  </>;
+  return <section aria-label="只读会话引用">
+    <h3>只读会话引用</h3>
+    <p>在 <code>{config.project}</code> 的客户端配置中加入以下服务。连接后，可以在对话中按关键词查找另一边的会话，并引用选定消息。引用的文字会交给当前 AI。</p>
+    <label className="handoff-field">客户端
+      <select value={client} onChange={e => setClient(e.target.value === "claude" ? "claude" : "codex")}>
+        <option value="codex">Codex</option><option value="claude">Claude Code</option>
+      </select>
+    </label>
+    <p>{client === "codex" ? <>将服务表添加到项目的 <code>.codex/config.toml</code>。在 Codex 中信任此项目，重新加载 MCP 后可用 <code>/mcp</code> 检查连接。</>
+      : <>保存为项目的 <code>.mcp.json</code>。已有配置时，将 <code>aiwm_sessions</code> 合并到已有的 <code>mcpServers</code>，并在 Claude Code 中确认启用。</>}</p>
+    <textarea aria-label="会话引用配置" readOnly rows={5} spellCheck={false} value={config[client]}/>
+    <CopyButton value={config[client]} label="复制连接配置"/>
+  </section>;
+}
+
 export function ReviewHandoffPage() {
   const projects = useResource<{ folders: string[] }>("/api/instructions/projects");
   const [folder, setFolder] = useState(""), [inspection, setInspection] = useState<Inspection | null>(null);
@@ -191,12 +222,12 @@ export function ReviewHandoffPage() {
   return <div className="handoff-page">
     <header className="page-heading"><div>
       <h1>多 AI 协作台</h1>
-      <p>把选定的 Git 改动、审查重点和测试结果整理成 Markdown，交给另一个 AI 复核。</p>
+      <p>在 Codex 和 Claude Code 对话中引用本项目的历史消息，或把选定的 Git 改动交给另一个 AI 复核。</p>
     </div></header>
-    <Panel title="项目交接包" className="handoff-panel">
+    <Panel title="项目" className="handoff-panel">
       <form className="handoff-folder" onSubmit={e => { e.preventDefault(); if (!reading && !inspection) void open(folder); }}>
         <label className="handoff-field">项目文件夹
-          <input list="handoff-projects" value={folder} placeholder="输入或选择本地 Git 仓库的完整路径"
+          <input list="handoff-projects" value={folder} placeholder="输入或选择本地项目的完整路径"
             onChange={e => editFolder(e.target.value)}/>
         </label>
         <datalist id="handoff-projects">{projects.data?.folders.map(path => <option key={path} value={path}/>)}</datalist>
@@ -204,6 +235,7 @@ export function ReviewHandoffPage() {
         <Button type="submit" disabled={!folder.trim() || reading || Boolean(inspection)}>{reading ? "正在读取…" : "打开项目"}</Button>
       </form>
       {error && <ErrorBox message={error}/>}
+      <ReferenceSetup key={folder} folder={folder.trim()}/>
     </Panel>
     {inspection && <ReviewDraft key={inspection.folder} initial={inspection}/>}
   </div>;
