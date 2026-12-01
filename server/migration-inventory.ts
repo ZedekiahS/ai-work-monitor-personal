@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { instructionProfiles, resolveGlobalInstructionPath } from "../core/instruction-profiles.js";
+import { hasEmbeddedCredential } from "../core/embedded-credential.js";
 import { migrationId, migrationLimits, type MigrationEntry, type MigrationItem } from "../core/environment-migration.js";
 import { canonicalSkillProject, resolveSkillRoots } from "./skill-inventory.js";
 
@@ -27,10 +28,13 @@ function portable(part: string) {
     throw Error("路径含有无法跨机器安全还原的文件名：" + part);
 }
 
+const omittedSkillName = /^(?:\.git|node_modules)$/i;
+
 function skillPart(part: string) {
   portable(part);
-  if (/^(?:\.git|\.ssh|\.aws|\.gnupg|\.env(?:\..*)?|\.npmrc|\.pypirc|\.?netrc|\.git-credentials|auth\.json|\.credentials\.json|(?:credentials|secrets?)(?:\..*)?|id_(?:rsa|ed25519|ecdsa|dsa))$|\.(?:pem|key|p12|pfx|jks|keystore)$/i.test(part))
-    throw Error("Skill 包含不支持迁移的凭据文件或仓库元数据：" + part);
+  if (omittedSkillName.test(part)) throw Error("备份包不能包含 Git 元数据或依赖目录：" + part);
+  if (/^(?:\.ssh|\.aws|\.gnupg|\.env(?:\..*)?|\.npmrc|\.pypirc|\.?netrc|\.git-credentials|auth\.json|\.credentials\.json|(?:credentials|secrets?)(?:\..*)?|id_(?:rsa|ed25519|ecdsa|dsa))$|\.(?:pem|key|p12|pfx|jks|keystore)$/i.test(part))
+    throw Error("Skill 包含不支持迁移的凭据文件：" + part);
 }
 
 // Existing parents may be junctions even when the final target does not exist.
@@ -48,13 +52,33 @@ function regular(file: string) {
   return info;
 }
 
-function fileInfo(base: string, name: string, budget: number, content: boolean): FileInfo {
+function checkContents(bytes: Buffer, name: string, expected?: "instruction" | "manifest") {
+  let text: string;
+  if (expected) {
+    try { text = new TextDecoder("utf-8", { fatal: true }).decode(bytes); }
+    catch { throw Error("文件不是 UTF-8 文本：" + name); }
+    if (bytes.includes(0) || (expected === "manifest" && !text.trim())) throw Error("入口文件内容无效：" + name);
+  } else if (bytes[0] === 0xff && bytes[1] === 0xfe) {
+    text = new TextDecoder("utf-16le").decode(bytes);
+  } else if (bytes[0] === 0xfe && bytes[1] === 0xff) {
+    text = new TextDecoder("utf-16be").decode(bytes);
+  } else {
+    if (bytes.includes(0)) {
+      if (/\.(?:jsonc?|json5|ya?ml|toml|ini|cfg|conf|properties)$/i.test(name))
+        throw Error(name + " 含有无法核对的配置文本，请保存为 UTF-8 或带字节顺序标记的 UTF-16 后重新扫描。");
+      return;
+    }
+    text = bytes.toString("utf8");
+  }
+  if (hasEmbeddedCredential(text, name)) throw Error(name + " 疑似含有明文凭据，请改用环境变量后重新扫描。");
+}
+
+function fileInfo(base: string, name: string, budget: number, content: boolean, expected?: "instruction" | "manifest"): FileInfo {
   const file = path.join(base, name);
   const before = regular(file);
   if (!before) throw Error("文件已移除：" + name);
   if (before.size > BigInt(budget)) throw Error("文件或备份总大小超过限制：" + name);
   const size = Number(before.size);
-  if (!content) return { path: name, size };
   const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0));
   try {
     const stable = (s: fs.BigIntStats | undefined) => s && s.dev === before.dev && s.ino === before.ino &&
@@ -68,16 +92,9 @@ function fileInfo(base: string, name: string, budget: number, content: boolean):
       used += n;
     }
     if (used !== size || !stable(regular(file))) throw Error("读取时文件发生变化：" + name);
-    return { path: name, size, data: bytes.toString("base64") };
+    checkContents(bytes, name, expected);
+    return { path: name, size, data: content ? bytes.toString("base64") : undefined };
   } finally { fs.closeSync(fd); }
-}
-
-function textFile(file: FileInfo, required: boolean) {
-  const bytes = Buffer.from(file.data!, "base64");
-  let text: string;
-  try { text = new TextDecoder("utf-8", { fatal: true }).decode(bytes); }
-  catch { throw Error("文件不是 UTF-8 文本：" + file.path); }
-  if (bytes.includes(0) || (required && !text.trim())) throw Error("入口文件内容无效：" + file.path);
 }
 
 function* children(dir: string, limit: number) {
@@ -86,6 +103,7 @@ function* children(dir: string, limit: number) {
   try {
     let count = 0;
     for (let child; (child = reader.readSync());) {
+      if (omittedSkillName.test(child.name)) continue;
       if (++count > limit) throw Error("目录条目超过扫描上限。");
       yield child;
     }
@@ -107,8 +125,7 @@ function skillFiles(base: string, content: boolean, maxBytes: number) {
       const name = relative ? relative + "/" + child.name : child.name;
       if (child.isDirectory() && !child.isSymbolicLink()) { walk(name, depth + 1); continue; }
       if (files.length >= migrationLimits.files) throw Error("Skill 文件数超过上限。");
-      const file = fileInfo(base, name, maxBytes - bytes, content || name === manifest);
-      if (name === manifest) textFile(file, true);
+      const file = fileInfo(base, name, maxBytes - bytes, content, name === manifest ? "manifest" : undefined);
       files.push(file); bytes += file.size;
     }
   }
@@ -202,9 +219,7 @@ export class MigrationInventory {
 
   private collect(slot: Slot, name: string, content: boolean, budget: number) {
     if (slot.kind === "skill") return skillFiles(path.join(slot.base, name), content, budget);
-    const f = fileInfo(slot.base, name, Math.min(instructionLimit, budget), true);
-    textFile(f, false);
-    return [f];
+    return [fileInfo(slot.base, name, Math.min(instructionLimit, budget), content, "instruction")];
   }
 
   scan(folder: unknown) {

@@ -183,6 +183,7 @@ export function EnvironmentMigrationPage() {
             setNotice("");
           }}>{all ? "取消全选" : "全选"}{kind === "skill" ? " Skills" : "指令"}</button>}
         </div>
+          {kind === "skill" && <p className="muted">备份会跳过 .git 和 node_modules。换机后可按 Skill 的依赖清单重新安装。</p>}
           <ul className="migration-rows">{rows.map(item => <li key={item.id}><label className="migration-choice">
             <input type="checkbox" checked={ids.includes(item.id)} disabled={locked} onChange={() => select(item.id)}/>
             <span><strong>{item.name}</strong><small>{scopeName(item.scope)} · {item.agents.map(clientName).join(" / ")} · {item.root}</small></span>
@@ -198,7 +199,7 @@ export function EnvironmentMigrationPage() {
         </label></li>)}</ul>
       </section>}
       {(scan.items.length > 0 || scan.mcp.length > 0) && <div className="migration-footer">
-        <p className="muted">JSON 备份为明文，请妥善保存所选文件中的私人内容。</p>
+        <p className="muted">备份是明文 JSON。工具会检查文本中常见的凭据格式，请核对所选内容后妥善保存。</p>
         <Button variant="primary" icon="download" disabled={!!busy || ids.length + mcpIds.length === 0} onClick={exportBundle}>
           {busy === "export" ? "正在导出…" : `导出所选项（${ids.length + mcpIds.length}）`}
         </Button></div>}

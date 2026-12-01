@@ -4,14 +4,10 @@
 // daaain) and claude-code-transcripts (Apache-2.0, simonw); no code is copied.
 // Paths, e-mail addresses and likely secrets are replaced before rendering.
 import type { Event, Session } from "./model.js";
+import { providerTokenPatterns } from "./embedded-credential.js";
 
 const secretPatterns: RegExp[] = [
-  /\bsk-[A-Za-z0-9_-]{16,}/g,
-  /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}/g,
-  /\bgithub_pat_[A-Za-z0-9_]{20,}/g,
-  /\bxox[abprs]-[A-Za-z0-9-]{10,}/g,
-  /\bAKIA[0-9A-Z]{16}\b/g,
-  /\bAIza[0-9A-Za-z_-]{30,}/g,
+  ...providerTokenPatterns,
   /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g,
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
 ];

@@ -206,6 +206,47 @@ test(
         assert.equal(fs.readFileSync(path.join(to, root, "keep.md"), "utf8"), "target-only");
         assert.equal(fs.existsSync(path.join(to, ".mcp.json")), false);
       });
+      await t.test("迁移扫描和导出均拦截配置中的明文密钥，其他项目和变量引用仍可备份", async () => {
+        const folder = fs.mkdtempSync(path.join(dir, "migration-credentials-"));
+        const skill = path.join(folder, ".claude", "skills", "report");
+        fs.mkdirSync(skill, { recursive: true });
+        fs.writeFileSync(path.join(skill, "SKILL.md"), "# Report");
+        const rules = path.join(folder, "AGENTS.md"), config = path.join(skill, "settings.json");
+        fs.writeFileSync(rules, "Use the project defaults.");
+        const template = JSON.stringify({ api_key: "${REPORT_API_KEY}" });
+        fs.writeFileSync(config, template);
+        const scan = () => request("/api/migration/scan", "POST", { folder });
+        const good = await scan();
+        assert.equal(good.status, 200);
+        const skillId = good.data.items.find((i: { name: string }) => i.name === "report").id;
+        const rulesId = good.data.items.find((i: { name: string }) => i.name === "AGENTS.md").id;
+        const pack = (...ids: string[]) => request("/api/migration/export", "POST", { folder, ids, mcpIds: [] });
+        const fixtureSecret = "synthetic-migration-value-804126";
+        const configWithKey = JSON.stringify({ api_key: fixtureSecret });
+        // Windows editors can also save JSON as UTF-16 with a byte order mark.
+        const utf16 = Buffer.from("\uFEFF" + configWithKey, "utf16le");
+        for (const bytes of [Buffer.from(configWithKey), utf16, Buffer.from(utf16).swap16(), Buffer.from(configWithKey, "utf16le")]) {
+          fs.writeFileSync(config, bytes);
+          const refused = await pack(rulesId, skillId);
+          assert.equal(refused.status, 400);
+          assert.equal(refused.data.bundle, undefined);
+          assert.match(refused.data.error, /settings\.json/);
+          assert.ok(!JSON.stringify(refused.data).includes(fixtureSecret));
+          const flagged = await scan();
+          assert.equal(flagged.status, 200);
+          assert.ok(!flagged.data.items.some((i: { id: string }) => i.id === skillId));
+          assert.ok(flagged.data.warnings.some((w: string) => w.includes("report") && w.includes("settings.json")));
+          assert.ok(!JSON.stringify(flagged.data).includes(fixtureSecret));
+          assert.equal((await pack(rulesId)).status, 200);
+        }
+        fs.writeFileSync(config, template);
+        fs.writeFileSync(rules, 'password: "' + fixtureSecret + '"');
+        assert.equal((await pack(rulesId)).status, 400);
+        const clean = await pack(skillId);
+        assert.equal(clean.status, 200);
+        const saved = clean.data.bundle.items[0].files.find((f: { path: string }) => f.path === "settings.json");
+        assert.equal(Buffer.from(saved.data, "base64").toString("utf8"), template);
+      });
       await t.test("协作台从提交和暂存区生成审查包，只导出勾选文件的 Git 快照", async () => {
         const folder = fs.mkdtempSync(path.join(dir, "handoff-project-"));
         const git = (...args: string[]) => execFileSync("git", ["-C", folder, ...args], {

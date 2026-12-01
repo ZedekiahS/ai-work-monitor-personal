@@ -23,7 +23,9 @@
 
 协作台需要本机安装 Git。默认打开最新提交，合并提交显示相对第一父提交的改动。要交接仍在编辑的文件，可先在 Git 中暂存希望对方看到的版本。一份交接包最多包含 64 个文件、512 KiB 的差异。复制和保存使用同一份预览，测试记录由你填写，Token 数是按文本大小计算的粗估值。
 
-环境备份支持 Codex、Claude Code、Kimi Code 和 DeepSeek Harness 的指令和目录式 Skills，包含 Skill 的图片、脚本等普通文件。项目目录留空时只扫描用户级。备份为明文，选中文件的正文和附件会原样打包，每包上限 512 个文件、16 MiB 原始内容。迁入前会校验 SHA-256，覆盖有差异的文件需单独确认。目标 Skill 中额外的文件会保留。客户端内置 Skills、登录凭据、Monitor 历史库以及 POSIX 执行权限不在迁移范围内。
+环境备份支持 Codex、Claude Code、Kimi Code 和 DeepSeek Harness 的指令和目录式 Skills，包含 Skill 的图片、脚本等普通文件。项目目录留空时只扫描用户级。导出会跳过 Skill 中的 `.git` 和 `node_modules`，保留依赖清单。每包上限 512 个文件、16 MiB 原始内容。迁入前会校验 SHA-256，覆盖有差异的文件需单独确认。目标 Skill 中额外的文件会保留。客户端内置 Skills、Monitor 历史库以及 POSIX 执行权限不在迁移范围内。
+
+备份 JSON 为明文。扫描和导出都会检查指令和 Skill 文本中的常见凭据格式。检测到疑似密钥时会提示文件位置，并阻止导出对应的指令或整个 Skill。可将该值改为环境变量引用后重新扫描，或只导出其他条目。二进制附件会原样打包，请自行核对其内容。
 
 MCP 采用配置清单。工具从 Codex、Claude Code 和 Kimi Code 的用户或项目配置提取服务名称、传输类型及需核对的路径和认证提示，在目标机检查同名服务及本机绝对路径。服务地址、命令参数和凭据留在原机器，目标缺少的服务需在对应客户端重新配置。Codex 的 TOML 清单使用 Python 3.11+ 标准库解析（Windows 使用 `py -3`），不可用时界面会提示该来源未核对。[Codex MCP](https://learn.chatgpt.com/docs/extend/mcp?surface=cli) · [Claude Code MCP](https://code.claude.com/docs/en/mcp) · [Kimi Code MCP](https://moonshotai.github.io/kimi-code/en/customization/mcp.html)
 

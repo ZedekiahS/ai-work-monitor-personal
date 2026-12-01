@@ -66,7 +66,7 @@ test("unsafe packages are omitted as a whole and are checked again at export", t
   assert.ok(inventory.scan(null).warnings.some(w => w.includes("bad")));
   fs.writeFileSync(manifest, "ok");
   write(home, ".claude/skills/bad/.git/config", "config");
-  assert.ok(!inventory.scan(null).items.some(i => i.name === "bad"));
+  assert.ok(inventory.scan(null).items.some(i => i.name === "bad"));
 });
 
 test("inverse mapping enforces registered instruction paths and portable complete skill layouts", t => {
@@ -112,4 +112,31 @@ test("linked source and destination locations cannot move data across scopes", t
   assert.ok(!inventory.scan(project).items.some(i => i.kind === "instruction"));
   assert.throws(() => inventory.targets(project, { kind: "instruction", scope: "project", root: ".", name: "AGENTS.md",
     files: [{ path: "AGENTS.md", data: "eA==" }] }), /链接/);
+});
+
+test("Git metadata and dependencies are omitted at any depth, including worktree pointers and junctions", t => {
+  const { dir, home, inventory } = setup(t);
+  const root = path.join(home, ".agents/skills/portable");
+  const kept = ["SKILL.md", ".gitignore", "package-lock.json", "plugin/guide.md", "node_modules.md", ".github/note"];
+  for (const name of kept) write(root, name, "retain " + name);
+  write(root, ".git/config", "local Git metadata");
+  write(root, "plugin/.GIT", "gitdir: outside");
+  const dependency = write(root, "plugin/node_modules/library/data", "");
+  fs.truncateSync(dependency, 17 * 1024 * 1024);
+  const external = path.join(dir, "external");
+  write(external, ".env", "do not follow");
+  fs.symlinkSync(external, path.join(root, "NODE_MODULES"), "junction");
+  fs.mkdirSync(path.join(root, "sub"));
+  fs.symlinkSync(external, path.join(root, "sub", ".git"), "junction");
+  const scan = inventory.scan(null);
+  assert.deepEqual(scan.warnings, []);
+  assert.equal(scan.items.length, 1);
+  assert.equal(scan.items[0].fileCount, kept.length);
+  const [entry] = inventory.pack(null, [scan.items[0].id]);
+  assert.deepEqual(entry.files.map(f => [f.path, Buffer.from(f.data, "base64").toString()]),
+    kept.sort().map(name => [name, "retain " + name]));
+  assert.equal(inventory.targets(null, entry).files.length, kept.length);
+  for (const p of [".git", "plugin/.GIT/config", "node_modules/pkg/x.js", "nested/NODE_MODULES"]) {
+    assert.throws(() => inventory.targets(null, { ...entry, files: [...entry.files, { path: p, data: "" }] }), p);
+  }
 });
