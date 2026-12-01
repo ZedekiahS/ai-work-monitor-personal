@@ -38,7 +38,7 @@ import { formatReviewPackage } from "./review-package.js";
 import { migrationLimits, type MigrationBundle } from "../core/environment-migration.js";
 import { MigrationInventory } from "./migration-inventory.js";
 import { MigrationRestore, MigrationConflict } from "./migration-restore.js";
-import { scanMigrationMcp, selectMcp, validateMcp, compareMcp } from "./migration-mcp.js";
+import { scanMigrationMcp, selectMcp, validateMcp, compareMcp, inspectEnvironmentMcp } from "./migration-mcp.js";
 const root = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   import.meta.url.includes("/dist/") ? "../.." : "..",
@@ -775,6 +775,10 @@ const server = http.createServer(async (req, res) => {
           cli,
           ...(hooks && { hooks: { status: hooks.status, lastEvent: hooks.lastEvent } }),
         });
+        return;
+      }
+      if (p === "/api/environment/mcp-check") {
+        json(res, 200, await inspectEnvironmentMcp(v?.folder));
         return;
       }
       if (p === "/api/environment/instructions-check") {

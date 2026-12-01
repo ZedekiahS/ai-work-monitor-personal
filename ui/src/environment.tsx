@@ -8,6 +8,7 @@ import type {
 import type { checkInstructions } from "../../server/instructions-check";
 import { date, mutate, useResource, type Source } from "./api";
 import { Button, ErrorBox, FormField, Panel } from "./components";
+import { EnvironmentMcp } from "./environment-mcp";
 
 type Files = Awaited<ReturnType<typeof inspectSourceDirectories>>;
 type LocalReport = (
@@ -424,6 +425,7 @@ export function EnvironmentPage(props: Props) {
       </div>
       <SourcePanel key={props.initialSourceId} {...props} />
       <InstructionsCheck />
+      <EnvironmentMcp />
     </>
   );
 }

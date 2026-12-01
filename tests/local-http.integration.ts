@@ -247,6 +247,29 @@ test(
         const saved = clean.data.bundle.items[0].files.find((f: { path: string }) => f.path === "settings.json");
         assert.equal(Buffer.from(saved.data, "base64").toString("utf8"), template);
       });
+      await t.test("环境检查的 MCP 清单显示本项目的配置来源和失效路径", async () => {
+        const project = fs.mkdtempSync(path.join(dir, "mcp-project-"));
+        const configFile = path.join(project, ".mcp.json");
+        const missing = path.join(project, "missing-helper.js");
+        fs.writeFileSync(configFile, JSON.stringify({ mcpServers: {
+          helper: { command: "node", args: [missing, "--private-argument"], env: { SAMPLE: "private-env-value" } },
+          docs: { type: "http", url: "https://example.invalid/private-endpoint", headers: { Authorization: "private-header-value" } },
+        } }));
+        const response = await request("/api/environment/mcp-check", "POST", { folder: project });
+        assert.equal(response.status, 200);
+        const { services } = response.data;
+        const helper = services.find((s: { name: string }) => s.name === "helper");
+        assert.equal(helper.client, "Claude Code");
+        assert.equal(helper.scope, "project");
+        assert.equal(helper.configFile, configFile);
+        assert.equal(helper.missingPaths, 1);
+        assert.deepEqual(helper.missingPathNames, [missing]);
+        assert.equal(services.find((s: { name: string }) => s.name === "docs").transport, "http");
+        assert.doesNotMatch(JSON.stringify(response.data), /private-argument|private-env-value|private-endpoint|private-header-value/);
+        const globalOnly = await request("/api/environment/mcp-check", "POST", { folder: null });
+        assert.equal(globalOnly.status, 200);
+        assert.ok(globalOnly.data.services.every((s: { scope: string }) => s.scope === "user"));
+      });
       await t.test("协作台从提交和暂存区生成审查包，只导出勾选文件的 Git 快照", async () => {
         const folder = fs.mkdtempSync(path.join(dir, "handoff-project-"));
         const git = (...args: string[]) => execFileSync("git", ["-C", folder, ...args], {

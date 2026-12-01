@@ -11,6 +11,7 @@ const maxConfigBytes = 4 * 1024 * 1024;
 const map = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const idOf = (client: string, scope: MigrationScope, name: string) => JSON.stringify([client, scope, name]);
+const networkOrDevice = (file: string) => /^[\\/]{2}/.test(file);
 
 function validName(name: unknown): name is string {
   return typeof name === "string" && name.trim().length > 0 && name.length <= 128 && !/[\x00-\x1f\x7f]/.test(name);
@@ -50,9 +51,14 @@ function readConfig(file: string) {
   } finally { fs.closeSync(descriptor); }
 }
 
-function localPaths(config: Record<string, unknown>) {
-  const values = [config.command, config.cwd, ...(Array.isArray(config.args) ? config.args : [])];
+function localPaths(config: Record<string, unknown>, localOnly: boolean) {
+  const args = Array.isArray(config.args) ? config.args : [];
+  // A value after a credential/header option can start with "/" without naming a file.
+  const privateOption = /^(?:-H|--[\w-]*(?:key|token|secret|pass(?:word|wd)?|credentials?|authorization|headers?))$/i;
+  const values = [config.command, config.cwd, ...args.filter((_, i) =>
+    !localOnly || typeof args[i - 1] !== "string" || !privateOption.test(args[i - 1]))];
   return [...new Set(values.filter((v): v is string => typeof v === "string" &&
+    (!localOnly || !/[\r\n\0]|\?[^\/\\]*=|\s--?[a-z]/i.test(v)) &&
     (path.win32.isAbsolute(v) || path.posix.isAbsolute(v))))];
 }
 
@@ -65,16 +71,19 @@ function transportOf(config: Record<string, unknown>, client: string): Migration
   return "unknown";
 }
 
-export async function scanMigrationMcp(folder: unknown, home = os.homedir(), env = process.env) {
+async function readMcpDeclarations(folder: unknown, home: string, env: NodeJS.ProcessEnv, localOnly: boolean) {
+  if (localOnly && typeof folder === "string" && networkOrDevice(folder)) throw Error("请选择本机项目文件夹。");
   const project = folder === undefined || folder === null || folder === "" ? null : canonicalSkillProject(folder as string);
-  const entries = new Map<string, { item: MigrationMcp; paths: string[] }>();
-  const warnings: string[] = [];
+  const declarations: { item: MigrationMcp; paths: string[]; configFile: string }[] = [];
+  const ids = new Set<string>();
+  const warnings: { message: string; configFile: string }[] = [];
   const incomplete = new Set<string>();
   if (!project) for (const client of clients) incomplete.add(client + "/project");
   const user = (dir: string, key: string) => path.resolve(env[key] || path.join(home, dir));
   async function read(client: string, scope: MigrationScope, file: string, localClaude = false) {
     const scopeKey = client + "/" + scope;
     try {
+      if (localOnly && networkOrDevice(file)) throw Error();
       const source = readConfig(file);
       if (source === null) return;
       let declarations: unknown;
@@ -86,27 +95,30 @@ export async function scanMigrationMcp(folder: unknown, home = os.homedir(), env
         if (localClaude && project) {
           const config = map(doc.projects) && Object.entries(doc.projects).find(([p]) =>
             path.isAbsolute(p) && path.relative(p, project) === "")?.[1];
-          if (map(config)) add(client, "project", config.mcpServers);
+          if (map(config)) add(client, "project", file, config.mcpServers);
         }
       }
-      add(client, scope, declarations);
+      add(client, scope, file, declarations);
     } catch {
       incomplete.add(scopeKey);
       if (localClaude && project) incomplete.add(client + "/project");
-      warnings.push(client + " 的" + (scope === "project" ? "项目级" : "用户级") + " MCP 配置未能完整读取。" +
-        (client === "Codex" ? "请检查 TOML 语法及 Python 3.11+（Windows 使用 py -3）。" : "请检查 JSON 格式、文件大小和访问权限。"));
+      const message = client + " 的" + (scope === "project" ? "项目级" : "用户级") + " MCP 配置未能完整读取。" +
+        (client === "Codex" ? "请检查 TOML 语法及 Python 3.11+（Windows 使用 py -3）。" : "请检查 JSON 格式、文件大小和访问权限。");
+      warnings.push({ message, configFile: path.resolve(file) });
     }
   }
-  function add(client: string, scope: MigrationScope, declarations: unknown) {
-    if (declarations === undefined) return;
-    if (!map(declarations)) throw Error();
-    for (const [name, config] of Object.entries(declarations)) {
-      if (!validName(name) || !map(config) || entries.size >= 256) throw Error();
+  function add(client: string, scope: MigrationScope, file: string, servers: unknown) {
+    if (servers === undefined) return;
+    if (!map(servers)) throw Error();
+    for (const [name, config] of Object.entries(servers)) {
+      if (!validName(name) || !map(config) || ids.size >= 256) throw Error();
       const transport = transportOf(config, client);
-      const paths = localPaths(config), id = idOf(client, scope, name);
+      const paths = localPaths(config, localOnly), id = idOf(client, scope, name);
       const requiresAuth = transport === "http" || transport === "sse" ||
         ["env", "env_vars", "headers", "http_headers", "oauth", "bearer_token_env_var", "env_http_headers"].some(k => k in config);
-      entries.set(id, { item: { id, client, scope, name, transport, requiresAuth, checkPaths: paths.length > 0 }, paths });
+      ids.add(id);
+      declarations.push({ item: { id, client, scope, name, transport, requiresAuth, checkPaths: paths.length > 0 },
+        paths, configFile: path.resolve(file) });
     }
   }
   if (project) await read("Claude Code", "project", path.join(project, ".mcp.json"));
@@ -118,7 +130,34 @@ export async function scanMigrationMcp(folder: unknown, home = os.homedir(), env
     ...(project ? [read("Kimi Code", "project", path.join(project, ".kimi-code", "mcp.json")),
       read("Codex", "project", path.join(project, ".codex", "config.toml"))] : []),
   ]);
-  return { entries, incomplete, warnings };
+  return { declarations, incomplete, warnings };
+}
+
+export async function scanMigrationMcp(folder: unknown, home = os.homedir(), env = process.env) {
+  const { declarations, incomplete, warnings } = await readMcpDeclarations(folder, home, env, false);
+  const entries = new Map(declarations.map(({ item, paths }) => [item.id, { item, paths }]));
+  return { entries, incomplete, warnings: warnings.map(w => w.message) };
+}
+
+function checkPaths(paths: string[]) {
+  const missingPathNames: string[] = [];
+  let uncheckedPaths = 0, missingPaths = 0;
+  for (const p of paths) {
+    if (networkOrDevice(p)) { uncheckedPaths++; continue; }
+    if (!path.isAbsolute(p) || !fs.existsSync(p)) {
+      if (++missingPaths <= 10) missingPathNames.push(p);
+    }
+  }
+  return { missingPaths, missingPathNames, uncheckedPaths };
+}
+
+export async function inspectEnvironmentMcp(folder: unknown, home = os.homedir(), env = process.env) {
+  const { declarations, warnings } = await readMcpDeclarations(folder, home, env, true);
+  const services = declarations.map(({ item: { client, scope, name, transport }, configFile, paths }) =>
+    ({ client, scope, name, transport, configFile, ...checkPaths(paths) }));
+  services.sort((a, b) => a.client.localeCompare(b.client) || a.scope.localeCompare(b.scope) ||
+    a.name.localeCompare(b.name) || a.configFile.localeCompare(b.configFile));
+  return { services, warnings: warnings.map(w => w.configFile + "：" + w.message) };
 }
 
 export function selectMcp(inventory: Awaited<ReturnType<typeof scanMigrationMcp>>, ids: unknown) {
@@ -152,7 +191,7 @@ export function compareMcp(items: MigrationMcp[], target: Awaited<ReturnType<typ
     const unknown = target.incomplete.has(item.client + "/" + item.scope);
     const targetState = found ? (found.item.transport === item.transport ? "matched" : "different") : unknown ? "unknown" : "missing";
     // UNC/device paths may trigger an outbound connection; leave those for manual review.
-    const missing = found?.paths.filter(p => !/^[\\/]{2}/.test(p) && (!path.isAbsolute(p) || !fs.existsSync(p))) ?? [];
-    return { ...item, targetState, missingPaths: missing.length, missingPathNames: missing.slice(0, 10) };
+    const { missingPaths, missingPathNames } = checkPaths(found?.paths ?? []);
+    return { ...item, targetState, missingPaths, missingPathNames };
   });
 }

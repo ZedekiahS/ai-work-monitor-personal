@@ -204,3 +204,70 @@ test("without active sources the local check reads only CLI and Hooks on demand"
   assert.match(text, /本机 Monitor Hooks/);
   assert.doesNotMatch(text, /该来源的最新会话活动/);
 });
+
+test("MCP scans on expansion, groups declarations by client and reports only the returned local findings", async t => {
+  const folders: (string | null)[] = [];
+  const rows = [
+    { client: "Codex", scope: "user", name: "docs", transport: "stdio", configFile: "user/config.toml", missingPaths: 0, missingPathNames: [], uncheckedPaths: 0 },
+    { client: "Claude Code", scope: "project", name: "docs", transport: "http", configFile: "project/.mcp.json", missingPaths: 2, missingPathNames: ["project/missing.mjs"], uncheckedPaths: 1 },
+  ];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (url === "/api/environment/projects") return Response.json({ folders: [] });
+    assert.equal(url, "/api/environment/mcp-check");
+    const { folder } = JSON.parse(init.body);
+    folders.push(folder);
+    return Response.json({ services: folder ? rows : rows.slice(0, 1), warnings: folder ? ["Kimi 配置未能完整读取"] : [] });
+  });
+  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { aiwmDesktop: { pickDirectory: async () => "project" } } });
+  t.after(() => { if (previousWindow) Object.defineProperty(globalThis, "window", previousWindow); else Reflect.deleteProperty(globalThis, "window"); });
+  let r!: ReactTestRenderer;
+  await act(async () => { r = create(<EnvironmentPage sources={[]} initialSourceId="" onSourceSettings={() => {}}/>); });
+  t.after(() => act(() => r.unmount()));
+  const button = (label: string) => r.root.findAllByType("button").find(b => b.children.includes(label))!;
+  const text = () => JSON.stringify(r.toJSON());
+  assert.deepEqual(folders, []);
+  await act(async () => { button("查看配置").props.onClick(); });
+  assert.deepEqual(folders, [null]);
+  assert.match(text(), /user\/config\.toml/);
+  await act(async () => { await button("选择文件夹").props.onClick(); });
+  assert.doesNotMatch(text(), /user\/config\.toml/);
+  await act(async () => { await button("扫描 MCP 配置").props.onClick(); });
+  assert.deepEqual(folders, [null, "project"]);
+  const byClient = (name: string) => r.root.findByProps({ "aria-label": name });
+  assert.equal(byClient("Codex").findByType("strong").children.join(""), "docs");
+  assert.equal(byClient("Claude Code").findByType("strong").children.join(""), "docs");
+  assert.match(text(), /项目级/);
+  assert.match(text(), /project\/\.mcp\.json/);
+  assert.match(text(), /project\/missing\.mjs/);
+  assert.match(text(), /个缺失路径未列出/);
+  assert.match(text(), /个网络或设备路径/);
+  assert.match(text(), /Kimi 配置未能完整读取/);
+});
+
+test("changing the MCP folder or collapsing the panel discards pending scans", async t => {
+  const responses: ((value: Response) => void)[] = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    if (url === "/api/environment/projects") return Response.json({ folders: [] });
+    assert.equal(url, "/api/environment/mcp-check");
+    return new Promise<Response>(resolve => responses.push(resolve));
+  });
+  let r!: ReactTestRenderer;
+  await act(async () => { r = create(<EnvironmentPage sources={[]} initialSourceId="" onSourceSettings={() => {}}/>); });
+  t.after(() => act(() => r.unmount()));
+  const button = (label: string) => r.root.findAllByType("button").find(b => b.children.includes(label))!;
+  await act(() => button("查看配置").props.onClick());
+  await act(() => r.root.findByProps({ placeholder: "项目文件夹的完整路径" }).props.onChange({ target: { value: "project" } }));
+  await act(() => { void button("扫描 MCP 配置").props.onClick(); });
+  await act(async () => responses[1](Response.json({ services: [], warnings: ["当前路径的提示"] })));
+  await act(async () => responses[0](Response.json({ error: "过期路径的错误" }, { status: 400 })));
+  assert.match(JSON.stringify(r.toJSON()), /当前路径的提示/);
+  assert.doesNotMatch(JSON.stringify(r.toJSON()), /过期路径的错误/);
+  await act(() => { void button("扫描 MCP 配置").props.onClick(); });
+  await act(() => button("收起配置").props.onClick());
+  await act(() => button("查看配置").props.onClick());
+  await act(async () => responses[2](Response.json({ services: [], warnings: ["收起之前的提示"] })));
+  assert.doesNotMatch(JSON.stringify(r.toJSON()), /收起之前的提示/);
+  await act(async () => responses[3](Response.json({ services: [], warnings: [] })));
+  assert.match(JSON.stringify(r.toJSON()), /已读取的配置中没有找到 MCP 服务/);
+});

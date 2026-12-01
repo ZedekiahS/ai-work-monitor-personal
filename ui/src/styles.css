@@ -772,6 +772,11 @@ tbody tr:hover {
 .source-row:last-child {
   border: none;
 }
+.environment-mcp .source-row > div,
+.environment-mcp li {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .source-row strong {
   font-size: 12px;
 }
