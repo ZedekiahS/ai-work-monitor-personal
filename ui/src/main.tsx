@@ -14,6 +14,7 @@ import { EmployeeConnector } from "./sync";
 import { EnvironmentPage } from "./environment";
 import { ProjectInstructionsPage } from "./project-instructions";
 import { SkillsPage } from "./skills";
+import { ReviewHandoffPage } from "./review-handoff";
 import { UsageWidget } from "./widget";
 
 const navigation = [
@@ -50,17 +51,24 @@ const toolLinks = [
     icon: "skills",
     description: "按项目查看各 Agent 的本地 Skills，预览文件并导入。",
   },
+  {
+    id: "handoff",
+    title: "多 AI 协作台",
+    icon: "handoff",
+    description: "选择 Git 改动和审查重点，生成交给另一个 AI 的 Markdown。",
+  },
 ] as const;
 const isMonitor = (id: string) =>
   id === "history" || navigation.some((item) => item.id === id);
-function readRoute(previousMonitor = "", visitedInstructions = false) {
+function readRoute(previousMonitor = "", visitedInstructions = false, visitedHandoff = false) {
   const hash = location.hash.slice(1);
   const id = hash.split("?")[0];
-  if (isMonitor(id)) return { tool: "monitor", monitor: hash, hash, visitedInstructions };
+  if (isMonitor(id)) return { tool: "monitor", monitor: hash, hash, visitedInstructions, visitedHandoff };
   return {
-    tool: id === "environment" || id === "instructions" || id === "skills" ? id : "home",
+    tool: id === "environment" || id === "instructions" || id === "skills" || id === "handoff" ? id : "home",
     monitor: previousMonitor,
     visitedInstructions: visitedInstructions || id === "instructions",
+    visitedHandoff: visitedHandoff || id === "handoff",
     hash,
   };
 }
@@ -132,7 +140,7 @@ function EnvironmentTool({ hash }: { hash: string }) {
 function Platform() {
   const [route, setRoute] = useState(() => readRoute());
   useEffect(() => {
-    const change = () => setRoute((previous) => readRoute(previous.monitor, previous.visitedInstructions));
+    const change = () => setRoute((previous) => readRoute(previous.monitor, previous.visitedInstructions, previous.visitedHandoff));
     window.addEventListener("hashchange", change);
     return () => window.removeEventListener("hashchange", change);
   }, []);
@@ -169,7 +177,7 @@ function Platform() {
             aria-current={route.tool === tool.id ? "page" : undefined}
           >
             <Icon name={tool.icon} size={22} />
-            <span>{tool.title}</span>
+            <span>{tool.id === "handoff" ? "协作台" : tool.title}</span>
           </a>
         ))}
       </nav>
@@ -193,6 +201,11 @@ function Platform() {
       {route.tool === "skills" && (
         <div className="platform-content">
           <main id="main" tabIndex={-1}><SkillsPage /></main>
+        </div>
+      )}
+      {route.visitedHandoff && (
+        <div className="platform-content" hidden={route.tool !== "handoff"}>
+          <main id={route.tool === "handoff" ? "main" : undefined} tabIndex={-1}><ReviewHandoffPage /></main>
         </div>
       )}
       {route.monitor && (

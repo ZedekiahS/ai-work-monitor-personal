@@ -20,6 +20,13 @@ import {
 } from "./api";
 
 const paths: Record<string, ReactNode> = {
+  handoff: (
+    <>
+      <circle cx="5" cy="17" r="2.5" />
+      <circle cx="5" cy="6" r="2.5" />
+      <path d="M5 8.5v6m2.5 2.5H11a5 5 0 0 0 5-5V6m-4 4 4-4 4 4" />
+    </>
+  ),
   skills: (
     <path d="m3 8 9-5 9 5-9 5-9-5Zm0 5 9 5 9-5M3 18l9 5 9-5" />
   ),

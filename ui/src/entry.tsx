@@ -5,6 +5,7 @@ import "./styles.css";
 import "./platform.css";
 import "./project-instructions.css";
 import "./skills.css";
+import "./review-handoff.css";
 import "./widget.css";
 
 createRoot(document.getElementById("root")!).render(

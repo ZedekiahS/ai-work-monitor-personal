@@ -15,9 +15,12 @@
 | 排查会话为什么没出现 | 在任务页检查采集来源。已筛选的来源会直接带入。多个来源尚未筛选时，先选择要检查的来源。可分别查看日志文件能否打开、Monitor 中该来源的最新会话活动，以及本机 CLI 和 Hooks 状态。经「来源设置」返回任务后，可继续查看原来的筛选和页码。 |
 | 核对多个 Agent 的项目规则（源码版） | 从 **我的工具 → 项目指令** 选择项目目录，在平台内比较、编辑和保存规则。不同客户端共用的文件只列一次。保存前会校验磁盘版本并备份旧内容，用户级规则只读。 |
 | 管理本地 Skills（源码版） | 打开 **我的工具 → 我的 Skills** 查看用户级目录，选择项目后可按客户端筛选、搜索名称或路径，并预览 `SKILL.md` 和随附文件。点击 **导入本地 Skill**，选择来源文件夹和项目内的目标目录，核对文件差异后再确认。 |
+| 把改动交给另一个 AI 审查（源码版） | 打开 **我的工具 → 多 AI 协作台**，选择本地 Git 仓库、一次提交或暂存区，勾选文件，填写审查重点和已经运行的测试。预览后可复制 Markdown 或保存为 `.md`，交给 Codex、Claude Code、Kimi 或 DeepSeek。 |
 | 调整提醒或复用一套偏好 | 进入 **AI Monitor → 监控设置 → 通知预设与偏好文件**。可导出当前的通知与刷新偏好，也可选择提醒预设或导入偏好文件，核对差异后应用。 |
 
 左栏可以随时切换工具。在 AI Monitor 内，第二栏提供总览、任务、用量、账号与设备和监控设置。下图使用示例任务。
+
+协作台需要本机安装 Git。默认打开最新提交，合并提交显示相对第一父提交的改动。要交接仍在编辑的文件，可先在 Git 中暂存希望对方看到的版本。一份交接包最多包含 64 个文件、512 KiB 的差异。复制和保存使用同一份预览，测试记录由你填写，Token 数是按文本大小计算的粗估值。
 
 项目指令按启动会话的客户端识别。Kimi Code CLI 可同时使用项目中的 `.kimi-code/AGENTS.md` 与 `AGENTS.md`。DeepSeek Harness 的默认约定包括 `AGENTS.md`、`CLAUDE.md` 和对应的 `.local.md` 文件；通过 Codex 或 Claude Code 使用 DeepSeek 模型时，查看对应客户端的规则。工具展示所选目录及已知用户级文件，Monitor 的会话与用量采集范围仍为 Codex 和 Claude Code。[DeepSeek Harness 指令说明](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/context/agent-instructions/README.zh.md) · [Kimi Code 项目指令](https://moonshotai.github.io/kimi-code/en/customization/agents)
 

@@ -33,6 +33,8 @@ import { InstructionConflict, ProjectInstructions } from "./project-instructions
 import { SkillError, SkillInventory } from "./skill-inventory.js";
 import { SkillImporter, SkillImportConflict } from "./skill-import.js";
 import { verifyCodexSkills } from "./skill-verification.js";
+import { inspectHandoff, readHandoffDiff } from "./review-handoff.js";
+import { formatReviewPackage } from "./review-package.js";
 const root = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   import.meta.url.includes("/dist/") ? "../.." : "..",
@@ -649,6 +651,15 @@ const server = http.createServer(async (req, res) => {
       // A one-MiB UTF-8 instruction can expand when JSON escapes its characters.
       const v = await body(req, p === "/api/instructions/save" ? 6 * 1024 * 1024 + 8192 : undefined);
       if (maintenance || shuttingDown) { json(res, 503, { error: "监控服务正在维护或退出，请稍后" }); return; }
+      if (p === "/api/handoff/inspect") {
+        json(res, 200, await inspectHandoff(v?.folder, v?.revision));
+        return;
+      }
+      if (p === "/api/handoff/preview") {
+        const changes = await readHandoffDiff(v?.folder, v?.revision, v?.paths);
+        json(res, 200, formatReviewPackage(changes, v));
+        return;
+      }
       if (p === "/api/skills/scan") {
         const result = await skillInventory.scan(v?.folder);
         const clients = instructionProfiles.map(({ id, label }) => ({ id, label }));
