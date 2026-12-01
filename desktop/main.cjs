@@ -16,6 +16,7 @@ const fs = require("node:fs");
 const crypto = require("node:crypto");
 const { createWidget } = require("./widget.cjs");
 const { createRuntimeDesk } = require("./runtime-desk.cjs");
+const { createClaudeHandoff } = require("./claude-handoff.cjs");
 const requestedView =
   process.env.AIWM_DEFAULT_VIEW === "widget" ||
   process.argv?.includes("--widget")
@@ -277,6 +278,17 @@ ready
       const result = await dialog.showOpenDialog(win, { properties: ["openDirectory"] });
       return result.canceled ? null : result.filePaths[0] ?? null;
     });
+    const claudeHandoff = createClaudeHandoff({
+      stateRoot: path.join(app.getPath("userData"), "claude-handoffs"),
+      openExternal: url => shell.openExternal(url),
+    });
+    for (const action of ["prepare", "open", "result", "latest"]) {
+      ipcMain.handle("aiwm-claude-handoff-" + action, async (event, value) => {
+        if (!win || event.sender !== win.webContents || !widget.trusted(event))
+          throw Error("请从本机协作台操作 Claude 交接。");
+        return claudeHandoff[action](value);
+      });
+    }
     runtimeDesk = createRuntimeDesk({
       electron: require("electron"), runtime, stateRoot: path.join(app.getPath("userData"), "runtime-previews"),
       mainWindow: () => win, trusted: widget.trusted,

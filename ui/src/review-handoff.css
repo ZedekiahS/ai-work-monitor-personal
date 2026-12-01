@@ -61,6 +61,19 @@
 .handoff-preview-heading { justify-content: space-between; }
 .handoff-file-name code, .handoff-markdown { font: 13px/1.6 "Cascadia Code", Consolas, monospace; }
 .handoff-markdown { height: clamp(240px, 50vh, 600px); min-height: 150px; tab-size: 4; }
+.handoff-launch, .handoff-result-source { display: grid; gap: 6px; }
+.handoff-result-source { overflow-wrap: anywhere; }
+.handoff-result {
+  margin: 0;
+  padding: 12px;
+  max-height: 55vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  font: 14px/1.6 "Cascadia Code", Consolas, monospace;
+}
 @media (max-width: 900px) {
   .handoff-columns { grid-template-columns: minmax(0, 1fr); }
 }

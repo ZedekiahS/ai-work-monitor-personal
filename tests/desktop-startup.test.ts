@@ -39,6 +39,7 @@ async function runStartup(
   let widgetBase: string | undefined, preferredPort: string | undefined;
   let monitorContents: unknown;
   let pickDirectory: ((event: { sender: unknown; trusted: boolean }) => Promise<string | null>) | undefined;
+  const claudeActions = new Map<string, (event: { sender: unknown; trusted: boolean }, value?: unknown) => Promise<unknown>>();
   let openLink: ((request: { url: string }) => { action: string }) | undefined;
   const externalLinks: string[] = [];
   let pollNotifications: (() => Promise<void>) | undefined;
@@ -122,6 +123,12 @@ async function runStartup(
   };
   const context = {
     require(name: string) {
+      if (name === "./claude-handoff.cjs") return {
+        createClaudeHandoff: () => ({
+          prepare: (value: unknown) => value, open: (id: unknown) => id,
+          result: () => ({ status: "pending" }), latest: () => null,
+        }),
+      };
       if (name === "./runtime-desk.cjs") return { createRuntimeDesk: () => ({ close: async () => {} }) };
       if (name === "./widget.cjs") return {
         createWidget: ({ showMonitor, base }: { showMonitor: (page: string) => Promise<void>; base: string }) => {
@@ -142,6 +149,7 @@ async function runStartup(
           shell: { openExternal(url: string) { externalLinks.push(url); } },
           ipcMain: { handle(channel: string, handler: NonNullable<typeof pickDirectory>) {
             if (channel === "aiwm-pick-directory") pickDirectory = handler;
+            if (channel.startsWith("aiwm-claude-handoff-")) claudeActions.set(channel.slice("aiwm-claude-handoff-".length), handler);
           } },
           dialog: {
             showOpenDialog: async () => ({ canceled: false, filePaths: ["C:\\demo"] }),
@@ -240,8 +248,20 @@ async function runStartup(
   if (options.widgetPage) await openFromWidget?.(options.widgetPage);
   await pollNotifications?.();
   return { actions, openedPages, openedOrigins, requestOrigins, preferredPort, widgetBase, errors, writes, readyRegistrations,
-    monitorContents, pickDirectory, openLink, externalLinks };
+    monitorContents, pickDirectory, openLink, externalLinks, claudeActions };
 }
+
+test("Claude handoffs accept requests only from the authenticated Monitor main window", async () => {
+  const { monitorContents, claudeActions } = await runStartup();
+  assert.deepEqual([...claudeActions.keys()].sort(), ["latest", "open", "prepare", "result"]);
+  for (const handle of claudeActions.values()) {
+    await assert.rejects(handle({ sender: {}, trusted: true }), /本机协作台/);
+    await assert.rejects(handle({ sender: monitorContents, trusted: false }), /本机协作台/);
+  }
+  const event = { sender: monitorContents, trusted: true };
+  assert.equal(await claudeActions.get("open")!(event, "sample-id"), "sample-id");
+  assert.equal(await claudeActions.get("latest")!(event), null);
+});
 
 test("Skills folder picker accepts only the trusted main window and discovery opens the directory homepage", async () => {
   const { monitorContents, pickDirectory, openLink, externalLinks } = await runStartup();

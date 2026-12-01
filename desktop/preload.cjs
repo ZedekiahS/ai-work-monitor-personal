@@ -1,6 +1,10 @@
 const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("aiwmDesktop", {
   pickDirectory: () => ipcRenderer.invoke("aiwm-pick-directory"),
+  claudeHandoffPrepare: preview => ipcRenderer.invoke("aiwm-claude-handoff-prepare", preview),
+  claudeHandoffOpen: id => ipcRenderer.invoke("aiwm-claude-handoff-open", id),
+  claudeHandoffResult: id => ipcRenderer.invoke("aiwm-claude-handoff-result", id),
+  claudeHandoffLatest: () => ipcRenderer.invoke("aiwm-claude-handoff-latest"),
   runtimeList: () => ipcRenderer.invoke("aiwm-runtime-list"),
   runtimeStart: () => ipcRenderer.invoke("aiwm-runtime-start"),
   runtimeOpen: id => ipcRenderer.invoke("aiwm-runtime-open", id),

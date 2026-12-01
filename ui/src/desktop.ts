@@ -7,10 +7,16 @@ export type WidgetPreferences = {
   scale: number;
   quotaKey: string;
 };
+export type ClaudeHandoff = { id: string; folder: string; filename: string };
+export type ClaudeHandoffResult = { status: "pending" } | { status: "ready"; markdown: string };
 declare global {
   interface Window {
     aiwmDesktop?: RuntimeControls & {
       pickDirectory?(): Promise<string | null>;
+      claudeHandoffPrepare?(preview: { folder: string; filename: string; markdown: string }): Promise<ClaudeHandoff>;
+      claudeHandoffOpen?(id: string): Promise<void>;
+      claudeHandoffResult?(id: string): Promise<ClaudeHandoffResult>;
+      claudeHandoffLatest?(): Promise<ClaudeHandoff | null>;
       widget(
         action: string,
         value?: string | boolean | number,

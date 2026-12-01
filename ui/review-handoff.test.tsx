@@ -3,6 +3,7 @@ import test, { type TestContext } from "node:test";
 import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { ReviewHandoffPage } from "./src/review-handoff";
+import type { ClaudeHandoff, ClaudeHandoffResult } from "./src/desktop";
 
 Object.assign(globalThis, { React, IS_REACT_ACT_ENVIRONMENT: true });
 const folder = "/projects/example", head = "a".repeat(40), earlier = "b".repeat(40);
@@ -128,4 +129,97 @@ test("切换项目后迟到的旧仓库不会替换当前项目，预览失败�
   assert.equal(h.requests.at(-1)?.body.folder, folder);
   await h.change("项目文件夹", "/another");
   assert.equal(h.button("复制 Markdown"), undefined);
+});
+
+type ClaudeActions = Pick<NonNullable<Window["aiwmDesktop"]>,
+  "claudeHandoffPrepare" | "claudeHandoffOpen" | "claudeHandoffLatest" | "claudeHandoffResult">;
+function mockClaude(t: TestContext, bridge: ClaudeActions) {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "window");
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { aiwmDesktop: bridge } });
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, "window", original);
+    else Reflect.deleteProperty(globalThis, "window");
+  });
+}
+const descriptor = { id: "new", folder, filename: preview.filename };
+const generate = async (h: Awaited<ReturnType<typeof mount>>) => {
+  await h.open();
+  await h.click("全选");
+  await h.click("预览交接包");
+};
+
+test("Claude 打开失败可以复用同一份预览重试，结果按交接编号读取并作为纯文本展示", async t => {
+  const prepare = t.mock.fn(async () => descriptor);
+  const opened: string[] = [], read: string[] = [];
+  const report = "<button>查看私人文件</button>\n\n5 项通过。";
+  const replies: ClaudeHandoffResult[] = [{ status: "pending" }, { status: "ready", markdown: "" },
+    { status: "ready", markdown: report }];
+  mockClaude(t, {
+    claudeHandoffLatest: async () => null,
+    claudeHandoffPrepare: prepare,
+    claudeHandoffOpen: async id => { opened.push(id); if (opened.length === 1) throw Error("打开 Claude 失败"); },
+    claudeHandoffResult: async id => { read.push(id); return replies.shift()!; },
+  });
+  const h = await mount(t);
+  await generate(h);
+  assert.match(h.contents(), /\.aiwm-handoffs/);
+  await h.click("在 Claude 中打开");
+  assert.match(h.contents(), /打开 Claude 失败/);
+  await h.click("在 Claude 中打开");
+  assert.deepEqual(prepare.mock.calls.map(call => call.arguments), [[{ folder, filename: preview.filename, markdown }]]);
+  assert.deepEqual(opened, ["new", "new"]);
+  assert.match(h.contents(), /手动发送/);
+  await h.change("项目文件夹", "/另一个仓库");
+  assert.equal(h.button("在 Claude 中打开"), undefined);
+  assert.match(h.contents(), /projects\/example/);
+  await h.click("查看审查结果");
+  assert.match(h.contents(), /尚未读到/);
+  await h.click("查看审查结果");
+  assert.match(h.contents(), /目前为空/);
+  await h.click("查看审查结果");
+  assert.deepEqual(read, ["new", "new", "new"]);
+  assert.deepEqual(h.view.root.findByType("pre").children, [report]);
+  assert.equal(h.button("查看私人文件"), undefined);
+});
+
+test("重开页面能查看上次交接，新交接取代旧记录后迟到的旧报告不会串入", async t => {
+  const old = { id: "old", folder: "/另一个仓库", filename: "review-staged.md" };
+  let finish!: (r: ClaudeHandoffResult) => void;
+  mockClaude(t, {
+    claudeHandoffLatest: async () => old, claudeHandoffPrepare: async () => descriptor, claudeHandoffOpen: async () => {},
+    claudeHandoffResult: async id => id === old.id ? new Promise(resolve => { finish = resolve; })
+      : { status: "ready", markdown: "最新审查" },
+  });
+  const h = await mount(t);
+  assert.match(h.contents(), /review-staged.md/);
+  await act(async () => { void h.button("查看审查结果")!.props.onClick(); });
+  await generate(h);
+  await h.click("在 Claude 中打开");
+  await h.click("查看审查结果");
+  await act(async () => { finish({ status: "ready", markdown: "旧报告" }); });
+  assert.match(h.contents(), /最新审查/);
+  assert.doesNotMatch(h.contents(), /旧报告|review-staged.md/);
+});
+
+test("项目切换后不再启动迟到的 Claude 预览，迟到的历史记录不会挤掉新交接", async t => {
+  let finishPrepare!: (r: ClaudeHandoff) => void, finishLatest!: (r: ClaudeHandoff | null) => void;
+  const launch = t.mock.fn(async (_id: string) => {});
+  let delayed = true;
+  mockClaude(t, {
+    claudeHandoffLatest: () => new Promise(resolve => { finishLatest = resolve; }),
+    claudeHandoffPrepare: async () => delayed ? new Promise(resolve => { finishPrepare = resolve; }) : descriptor,
+    claudeHandoffOpen: launch, claudeHandoffResult: async () => ({ status: "pending" }),
+  });
+  const h = await mount(t);
+  await generate(h);
+  await act(async () => { void h.button("在 Claude 中打开")!.props.onClick(); });
+  await h.change("项目文件夹", "/another");
+  await act(async () => { finishPrepare(descriptor); });
+  assert.equal(launch.mock.callCount(), 0);
+  delayed = false;
+  await generate(h);
+  await h.click("在 Claude 中打开");
+  await act(async () => { finishLatest(null); });
+  assert.deepEqual(launch.mock.calls[0].arguments, [descriptor.id]);
+  assert.ok(h.button("查看审查结果"));
 });

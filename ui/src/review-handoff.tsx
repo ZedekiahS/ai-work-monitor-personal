@@ -3,7 +3,7 @@ import type { inspectHandoff } from "../../server/review-handoff";
 import type { formatReviewPackage } from "../../server/review-package";
 import { download, mutate, useResource } from "./api";
 import { Button, CopyButton, ErrorBox, Panel } from "./components";
-import { desktopBridge } from "./desktop";
+import { desktopBridge, type ClaudeHandoff, type ClaudeHandoffResult } from "./desktop";
 
 type Inspection = Awaited<ReturnType<typeof inspectHandoff>>;
 type Preview = ReturnType<typeof formatReviewPackage>;
@@ -11,7 +11,82 @@ const maxFiles = 64;
 const fileStatus: Record<string, string> = { A: "新增", M: "修改", D: "删除", T: "类型变化", U: "冲突" };
 const message = (e: unknown) => e instanceof Error ? e.message : "操作失败，请重试。";
 
-function ReviewDraft({ initial }: { initial: Inspection }) {
+function OpenInClaude({ folder, preview, onPrepared }: {
+  folder: string; preview: Preview; onPrepared: (handoff: ClaudeHandoff) => void;
+}) {
+  const [opening, setOpening] = useState(false), [opened, setOpened] = useState(false);
+  const [error, setError] = useState("");
+  const handoff = useRef<ClaudeHandoff | null>(null);
+  const active = useRef(false);
+  useEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
+  const { claudeHandoffPrepare: prepare, claudeHandoffOpen: launch } = desktopBridge() ?? {};
+  if (!prepare || !launch) return null;
+
+  const open = async () => {
+    if (opening) return;
+    setOpening(true);
+    setError("");
+    try {
+      if (!handoff.current) {
+        const saved = await prepare({ folder, filename: preview.filename, markdown: preview.markdown });
+        if (!active.current) return;
+        handoff.current = saved;
+        onPrepared(saved);
+      }
+      await launch(handoff.current.id);
+      if (active.current) setOpened(true);
+    } catch (e) {
+      if (active.current) setError(message(e));
+    } finally {
+      if (active.current) setOpening(false);
+    }
+  };
+
+  return <div className="handoff-launch">
+    <div className="handoff-actions">
+      <Button variant="primary" icon="arrow" disabled={opening} onClick={open}>
+        {opening ? "正在打开…" : opened ? "重新在 Claude 中打开" : "在 Claude 中打开"}
+      </Button>
+      <small className="muted" role="status">{opened ? "请在 Claude 中确认项目并手动发送，完成后回来查看审查结果。"
+        : <>交接包将保存到项目的 <code>.aiwm-handoffs</code> 目录，由你在 Claude 中确认发送。</>}</small>
+    </div>
+    {error && <ErrorBox message={error}/>}
+  </div>;
+}
+
+function ReviewResult({ handoff }: { handoff: ClaudeHandoff }) {
+  const [result, setResult] = useState<ClaudeHandoffResult | null>(null);
+  const [reading, setReading] = useState(false), [error, setError] = useState("");
+  async function read() {
+    const getResult = desktopBridge()?.claudeHandoffResult;
+    if (!getResult || reading) return;
+    setReading(true);
+    setError("");
+    try {
+      setResult(await getResult(handoff.id));
+    } catch (e) {
+      setResult(null);
+      setError(message(e));
+    } finally {
+      setReading(false);
+    }
+  }
+  return <Panel title="最近一次 Claude 交接" className="handoff-panel" action={
+    <Button icon="refresh" onClick={read} disabled={reading}>{reading ? "正在读取…" : "查看审查结果"}</Button>
+  }>
+    <div className="handoff-result-source"><strong>{handoff.filename}</strong><small className="muted">{handoff.folder}</small></div>
+    {error && <ErrorBox message={error}/>}
+    {result?.status === "pending" && <p className="muted" role="status">尚未读到 claude-review.md。请在 Claude 中确认已发送，等它保存审查结果后再查看。</p>}
+    {result?.status === "ready" && (result.markdown.trim()
+      ? <pre className="handoff-result" aria-label="Claude 审查结果" tabIndex={0}>{result.markdown}</pre>
+      : <p className="muted" role="status">claude-review.md 目前为空，等 Claude 写入后再查看。</p>)}
+  </Panel>;
+}
+
+function ReviewDraft({ initial, onPrepared }: { initial: Inspection; onPrepared: (handoff: ClaudeHandoff) => void }) {
   const [inspection, setInspection] = useState(initial);
   const [revision, setRevision] = useState(initial.revision);
   const [paths, setPaths] = useState<string[]>([]);
@@ -146,12 +221,36 @@ function ReviewDraft({ initial }: { initial: Inspection }) {
         </div>
       </div>
       <textarea className="handoff-markdown" aria-label="交接包 Markdown 全文" readOnly spellCheck={false} value={preview.markdown}/>
+      <OpenInClaude key={previewVersion.current} folder={initial.folder} preview={preview} onPrepared={onPrepared}/>
     </section>}
   </>;
 }
 
 export function ReviewHandoffPage() {
   const projects = useResource<{ folders: string[] }>("/api/instructions/projects");
+  const [handoff, setHandoff] = useState<ClaudeHandoff | null>(null), [recentError, setRecentError] = useState("");
+  const recentVersion = useRef(0);
+  async function loadRecent() {
+    const latest = desktopBridge()?.claudeHandoffLatest;
+    if (!latest) return;
+    const version = ++recentVersion.current;
+    setRecentError("");
+    try {
+      const saved = await latest();
+      if (version === recentVersion.current) setHandoff(saved);
+    } catch (e) {
+      if (version === recentVersion.current) setRecentError(message(e));
+    }
+  }
+  useEffect(() => {
+    void loadRecent();
+    return () => { recentVersion.current++; };
+  }, []);
+  function remember(saved: ClaudeHandoff) {
+    recentVersion.current++;
+    setRecentError("");
+    setHandoff(saved);
+  }
   const [folder, setFolder] = useState(""), [inspection, setInspection] = useState<Inspection | null>(null);
   const [reading, setReading] = useState(false), [error, setError] = useState("");
   const request = useRef(0);
@@ -205,6 +304,8 @@ export function ReviewHandoffPage() {
       </form>
       {error && <ErrorBox message={error}/>}
     </Panel>
-    {inspection && <ReviewDraft key={inspection.folder} initial={inspection}/>}
+    {inspection && <ReviewDraft key={inspection.folder} initial={inspection} onPrepared={remember}/>}
+    {recentError && <ErrorBox message={recentError} onRetry={loadRecent}/>}
+    {handoff && <ReviewResult key={handoff.id} handoff={handoff}/>}
   </div>;
 }

@@ -40,7 +40,7 @@ async function git(cwd: string, args: string[], maxBuffer = maxMetadata, optiona
   }
 }
 
-async function repository(folder: unknown) {
+export async function repository(folder: unknown) {
   if (typeof folder !== "string" || !path.isAbsolute(folder)) throw Error("请选择 Git 仓库根目录的完整路径。");
   const dir = await realpath(folder);
   if (!(await stat(dir)).isDirectory()) throw Error("请选择 Git 仓库根目录。");
