@@ -35,6 +35,7 @@ export const quotaCommandArgs = [
   "app-server",
 ];
 export class QuotaError extends Error {}
+export class QuotaMethodNotFoundError extends QuotaError {}
 export class QuotaTimeoutError extends QuotaError {
   readonly stage: string;
   constructor(method: string) {
@@ -109,13 +110,10 @@ export class QuotaRpc {
       if (!pending) continue;
       clearTimeout(pending.timer);
       this.waiters.delete(message.id);
-      if (message.error)
-        pending.reject(
-          new QuotaError(
-            "Codex 额度接口返回错误（未记录服务端原文；请检查原客户端登录或网络）",
-          ),
-        );
-      else if (!Object.hasOwn(message, "result"))
+      if (message.error) {
+        const ErrorType = object(message.error)?.code === -32601 ? QuotaMethodNotFoundError : QuotaError;
+        pending.reject(new ErrorType("Codex 额度接口返回错误（未记录服务端原文；请检查原客户端登录或网络）"));
+      } else if (!Object.hasOwn(message, "result"))
         pending.reject(new QuotaError("额度服务响应缺少 result"));
       else pending.resolve(message.result);
     }

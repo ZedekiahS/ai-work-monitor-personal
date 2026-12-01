@@ -3,8 +3,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
-import { SkillInventory } from "../server/skill-inventory.js";
-import { verifyCodexSkills } from "../server/skill-verification.js";
+import { SkillError, SkillInventory } from "../server/skill-inventory.js";
+import { queryCodex, verifyCodexSkills } from "../server/skill-verification.js";
 
 function fixture(t: TestContext) {
   const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "aiwm-verify-test-")));
@@ -49,4 +49,33 @@ test("incomplete, different-project and incompatible client responses cannot mar
   ];
   for (const response of invalid) await assert.rejects(verifyCodexSkills(inventory, async () => response), /不完整/);
   await assert.rejects(verifyCodexSkills({ ...inventory, folder: null }, async () => assert.fail()), /先选择/);
+});
+
+test("Skill check identifies missing programs, failed initialization and unsupported methods without exposing client output", async t => {
+  const { root, folder } = fixture(t);
+  const fixtureCli = path.join(root, "cli.cjs");
+  fs.writeFileSync(fixtureCli, `
+    const mode = process.argv[2];
+    require("node:readline").createInterface({ input: process.stdin }).on("line", line => {
+      const {id, method} = JSON.parse(line);
+      if (method === "initialized") return;
+      const result = method === "initialize" && mode !== "init-error"
+        ? { result: {} }
+        : { error: { code: mode === "unsupported" ? -32601 : -32603, message: "private-client-details" } };
+      process.stdout.write(JSON.stringify({ id, ...result }) + "\\n");
+    });
+  `);
+  for (const [command, message] of [
+    [[path.join(root, "missing-codex.exe")], /找不到.*Codex 程序/],
+    [[process.execPath, fixtureCli, "init-error"], /本机服务初始化失败/],
+    [[process.execPath, fixtureCli, "unsupported"], /不支持 skills\/list/],
+    [[process.execPath, fixtureCli, "other-error"], /读取项目 Skill 清单失败/],
+  ] as const) {
+    await assert.rejects(queryCodex(folder, [...command]), (e: unknown) => {
+      assert.ok(e instanceof SkillError && e.status === 503);
+      assert.match(e.message, message);
+      assert.doesNotMatch(e.message, /private-client-details/);
+      return true;
+    });
+  }
 });

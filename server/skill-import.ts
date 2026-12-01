@@ -27,11 +27,12 @@ const sha = (bytes: Buffer | string) => createHash("sha256").update(bytes).diges
 const decode = new TextDecoder("utf-8", { fatal: true });
 
 // Check missing paths component by component as their existing parent can be a junction.
-function checkAncestors(dir: string) {
+function checkAncestors(dir: string, role: "来源" | "目标") {
   const parent = path.dirname(dir);
-  if (parent !== dir) checkAncestors(parent);
+  if (parent !== dir) checkAncestors(parent, role);
   const stat = fs.lstatSync(dir, { throwIfNoEntry: false });
-  if (stat && (stat.isSymbolicLink() || !stat.isDirectory())) throw Error(`目录不可写入或包含链接：${dir}`);
+  if (stat?.isSymbolicLink()) throw Error(`${role}路径包含链接，请选择不经过链接的${role}文件夹。链接位置为 ${dir}`);
+  if (stat && !stat.isDirectory()) throw Error(`${role}路径中有非目录项，请选择文件夹。请检查 ${dir}`);
 }
 
 function overlaps(first: string, second: string) {
@@ -40,7 +41,7 @@ function overlaps(first: string, second: string) {
 }
 
 function readPackage(dir: string, source: boolean): Package {
-  checkAncestors(dir);
+  checkAncestors(dir, source ? "来源" : "目标");
   const manifest = path.join(dir, "SKILL.md");
   if (!fs.lstatSync(manifest, { throwIfNoEntry: false })?.isFile()) throw Error(`目录缺少普通文件 SKILL.md：${dir}`);
   const entries = new Map<string, Entry>();
@@ -99,7 +100,7 @@ function readPackage(dir: string, source: boolean): Package {
 }
 
 function existingPackage(destination: string) {
-  checkAncestors(destination);
+  checkAncestors(destination, "目标");
   return fs.lstatSync(destination, { throwIfNoEntry: false }) ? readPackage(destination, false) : undefined;
 }
 
@@ -203,13 +204,13 @@ export class SkillImporter {
     if (incoming.revision === existing?.revision) return { destination };
     const root = path.dirname(destination);
     fs.mkdirSync(root, { recursive: true });
-    checkAncestors(root);
+    checkAncestors(root, "目标");
     const transaction = fs.mkdtempSync(path.join(root, ".skill-import-"));
     const next = path.join(transaction, "next"), previous = path.join(transaction, "previous");
     let moved = false, keepPrevious = false;
     try {
       stage(incoming, next, existing?.mode ?? incoming.mode);
-      checkAncestors(root);
+      checkAncestors(root, "目标");
       recheck(source, true, plan.incoming);
       recheck(destination, false, plan.existing);
       if (existing) {

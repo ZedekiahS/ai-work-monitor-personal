@@ -33,7 +33,7 @@ for (const name of ["main.cjs", "preload.cjs"])
 copy("desktop/widget.cjs", "widget.cjs");
 copy("desktop/assets/icon.png", "icon.png");
 copy("desktop/assets/icon.ico", "icon.ico");
-for (const name of ["quota-only.js", "quota-wire.js"])
+for (const name of ["quota-only.js", "quota-wire.js", "codex-command.js"])
   copy("work/quota-only-collector/collector/" + name, "collector/" + name);
 fs.cpSync("work/quota-only-ui", path.join(out, "ui"), { recursive: true });
 for (const name of ["LICENSE", "third_party/codex-usage-desktop-LICENSE"])

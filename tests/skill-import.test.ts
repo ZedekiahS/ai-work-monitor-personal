@@ -105,8 +105,29 @@ test("cannot write through a linked ancestor, import a linked subtree or expose 
   fs.unlinkSync(path.join(source, "notes.txt"));
   const pending = importer.preview(source, root);
   fs.symlinkSync(outside, path.join(temporary, "project"), process.platform === "win32" ? "junction" : "dir");
-  assert.throws(() => importer.apply(pending.token, false));
+  assert.throws(() => importer.apply(pending.token, false), (error: Error) => {
+    assert.ok(error instanceof SkillImportConflict);
+    assert.match(error.message, /目标路径包含链接/);
+    return true;
+  });
   assert.deepEqual(fs.readdirSync(outside), ["confidential"]);
+});
+
+test("linked or non-directory source ancestors are identified before writing", t => {
+  const { root, temporary, importer } = setup(t);
+  const downloads = path.join(temporary, "downloads"), linked = path.join(temporary, "shortcut");
+  const bundle = path.join(downloads, "report");
+  fs.mkdirSync(bundle, { recursive: true });
+  fs.writeFileSync(path.join(bundle, "SKILL.md"), "# Reports");
+  fs.symlinkSync(downloads, linked, process.platform === "win32" ? "junction" : "dir");
+  assert.throws(() => importer.preview(path.join(linked, "report"), root), (error: Error) => {
+    assert.match(error.message, /来源路径包含链接/);
+    assert.ok(error.message.includes(linked));
+    return true;
+  });
+  assert.throws(() => importer.preview(path.join(bundle, "SKILL.md", "report"), root), /来源路径中有非目录项/);
+  assert.equal(importer.preview(bundle, root).exists, false);
+  assert.equal(fs.existsSync(root), false);
 });
 
 test("overlap, unmanaged target directories, and oversize packages are rejected before writing", t => {

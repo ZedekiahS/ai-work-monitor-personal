@@ -181,6 +181,7 @@ test(
         fs.copyFileSync(path.join(sourceFolder, "SKILL.md"), path.join(codexSkill, "SKILL.md"));
         const verification = await request("/api/skills/verify-codex", "POST", { folder });
         assert.equal(verification.status, 503, "test CLI is absent; discovery must not become a verified result");
+        assert.match(verification.data.error, /找不到 CODEX_CLI_PATH 指定的 Codex 程序/);
         assert.equal(verification.data.statuses, undefined);
       });
       await t.test("项目指令通过本机鉴权接口保存、检测冲突和恢复；多客户端共用同一项目文件", async () => {

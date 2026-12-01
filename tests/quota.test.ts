@@ -1,17 +1,18 @@
 // Portions of quota window fixtures adapted from codex-usage-desktop
 // codex_limits.rs:1899-1963; Copyright (c) 2026 vincent; MIT.
 // See third_party/codex-usage-desktop-LICENSE.
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { type ChildProcessWithoutNullStreams } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { Store } from "../core/store.js";
 import { hash } from "../core/model.js";
 import { appVersion } from "../core/version.js";
+import { createBalanceReader } from "../collector/quota-only.js";
 import {
   createQuotaRefresher,
   quotaCommandArgs,
@@ -27,6 +28,14 @@ function withStore(t: any) {
     rmSync(dir, { recursive: true, force: true });
   });
   return store;
+}
+function setCli(t: TestContext, file: string) {
+  const previous = process.env.CODEX_CLI_PATH;
+  process.env.CODEX_CLI_PATH = file;
+  t.after(() => {
+    if (previous === undefined) delete process.env.CODEX_CLI_PATH;
+    else process.env.CODEX_CLI_PATH = previous;
+  });
 }
 type Request = {
   id?: number | string;
@@ -157,6 +166,7 @@ test("MIT-derived window handling keeps dynamic pools/durations and nulls; does 
   assert.throws(() => quotaSnapshots({ rateLimits: null }, "a", "s", "d"));
 });
 test("RPC uses readonly launch/false refresh; ignores notifications, rejects server requests and never rebinds history", async (t) => {
+  setCli(t, process.execPath);
   const store = withStore(t);
   const fake = subprocess((req, respond, child) => {
     if (req.method === "initialize") {
@@ -225,6 +235,35 @@ test("RPC uses readonly launch/false refresh; ignores notifications, rejects ser
   assert.ok(!settings.includes("DROP"));
   assert.ok(!settings.includes("stable-provider-id"));
 });
+test("Monitor and standalone quota readers both launch the resolved CLI with read-only app-server arguments", async t => {
+  const dir = mkdtempSync(join(tmpdir(), "aiwm quota cli "));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const npm = process.platform === "win32";
+  const entry = npm ? join(dir, "node_modules/@openai/codex/bin/codex.js") : join(dir, "codex");
+  mkdirSync(dirname(entry), { recursive: true });
+  writeFileSync(entry, `#!/usr/bin/env node
+    require("node:assert/strict").deepEqual(process.argv.slice(2), ${JSON.stringify(quotaCommandArgs)});
+    const { createInterface } = require("node:readline");
+    createInterface({ input: process.stdin }).on("line", line => {
+      const { method, id } = JSON.parse(line);
+      if (id === undefined) return;
+      const result = method === "account/read" ? { account: { id: "test" } }
+        : method === "account/rateLimits/read" ? { rateLimits: { primary: { usedPercent: 30, windowDurationMins: 300 } } }
+        : {};
+      process.stdout.write(JSON.stringify({ id, result }) + "\\n");
+    });
+  `, { mode: 0o755 });
+  const configured = npm ? join(dir, "codex.cmd") : entry;
+  if (npm) writeFileSync(configured, "@exit /b 2");
+  setCli(t, configured);
+  const store = withStore(t);
+  assert.deepEqual(await createQuotaRefresher({ identityGuard: () => null })(store), { ok: true });
+  assert.equal(store.quotas()[0].remainingPercent, 70);
+  const standalone = createBalanceReader();
+  t.after(() => standalone.close());
+  assert.equal((await standalone.refresh()).quotas[0]?.remainingPercent, 70);
+});
+
 test("missing stable account ID isolates unknown snapshots each refresh without email-based identity", async (t) => {
   const store = withStore(t);
   let now = Date.now();
@@ -549,16 +588,35 @@ test("persistent timeouts share a total deadline; optional usage timeout does no
 });
 
 test("shutdown cancels a pending quota probe before its deadline without retrying", async (t) => {
+  const launched = Promise.withResolvers<void>();
   const store = withStore(t),
     child = subprocess(() => {}),
     refresh = createQuotaRefresher({
-      spawnProcess: child.spawnProcess,
+      spawnProcess: (exe, args) => {
+        launched.resolve();
+        return child.spawnProcess(exe, args);
+      },
       initializeTimeoutMs: 20000,
     });
   const pending = refresh(store);
+  await launched.promise;
   await refresh.cancel(store);
   assert.equal((await pending).ok, false);
   assert.equal(child.spawns, 1);
   assert.equal(child.kills, 1);
   assert.match(store.getSetting<any>("quotaRefresh", {}).lastError, /关闭/);
+});
+
+test("shutdown during CLI discovery never launches a quota probe", async t => {
+  const child = subprocess(() => {});
+  const store = withStore(t);
+  const refresh = createQuotaRefresher({ spawnProcess: child.spawnProcess });
+  const pending = refresh(store);
+  await refresh.cancel(store);
+  assert.equal((await pending).ok, false);
+  const balance = createBalanceReader(child.spawnProcess);
+  const standalone = balance.refresh();
+  await balance.close();
+  assert.equal((await standalone).busy, false);
+  assert.equal(child.spawns, 0);
 });
