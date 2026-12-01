@@ -5,7 +5,7 @@ import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { DatabaseSync, backup } from "node:sqlite";
@@ -28,6 +28,17 @@ import { execFile } from "node:child_process";
 import { HistoryRecovery } from "./history-recovery.js";
 import { cliPresence, inspectSourceDirectories, runCodexDoctor } from "./environment.js";
 import { checkInstructions } from "./instructions-check.js";
+import { instructionProfiles } from "../core/instruction-profiles.js";
+import { InstructionConflict, ProjectInstructions } from "./project-instructions.js";
+import { SkillError, SkillInventory } from "./skill-inventory.js";
+import { SkillImporter, SkillImportConflict } from "./skill-import.js";
+import { verifyCodexSkills } from "./skill-verification.js";
+import { inspectHandoff, readHandoffDiff } from "./review-handoff.js";
+import { formatReviewPackage } from "./review-package.js";
+import { migrationLimits, type MigrationBundle } from "../core/environment-migration.js";
+import { MigrationInventory } from "./migration-inventory.js";
+import { MigrationRestore, MigrationConflict } from "./migration-restore.js";
+import { scanMigrationMcp, selectMcp, validateMcp, compareMcp } from "./migration-mcp.js";
 const root = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   import.meta.url.includes("/dist/") ? "../.." : "..",
@@ -59,6 +70,13 @@ if (fs.existsSync(existingFile)) {
 }
 await receiveDesktopKey();
 const store = new Store(dataDir);
+const projectInstructions = new ProjectInstructions(dataDir);
+const skillInventory = new SkillInventory();
+const skillImporter = new SkillImporter();
+const migrationInventory = new MigrationInventory();
+const migrationRestore = new MigrationRestore(migrationInventory);
+const migrationChecksum = (items: unknown, mcp: unknown) =>
+  createHash("sha256").update(JSON.stringify([items, mcp])).digest("hex");
 migrateHookSwitch(store);
 const preferredPort = Number(process.env.AIWM_PORT || 4318);
 let port: number;
@@ -195,12 +213,12 @@ function json(res: http.ServerResponse, status: number, value: any) {
   });
   res.end(JSON.stringify(value));
 }
-async function body(req: http.IncomingMessage) {
+async function body(req: http.IncomingMessage, byteLimit = 1024 * 1024) {
   let size = 0;
   const chunks: Buffer[] = [];
   for await (const b of req) {
     size += b.length;
-    if (size > 1024 * 1024) throw Error("请求超过 1 MiB");
+    if (size > byteLimit) throw Error("请求内容过大");
     chunks.push(b);
   }
   return chunks.length
@@ -491,6 +509,12 @@ const server = http.createServer(async (req, res) => {
         json(res, 200, { folders: [...new Set(store.projectFolders().values())].sort() });
         return;
       }
+      if (p === "/api/instructions/projects") {
+        const recent = store.getSetting<string[]>("instructionProjects", []);
+        const monitored = [...store.projectFolders().values()].sort();
+        json(res, 200, { folders: [...new Set([...recent, ...monitored])] });
+        return;
+      }
       if (p === "/api/sources") {
         json(res, 200, { sources: collectionSources(), scan: collector.scan });
         return;
@@ -632,8 +656,97 @@ const server = http.createServer(async (req, res) => {
       }
     }
     if (req.method === "POST") {
-      const v = await body(req);
+      // A one-MiB UTF-8 instruction can expand when JSON escapes its characters.
+      const v = await body(req, p === "/api/migration/preview" ? migrationLimits.requestBytes :
+        p === "/api/instructions/save" ? 6 * 1024 * 1024 + 8192 : undefined);
       if (maintenance || shuttingDown) { json(res, 503, { error: "监控服务正在维护或退出，请稍后" }); return; }
+      if (p === "/api/migration/scan") {
+        const inventory = migrationInventory.scan(v?.folder);
+        const mcp = await scanMigrationMcp(v?.folder);
+        json(res, 200, { items: inventory.items, mcp: [...mcp.entries.values()].map(x => x.item),
+          warnings: [...inventory.warnings, ...mcp.warnings] });
+        return;
+      }
+      if (p === "/api/migration/export") {
+        const items = migrationInventory.pack(v?.folder, v?.ids);
+        const mcp = Array.isArray(v?.mcpIds) && !v.mcpIds.length ? [] :
+          selectMcp(await scanMigrationMcp(v?.folder), v?.mcpIds);
+        if (!items.length && !mcp.length) throw Error("请至少选择一项要备份的内容。");
+        const bundle: MigrationBundle = { format: "ai-work-environment", version: 1, items, mcp,
+          sha256: migrationChecksum(items, mcp) };
+        if (Buffer.byteLength(JSON.stringify(bundle)) > migrationLimits.requestBytes - 65536)
+          throw Error("备份包过大，请分批导出。");
+        json(res, 200, { bundle, filename: `ai-work-environment-${new Date().toISOString().slice(0, 10)}.json` });
+        return;
+      }
+      if (p === "/api/migration/preview") {
+        if (v?.bundle?.format !== "ai-work-environment" || v.bundle.version !== 1)
+          throw Error("请选择本工具导出的受支持版本备份包。");
+        if (v.bundle.sha256 !== migrationChecksum(v.bundle.items, v.bundle.mcp))
+          throw Error("备份内容与校验值不符，请检查传输是否完整并重新选择原备份。");
+        const mcp = validateMcp(v?.bundle?.mcp);
+        const target = mcp.length ? await scanMigrationMcp(v?.folder) : null;
+        const result = migrationRestore.preview(v?.folder, v?.bundle);
+        json(res, 200, { ...result, mcp: target ? compareMcp(mcp, target) : [], warnings: [...result.warnings, ...(target?.warnings ?? [])] });
+        return;
+      }
+      if (p === "/api/migration/apply") {
+        json(res, 200, migrationRestore.apply(v?.token, v?.ids, v?.overwrite));
+        return;
+      }
+      if (p === "/api/handoff/inspect") {
+        json(res, 200, await inspectHandoff(v?.folder, v?.revision));
+        return;
+      }
+      if (p === "/api/handoff/preview") {
+        const changes = await readHandoffDiff(v?.folder, v?.revision, v?.paths);
+        json(res, 200, formatReviewPackage(changes, v));
+        return;
+      }
+      if (p === "/api/skills/scan") {
+        const result = await skillInventory.scan(v?.folder);
+        const clients = instructionProfiles.map(({ id, label }) => ({ id, label }));
+        json(res, 200, { ...result, clients });
+        return;
+      }
+      if (p === "/api/skills/preview") {
+        json(res, 200, await skillInventory.preview(v?.folder, v?.id, v?.file));
+        return;
+      }
+      if (p === "/api/skills/verify-codex") {
+        if (!v?.folder) throw Error("请先选择要核对的项目。");
+        json(res, 200, await verifyCodexSkills(skillInventory.scan(v.folder)));
+        return;
+      }
+      if (p === "/api/skills/import/preview") {
+        const { roots } = skillInventory.roots(v?.folder);
+        const target = roots.find(root => root.scope === "project" && root.importable && root.path === v?.root);
+        if (!target) throw Error("请选择当前项目中可导入的 Skill 目录。");
+        json(res, 200, await skillImporter.preview(v?.sourceFolder, target.path));
+        return;
+      }
+      if (p === "/api/skills/import/apply") {
+        json(res, 200, await skillImporter.apply(v?.token, v?.overwrite === true));
+        return;
+      }
+      if (p === "/api/instructions/open") {
+        const project = await projectInstructions.open(v?.folder);
+        const recent = store.getSetting<string[]>("instructionProjects", []);
+        if (recent[0] !== project.folder)
+          store.setSetting("instructionProjects", [project.folder, ...recent.filter(f => f !== project.folder)].slice(0, 30));
+        const clients = instructionProfiles.map(({ id, label, note, projectFiles }) => ({
+          id, label, note, defaultFile: projectFiles[0],
+        }));
+        json(res, 200, { ...project, clients });
+        return;
+      }
+      if (p === "/api/instructions/save" || p === "/api/instructions/restore") {
+        const file = p === "/api/instructions/save"
+          ? await projectInstructions.save(v?.folder, v?.path, v?.revision, v?.text)
+          : await projectInstructions.restore(v?.folder, v?.path, v?.revision, v?.backupId);
+        json(res, 200, file);
+        return;
+      }
       if (p === "/api/environment/source-check") {
         const sourceId = v?.sourceId;
         const source = sourceId === undefined ? undefined : collector.configs().find((item) => item.id === sourceId);
@@ -1146,7 +1259,9 @@ const server = http.createServer(async (req, res) => {
     if (ownsMaintenance && maintenance) {
       resumeMonitorWrites();
     }
-    json(res, 400, {
+    const status = e instanceof SkillError ? e.status :
+      e instanceof InstructionConflict || e instanceof SkillImportConflict || e instanceof MigrationConflict ? 409 : 400;
+    json(res, status, {
       error: e instanceof Error ? e.message.slice(0, 180) : "操作失败",
     });
   } finally {

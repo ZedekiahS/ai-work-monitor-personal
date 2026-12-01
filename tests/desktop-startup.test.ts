@@ -37,6 +37,10 @@ async function runStartup(
   const openedOrigins: string[] = [];
   const requestOrigins: string[] = [];
   let widgetBase: string | undefined, preferredPort: string | undefined;
+  let monitorContents: unknown;
+  let pickDirectory: ((event: { sender: unknown; trusted: boolean }) => Promise<string | null>) | undefined;
+  let openLink: ((request: { url: string }) => { action: string }) | undefined;
+  const externalLinks: string[] = [];
   let pollNotifications: (() => Promise<void>) | undefined;
   let openFromWidget: ((page: string) => Promise<void>) | undefined;
   const errors: { title: string; message: string }[] = [];
@@ -69,9 +73,10 @@ async function runStartup(
   });
   let startup: Promise<void> = Promise.resolve();
   class Window extends EventEmitter {
-    webContents = { setWindowOpenHandler() {}, on() {} };
+    webContents = { setWindowOpenHandler(handler: NonNullable<typeof openLink>) { openLink = handler; }, on() {} };
     constructor() {
       super();
+      monitorContents = this.webContents;
       actions.push("window:new");
     }
     async loadURL(url: string) {
@@ -121,7 +126,8 @@ async function runStartup(
         createWidget: ({ showMonitor, base }: { showMonitor: (page: string) => Promise<void>; base: string }) => {
           openFromWidget = showMonitor;
           widgetBase = base;
-          return { state: () => ({ visible: false }), show: async () => { actions.push("widget:show"); }, close() {} };
+          return { state: () => ({ visible: false }), show: async () => { actions.push("widget:show"); }, close() {},
+            trusted: (event: { trusted: boolean }) => event.trusted };
         },
       };
       if (name === "electron")
@@ -132,8 +138,12 @@ async function runStartup(
           Menu: { buildFromTemplate: (items: unknown) => items },
           nativeImage: { createFromPath: () => ({ resize: () => ({}) }) },
           Notification: { isSupported: () => false },
-          shell: { openExternal() {} },
+          shell: { openExternal(url: string) { externalLinks.push(url); } },
+          ipcMain: { handle(channel: string, handler: NonNullable<typeof pickDirectory>) {
+            if (channel === "aiwm-pick-directory") pickDirectory = handler;
+          } },
           dialog: {
+            showOpenDialog: async () => ({ canceled: false, filePaths: ["C:\\demo"] }),
             showErrorBox: (title: string, message: string) =>
               errors.push({ title, message }),
           },
@@ -228,8 +238,21 @@ async function runStartup(
   if (options.secondInstance) app.emit("second-instance", {}, [], "", { view: options.widgetSecond ? "widget" : "monitor" });
   if (options.widgetPage) await openFromWidget?.(options.widgetPage);
   await pollNotifications?.();
-  return { actions, openedPages, openedOrigins, requestOrigins, preferredPort, widgetBase, errors, writes, readyRegistrations };
+  return { actions, openedPages, openedOrigins, requestOrigins, preferredPort, widgetBase, errors, writes, readyRegistrations,
+    monitorContents, pickDirectory, openLink, externalLinks };
 }
+
+test("Skills folder picker accepts only the trusted main window and discovery opens the directory homepage", async () => {
+  const { monitorContents, pickDirectory, openLink, externalLinks } = await runStartup();
+  assert.ok(pickDirectory && openLink && monitorContents);
+  assert.equal(await pickDirectory({ sender: monitorContents, trusted: true }), "C:\\demo");
+  await assert.rejects(pickDirectory({ sender: {}, trusted: true }));
+  await assert.rejects(pickDirectory({ sender: monitorContents, trusted: false }));
+  for (const url of ["https://skills.sh/", "https://skills.sh.example/", "https://skills.sh/unrelated"]) {
+    assert.equal(openLink({ url }).action, "deny");
+  }
+  assert.deepEqual(externalLinks, ["https://skills.sh/"]);
+});
 
 test("desktop starts at My Tools and a widget shortcut opens the requested Monitor page", async () => {
   const normal = await runStartup({ secondInstance: true, widgetPage: "overview" });

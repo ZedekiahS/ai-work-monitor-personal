@@ -10,6 +10,7 @@
  * windows/nulls; explicit unbound account isolation; do not bind historic events.
  */
 import { spawn } from "node:child_process";
+import { resolveCliCommand } from "./codex-command.js";
 import { randomUUID } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
@@ -84,6 +85,7 @@ export function createQuotaRefresher(
   } = {},
 ) {
   const flights = new WeakMap<Store, Promise<RefreshResult>>();
+  const cancelling = new WeakSet<Store>();
   const probes = new WeakMap<Store, QuotaRpc>();
   const now = options.now ?? Date.now;
   const guard =
@@ -130,11 +132,9 @@ export function createQuotaRefresher(
     for (let attempt = 1; ; attempt++) {
       let rpc: QuotaRpc | undefined;
       try {
-        rpc = new QuotaRpc(
-          spawnProcess(process.env.CODEX_CLI_PATH || "codex", [
-            ...quotaCommandArgs,
-          ]),
-        );
+        const [command, ...prefix] = await resolveCliCommand();
+        if (cancelling.has(store)) throw new QuotaError("额度探针已关闭");
+        rpc = new QuotaRpc(spawnProcess(command, [...prefix, ...quotaCommandArgs]));
         probes.set(store, rpc);
         const request = (method: string, params: unknown, timeout: number) => {
           const remaining = deadline - performance.now();
@@ -275,14 +275,20 @@ export function createQuotaRefresher(
   const refresh = (store: Store): Promise<RefreshResult> => {
     const existing = flights.get(store);
     if (existing) return existing;
-    const promise = run(store).finally(() => flights.delete(store));
+    const promise = run(store).finally(() => {
+      flights.delete(store);
+      cancelling.delete(store);
+    });
     flights.set(store, promise);
     return promise;
   };
   return Object.assign(refresh, {
     cancel: async (store: Store) => {
+      const flight = flights.get(store);
+      if (!flight) return;
+      cancelling.add(store);
       probes.get(store)?.close();
-      await flights.get(store);
+      await flight;
     },
   });
 }

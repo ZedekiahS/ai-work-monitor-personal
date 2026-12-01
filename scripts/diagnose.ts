@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { resolveCliCommand } from "../collector/codex-command.js";
 import {
   existsSync,
   mkdirSync,
@@ -383,13 +384,11 @@ function inspectLogs(files: string[]): Json {
 mkdirSync(productDir, { recursive: true });
 const sandboxHome = join(productDir, "diagnostic-probe-home");
 mkdirSync(sandboxHome, { recursive: true });
-const cli = powershell(
-  "$c = Get-Command codex -ErrorAction SilentlyContinue; if ($c) { @{path=$c.Source; kind=[string]$c.CommandType} | ConvertTo-Json -Compress }",
-) as { path?: string; kind?: string } | null;
+const [cli, ...cliPrefix] = await resolveCliCommand();
 const isolatedEnv = { ...process.env, CODEX_HOME: sandboxHome };
-const versionOutput = cli?.path
-  ? command(cli.path, ["--version"], isolatedEnv)
-  : null;
+const versionOutput = command(cli, [...cliPrefix, "--version"], isolatedEnv);
+const cliEntry = cliPrefix[0] ?? cli;
+const installedPath = versionOutput !== null || existsSync(cliEntry) ? cliEntry : null;
 const version =
   versionOutput?.match(/codex(?:-cli)?\s+([0-9][0-9A-Za-z.+-]*)/)?.[1] ?? null;
 const processes = powershell(
@@ -397,11 +396,12 @@ const processes = powershell(
 );
 const schemaDirectory = join(productDir, "protocol-schema");
 let schemaProbe: Json = { status: "unavailable", methods: {} };
-if (cli?.path) {
+if (installedPath) {
   mkdirSync(schemaDirectory, { recursive: true });
   const generated = command(
-    cli.path,
+    cli,
     [
+      ...cliPrefix,
       "app-server",
       "generate-json-schema",
       "--out",
@@ -471,8 +471,8 @@ const report = {
   },
   installedCli: {
     version,
-    executable: cli?.path ? basename(cli.path) : null,
-    path: cli?.path?.replace(homedir(), "~") ?? null,
+    executable: installedPath ? basename(installedPath) : null,
+    path: installedPath?.replace(homedir(), "~") ?? null,
     versionProbeHome: "isolated_product_data_directory",
   },
   clientProcesses: processes,

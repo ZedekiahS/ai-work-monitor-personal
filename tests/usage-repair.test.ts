@@ -103,8 +103,8 @@ test("a clock rollback across midnight preserves response totals and UTC reporti
     function checkReports() {
       assert.deepEqual(store.overview().usage, expected);
       assert.deepEqual(store.usage().days, [
-        { date: firstDay, input: 170, cached: 0, output: 30, reasoning: 0, total: 200 },
-        { date: secondDay, input: 90, cached: 0, output: 10, reasoning: 0, total: 100 },
+        { date: firstDay, input: 170, cached: 0, output: 30, reasoning: 0, total: 200, cacheKnownInput: 0, cacheKnownRead: 0 },
+        { date: secondDay, input: 90, cached: 0, output: 10, reasoning: 0, total: 100, cacheKnownInput: 0, cacheKnownRead: 0 },
       ]);
     }
     checkReports();

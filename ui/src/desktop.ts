@@ -8,6 +8,7 @@ export type WidgetPreferences = {
 declare global {
   interface Window {
     aiwmDesktop?: {
+      pickDirectory?(): Promise<string | null>;
       widget(
         action: string,
         value?: string | boolean | number,

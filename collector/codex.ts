@@ -4,6 +4,13 @@ const validDate = (x: any, fallback: string) =>
   typeof x === "string" && !Number.isNaN(Date.parse(x))
     ? new Date(x).toISOString()
     : fallback;
+function cacheReadReported(usage: any): boolean {
+  // usageOf normalizes missing or inconsistent values for the original totals.
+  // Record coverage before that normalization loses the distinction from zero.
+  const input = usage?.input_tokens ?? usage?.input;
+  const cached = usage?.cached_input_tokens ?? usage?.cached;
+  return Number.isSafeInteger(input) && Number.isSafeInteger(cached) && cached >= 0 && cached <= input;
+}
 export function parseLine(
   raw: string,
   ctx: ParserContext,
@@ -99,6 +106,7 @@ export function parseLine(
     upstreamId = p.response_id ?? null;
     data = {
       usage: usageOf(p.usage),
+      cacheReadReported: cacheReadReported(p.usage),
       model: ctx.model,
       inherited: ctx.cutoff !== null && ordinal < ctx.cutoff,
       usageUncertain: ctx.forked && ctx.cutoff === null,
@@ -121,6 +129,7 @@ export function parseLine(
       kind = "usage_snapshot";
       data = {
         usage: usageOf(p.info.total_token_usage),
+        cacheReadReported: cacheReadReported(p.info.total_token_usage),
         model: ctx.model,
         rateLimits: inherited ? null : (p.rate_limits ?? null),
         inherited,

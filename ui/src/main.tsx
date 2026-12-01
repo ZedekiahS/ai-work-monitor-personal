@@ -12,6 +12,10 @@ import { SessionBrowser, SessionDetail } from "./sessions";
 import { AccountsPage, OverviewPage, SettingsPage, UsagePage } from "./pages";
 import { EmployeeConnector } from "./sync";
 import { EnvironmentPage } from "./environment";
+import { ProjectInstructionsPage } from "./project-instructions";
+import { SkillsPage } from "./skills";
+import { ReviewHandoffPage } from "./review-handoff";
+import { EnvironmentMigrationPage } from "./environment-migration";
 import { UsageWidget } from "./widget";
 
 const navigation = [
@@ -36,16 +40,42 @@ const toolLinks = [
     icon: "environment",
     description: "检查各平台的日志目录、采集状态和本机 CLI。",
   },
+  {
+    id: "instructions",
+    title: "项目指令",
+    icon: "instructions",
+    description: "查看各 Agent 的项目规则，比较差异并保存修改。",
+  },
+  {
+    id: "skills",
+    title: "我的 Skills",
+    icon: "skills",
+    description: "按项目查看各 Agent 的本地 Skills，预览文件并导入。",
+  },
+  {
+    id: "handoff",
+    title: "多 AI 协作台",
+    icon: "handoff",
+    description: "选择 Git 改动和审查重点，生成交给另一个 AI 的 Markdown。",
+  },
+  {
+    id: "migration",
+    title: "AI 工作环境备份与迁移",
+    icon: "migration",
+    description: "备份项目指令、Skills 和 MCP 清单，在另一台电脑逐项核对和恢复。",
+  },
 ] as const;
 const isMonitor = (id: string) =>
   id === "history" || navigation.some((item) => item.id === id);
-function readRoute(previousMonitor = "") {
+function readRoute(previousMonitor = "", visitedInstructions = false, visitedHandoff = false) {
   const hash = location.hash.slice(1);
   const id = hash.split("?")[0];
-  if (isMonitor(id)) return { tool: "monitor", monitor: hash, hash };
+  if (isMonitor(id)) return { tool: "monitor", monitor: hash, hash, visitedInstructions, visitedHandoff };
   return {
-    tool: id === "environment" ? id : "home",
+    tool: id === "environment" || id === "instructions" || id === "skills" || id === "handoff" || id === "migration" ? id : "home",
     monitor: previousMonitor,
+    visitedInstructions: visitedInstructions || id === "instructions",
+    visitedHandoff: visitedHandoff || id === "handoff",
     hash,
   };
 }
@@ -117,7 +147,7 @@ function EnvironmentTool({ hash }: { hash: string }) {
 function Platform() {
   const [route, setRoute] = useState(() => readRoute());
   useEffect(() => {
-    const change = () => setRoute((previous) => readRoute(previous.monitor));
+    const change = () => setRoute((previous) => readRoute(previous.monitor, previous.visitedInstructions, previous.visitedHandoff));
     window.addEventListener("hashchange", change);
     return () => window.removeEventListener("hashchange", change);
   }, []);
@@ -154,7 +184,7 @@ function Platform() {
             aria-current={route.tool === tool.id ? "page" : undefined}
           >
             <Icon name={tool.icon} size={22} />
-            <span>{tool.title}</span>
+            <span>{tool.id === "handoff" ? "协作台" : tool.id === "migration" ? "环境迁移" : tool.title}</span>
           </a>
         ))}
       </nav>
@@ -166,6 +196,28 @@ function Platform() {
       {route.tool === "environment" && (
         <div className="platform-content">
           <EnvironmentTool hash={route.hash} />
+        </div>
+      )}
+      {route.visitedInstructions && (
+        <div className="platform-content" hidden={route.tool !== "instructions"}>
+          <main id={route.tool === "instructions" ? "main" : undefined} tabIndex={-1}>
+            <ProjectInstructionsPage />
+          </main>
+        </div>
+      )}
+      {route.tool === "skills" && (
+        <div className="platform-content">
+          <main id="main" tabIndex={-1}><SkillsPage /></main>
+        </div>
+      )}
+      {route.tool === "migration" && (
+        <div className="platform-content">
+          <main id="main" tabIndex={-1}><EnvironmentMigrationPage /></main>
+        </div>
+      )}
+      {route.visitedHandoff && (
+        <div className="platform-content" hidden={route.tool !== "handoff"}>
+          <main id={route.tool === "handoff" ? "main" : undefined} tabIndex={-1}><ReviewHandoffPage /></main>
         </div>
       )}
       {route.monitor && (

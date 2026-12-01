@@ -54,6 +54,7 @@ import {
 } from "./components";
 import { AgentTree } from "./sessions";
 import { UsageReportView } from "./usage-report";
+import { CacheReadShare, cacheShareLabel, sumCacheCoverage, type CacheCoverage } from "./cache-read-share";
 import { PersonalSyncPage, SyncStatus } from "./sync";
 import { desktopBridge } from "./desktop";
 
@@ -456,14 +457,13 @@ function TaskRow({
 
 type UsageReport = {
   usageUncertain?: boolean;
-  days: {
+  days: (CacheCoverage & {
     date: string;
-    input: number;
     cached: number;
     output: number;
     reasoning: number;
     total: number;
-  }[];
+  })[];
   models: { model: string; total: number }[];
   platforms?: { platform: string; total: number }[];
   projects: { project: string; total: number }[];
@@ -579,7 +579,7 @@ export function UsagePage({
           {d.usageUncertain && (
             <div className="notice warning">
               <Icon name="warning" />
-              <span>部分用量无法完整统计，以下显示已确认的最低用量。</span>
+              <span>部分用量无法完整统计。Token 数为已确认的最低用量，缓存读取占比仅统计可核对的输入。</span>
             </div>
           )}
           <Panel
@@ -589,6 +589,7 @@ export function UsagePage({
               <div className="chart-total">
                 <strong>{compact(total)}</strong>
                 <span>Token · 所选时间</span>
+                {d.days.length > 0 && <CacheReadShare labeled row={sumCacheCoverage(d.days)}/>}
               </div>
             }
           >
@@ -633,6 +634,7 @@ export function UsagePage({
                           <th>UTC 日期</th>
                           <th>输入</th>
                           <th>其中缓存读取</th>
+                          <th>{cacheShareLabel}</th>
                           <th>输出</th>
                           <th>其中推理</th>
                           <th>合计</th>
@@ -644,6 +646,7 @@ export function UsagePage({
                             <td>{x.date}</td>
                             <td>{number(x.input)}</td>
                             <td>{number(x.cached)}</td>
+                            <td><CacheReadShare row={x}/></td>
                             <td>{number(x.output)}</td>
                             <td>{number(x.reasoning)}</td>
                             <td>{number(x.total)}</td>

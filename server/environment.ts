@@ -1,8 +1,9 @@
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
 import { open, opendir } from "node:fs/promises";
 import path from "node:path";
 import { historyDirectories, isTranscript, type Platform } from "../collector/platforms.js";
+import { resolveCliCommand as cliCommand } from "../collector/codex-command.js";
+export { cliCommand };
 
 type DirectoryState = "readable" | "missing" | "unreadable";
 
@@ -58,38 +59,14 @@ export async function inspectSourceDirectories(root: string, platform: Platform 
   return { directory, sessions, archived: archived ?? null };
 }
 
-// npm installs a command shim on Windows. Launch its Node entry point directly.
-function cliCommand(platform: Platform): string[] {
-  const claude = platform === "claude-code";
-  const name = claude ? "claude" : "codex";
-  const configured = claude ? process.env.CLAUDE_CLI_PATH : process.env.CODEX_CLI_PATH;
-  if (process.platform !== "win32") return [configured || name];
-  if (configured && !/\.(cmd|ps1)$/i.test(configured)) return [configured];
-  const directories = configured
-    ? [path.dirname(configured)]
-    : (process.env.PATH || "").split(path.delimiter);
-  for (const entry of directories.filter(Boolean)) {
-    const dir = entry.replace(/^"|"$/g, "");
-    const binary = configured || path.join(dir, name + ".exe");
-    if (/\.exe$/i.test(binary) && existsSync(binary)) return [binary];
-    const npm = path.join(
-      dir,
-      "node_modules",
-      ...(claude ? ["@anthropic-ai", "claude-code", "cli.js"] : ["@openai", "codex", "bin", "codex.js"]),
-    );
-    if (existsSync(npm)) return [process.execPath, npm];
-  }
-  return [configured || name + ".exe"];
-}
-
 type CliResult = {
   code: number | string | null;
   stdout: string;
   stderr: string;
 };
 type RunCli = (args: string[], timeout: number, platform?: Platform) => Promise<CliResult>;
-const runCli: RunCli = (args, timeout, platform = "codex") => {
-  const [command, ...prefix] = cliCommand(platform);
+const runCli: RunCli = async (args, timeout, platform = "codex") => {
+  const [command, ...prefix] = await cliCommand(platform);
   const env = Object.fromEntries(
     Object.entries(process.env).filter(
       ([key]) => !key.toUpperCase().startsWith("AIWM_"),

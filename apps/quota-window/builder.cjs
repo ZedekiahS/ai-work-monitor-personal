@@ -12,6 +12,7 @@ module.exports = {
     "widget.cjs",
     "collector/quota-only.js",
     "collector/quota-wire.js",
+    "collector/codex-command.js",
     "ui/**/*",
     "icon.*",
     "package.json",

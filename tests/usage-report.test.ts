@@ -67,6 +67,49 @@ test("store report groups reconciled points by period, platform, project and mod
   assert.equal(priced.rows.find((r) => r.platform === "claude-code")!.cost, null);
 });
 
+test("daily and period cache ratios use the same measured inputs across filters and older points", t => {
+  const dir = mkdtempSync(join(tmpdir(), "aiwm-cache-report-"));
+  const store = new Store(dir);
+  t.after(() => { store.close(); rmSync(dir, { recursive: true, force: true }); });
+  const session = store.db.prepare(
+    "INSERT INTO sessions(id,title,project,project_id,model,source_id,started_at,updated_at,state,evidence,usage) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+  );
+  for (const provider of ["codex", "claude-code"]) {
+    session.run(provider, "t", provider, provider, "m", "src", "2026-11-26", "2026-11-27", "completed", "confirmed", "{}");
+  }
+  const point = store.db.prepare("INSERT INTO usage_points VALUES(?,?,?,?,?,?,?,?)");
+  let id = 0;
+  const day1 = "2026-11-26", day2 = "2026-11-27";
+  const add = (day: string, provider: string, input: number, cached: number, data: Record<string, unknown>, kind?: string) =>
+    point.run(String(++id), provider, day + "T12:00:00Z", "m", provider, null,
+      JSON.stringify({ input, cached, output: 0, reasoning: 0, total: input }), JSON.stringify({ provider, kind, data }));
+  const direct = { usageBasis: "response_record" };
+  add(day1, "codex", 100, 90, { cacheReadKnown: true });
+  add(day1, "codex", 100, 0, { cacheReadKnown: true });
+  add(day1, "codex", 300, 0, direct);
+  add(day1, "codex", 100, 30, direct);
+  add(day1, "codex", 50, 50, direct); // Old Codex could clamp invalid cache counters to input.
+  add(day1, "codex", 50, 10, { ...direct, cacheReadKnown: false });
+  add(day1, "codex", 40, 20, { usageBasis: "cumulative_checkpoint_delta" });
+  add(day1, "codex", 20, 10, { usageBasis: "mixed_coverage_lower_bound" });
+  add(day1, "codex", 30, 6, { usageBasis: "mixed_coverage_lower_bound" }, "usage_response");
+  add(day1, "codex", 40, 7, { usageBasis: "mixed_coverage_lower_bound" }, "usage_snapshot");
+  add(day1, "codex", 20, 10, { ...direct, usageUncertain: true });
+  add(day2, "codex", 1000, 1000, { cacheReadKnown: true });
+  add(day1, "claude-code", 50, 50, direct);
+  const coverage = (row: { input: number; cached: number; cacheKnownInput: number; cacheKnownRead: number }) =>
+    [row.input, row.cached, row.cacheKnownInput, row.cacheKnownRead];
+  const params = new URLSearchParams({ platform: "codex", from: day1, to: day1 + "T23:59:59.999Z" });
+  assert.deepEqual(store.usage(params).days.map(coverage), [[850, 233, 330, 126]]);
+  assert.deepEqual(store.usageReport(params).rows.map(coverage), [[850, 233, 330, 126]]);
+  params.delete("to");
+  params.set("period", "week");
+  assert.deepEqual(store.usageReport(params).rows.map(coverage), [[1850, 1233, 1330, 1126]]);
+  params.set("platform", "claude-code");
+  assert.deepEqual(store.usageReport(params).rows.map(coverage), [[50, 50, 50, 50]]);
+  assert.deepEqual(store.usage().days.map(coverage), [[900, 283, 380, 176], [1000, 1000, 1000, 1000]]);
+});
+
 test("projects join by folder across tools and stay apart when only the name matches", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "aiwm-report-"));
   const store = new Store(dir);

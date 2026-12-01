@@ -39,7 +39,7 @@ const headings = (text: string) =>
     .map((l) => /^#{1,6}\s+(.+?)\s*#*$/.exec(l.trim())?.[1])
     .filter((h): h is string => !!h);
 /** "@path" imports outside code spans and fences; "\ " escapes a space. */
-function importPaths(text: string) {
+export function importPaths(text: string) {
   const out: string[] = [];
   let fence = false;
   for (const raw of text.split(/\r?\n/)) {

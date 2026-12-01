@@ -126,6 +126,14 @@
   background: #22343b;
   color: #a4cfdf;
 }
+.tool-instructions .tool-card-icon {
+  background: #383127;
+  color: #e2c693;
+}
+.tool-skills .tool-card-icon {
+  background: #302c40;
+  color: #cdbce9;
+}
 .tool-card h2 {
   margin: 0 26px 5px 0;
   font-size: 19px;
@@ -206,5 +214,19 @@
   .tool-card > svg {
     right: 15px;
     top: calc(50% - 9px);
+  }
+}
+@media (max-width: 480px) {
+  .tool-rail {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(58px, 1fr);
+    gap: 2px;
+    padding: 4px;
+  }
+  .tool-rail .tool-link {
+    flex-direction: column;
+    gap: 3px;
+    padding: 5px 2px;
   }
 }

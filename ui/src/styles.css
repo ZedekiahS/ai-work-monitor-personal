@@ -3069,3 +3069,16 @@ summary {
 .report-table .nowrap {
   white-space: nowrap;
 }
+.cache-share {
+  display: inline-flex;
+  flex-direction: column;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+}
+.cache-share small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.chart-total .cache-share {
+  margin-top: 6px;
+}

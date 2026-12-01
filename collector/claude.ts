@@ -128,6 +128,7 @@ export function parseClaudeLine(
       {
         model: typeof msg.model === "string" ? msg.model : "未知",
         usage,
+        cacheReadReported: counter(u.cache_read_input_tokens),
         final,
       },
     ),

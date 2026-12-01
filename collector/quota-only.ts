@@ -1,6 +1,7 @@
 // Uses the existing bounded read-only quota protocol; no Store or task imports.
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import { resolveCliCommand } from "./codex-command.js";
 import {
   QuotaRpc,
   quotaCommandArgs,
@@ -10,7 +11,12 @@ import {
 
 export function createBalanceReader(
   spawnProcess: SpawnQuotaProcess = (exe, args) =>
-    spawn(exe, args, { stdio: "pipe", windowsHide: true, shell: false }),
+    spawn(exe, args, {
+      stdio: "pipe", windowsHide: true, shell: false,
+      // In the standalone Electron host process.execPath is the packaged app.
+      env: process.versions.electron && exe === process.execPath && args[0]?.endsWith(".js")
+        ? { ...process.env, ELECTRON_RUN_AS_NODE: "1" } : process.env,
+    }),
 ) {
   let active: QuotaRpc | undefined;
   let flight: Promise<any> | undefined;
@@ -30,11 +36,12 @@ export function createBalanceReader(
     nextAllowed = Date.now() + 60_000;
     let rpc: QuotaRpc | undefined;
     try {
-      rpc = active = new QuotaRpc(
-        spawnProcess(process.env.CODEX_CLI_PATH || "codex", [
-          ...quotaCommandArgs,
-        ]),
-      );
+      const [command, ...prefix] = await resolveCliCommand();
+      if (closed) {
+        snapshot = { ...snapshot, busy: false };
+        return state();
+      }
+      rpc = active = new QuotaRpc(spawnProcess(command, [...prefix, ...quotaCommandArgs]));
       await rpc.request(
         "initialize",
         { clientInfo: { name: "ai_quota_window", version: "0.1.0" } },

@@ -50,7 +50,7 @@ function sessionDescription(files: Files["sessions"], archived = false, claude =
 
 const cliMessages = {
   missing:
-    "找不到 codex 命令。请确认已安装 Codex CLI，并在新终端运行 codex --version。",
+    "找不到 codex 命令。请确认当前用户已安装 Codex 桌面端；单独安装 CLI 时，可在终端运行 codex --version 检查。",
   unavailable:
     "Codex 命令执行失败。请在本机终端运行 codex --version，检查安装路径和执行权限。",
   unrecognized:

@@ -1,8 +1,8 @@
 # AI Work Monitor · Windows 个人工具箱
 
-在 Windows 上，从「我的工具」打开 **AI Monitor** 可以查看 Codex 和 Claude Code 的会话与项目 Token 用量，以及 Codex 的任务状态和剩余额度。如果刚完成的会话没有出现，可以切到 **环境检查**，确认 Monitor 能否读到对应的会话日志。两项工具都随桌面客户端提供，单机使用无需注册平台账号。
+在 Windows 上，从「我的工具」打开 **AI Monitor** 可以查看 Codex 和 Claude Code 的会话与项目 Token 用量，以及 Codex 的任务状态和剩余额度。如果刚完成的会话没有出现，可以切到 **环境检查**，确认 Monitor 能否读到对应的会话日志。还可以在工具箱里管理项目指令与 Skills、把 Git 改动交给另一个 AI 审查，或将工作环境迁移到新电脑。
 
-**获取 Windows 版**　下载 `v0.2.0-candidate.8` 预发布版，安装 AI Work Monitor 后从「我的工具」打开监控台或环境检查。只需要桌面浮窗时，可选择同版 AI Usage Window 安装包。[下载 Windows 安装包](https://github.com/ZedekiahS/ai-work-monitor-personal/releases/tag/v0.2.0-candidate.8) · [从源码启动](#从源码启动)
+**获取 Windows 版**　下载 `v0.2.0-candidate.9` 预发布版，安装 AI Work Monitor 后从「我的工具」打开监控台或环境检查。只需要桌面浮窗时，可选择同版 AI Usage Window 安装包。[下载 Windows 安装包](https://github.com/ZedekiahS/ai-work-monitor-personal/releases/tag/v0.2.0-candidate.9) · [从源码启动](#从源码启动)
 
 ## 工具怎么用
 
@@ -11,10 +11,27 @@
 | 看任务进度、找回一次会话 | 打开 **AI Monitor → 任务**。在「当前」查看主任务和子 Agent，在「历史」按关键词、来源或账号筛选，点开会话可查看「事件与回放」。 |
 | 接入 Claude Code | 在 **AI Monitor → 监控设置 → 采集来源 → 添加来源** 选择 **Claude Code · 桌面端或 CLI**。路径留空使用本机配置目录，也可指定含 `projects` 的目录。环境检查可验证日志是否可读、已采集会话数和最近活动。 |
 | 查还剩多少额度、哪个项目用得多 | 在 **AI Monitor → 总览** 查看 Codex 账号额度和重置时间。在 **用量** 查看各平台、项目和模型的 Token 统计。 |
+| 查多少输入 Token 读自缓存 | 在 **AI Monitor → 用量** 查看缓存读取占比。报表支持按日期、平台、项目和模型筛选，同时显示有多少输入可核对。 |
 | 排查会话为什么没出现 | 在任务页检查采集来源。已筛选的来源会直接带入。多个来源尚未筛选时，先选择要检查的来源。可分别查看日志文件能否打开、Monitor 中该来源的最新会话活动，以及本机 CLI 和 Hooks 状态。经「来源设置」返回任务后，可继续查看原来的筛选和页码。 |
+| 核对多个 Agent 的项目规则 | 从 **我的工具 → 项目指令** 选择项目目录，在平台内比较、编辑和保存规则。不同客户端共用的文件只列一次。保存前会校验磁盘版本并备份旧内容，用户级规则只读。 |
+| 管理本地 Skills | 打开 **我的工具 → 我的 Skills** 查看用户级目录，选择项目后可按客户端筛选、搜索名称或路径，并预览 `SKILL.md` 和随附文件。点击 **导入本地 Skill**，选择来源文件夹和项目内的目标目录，核对文件差异后再确认。 |
+| 把改动交给另一个 AI 审查 | 打开 **我的工具 → 多 AI 协作台**，选择本地 Git 仓库、一次提交或暂存区，勾选文件，填写审查重点和已经运行的测试。预览后可复制 Markdown 或保存为 `.md`，交给 Codex、Claude Code、Kimi 或 DeepSeek。 |
+| 换电脑或重装后迁入 AI 工作环境 | 打开 **我的工具 → AI 工作环境备份与迁移 → 导出备份**，勾选用户级或选定项目的指令、Skills 和 MCP 服务。把下载的 JSON 带到目标机器，在 **从备份恢复** 里选择目标项目、核对文件差异并恢复所选项。 |
 | 调整提醒或复用一套偏好 | 进入 **AI Monitor → 监控设置 → 通知预设与偏好文件**。可导出当前的通知与刷新偏好，也可选择提醒预设或导入偏好文件，核对差异后应用。 |
 
 左栏可以随时切换工具。在 AI Monitor 内，第二栏提供总览、任务、用量、账号与设备和监控设置。下图使用示例任务。
+
+协作台需要本机安装 Git。默认打开最新提交，合并提交显示相对第一父提交的改动。要交接仍在编辑的文件，可先在 Git 中暂存希望对方看到的版本。一份交接包最多包含 64 个文件、512 KiB 的差异。复制和保存使用同一份预览，测试记录由你填写，Token 数是按文本大小计算的粗估值。
+
+环境备份支持 Codex、Claude Code、Kimi Code 和 DeepSeek Harness 的指令和目录式 Skills，包含 Skill 的图片、脚本等普通文件。项目目录留空时只扫描用户级。导出会跳过 Skill 中的 `.git` 和 `node_modules`，保留依赖清单。每包上限 512 个文件、16 MiB 原始内容。迁入前会校验 SHA-256，覆盖有差异的文件需单独确认。目标 Skill 中额外的文件会保留。客户端内置 Skills、Monitor 历史库以及 POSIX 执行权限不在迁移范围内。
+
+备份 JSON 为明文。扫描和导出都会检查指令和 Skill 文本中的常见凭据格式。检测到疑似密钥时会提示文件位置，并阻止导出对应的指令或整个 Skill。可将该值改为环境变量引用后重新扫描，或只导出其他条目。二进制附件会原样打包，请自行核对其内容。
+
+MCP 采用配置清单。工具从 Codex、Claude Code 和 Kimi Code 的用户或项目配置提取服务名称、传输类型及需核对的路径和认证提示，在目标机检查同名服务及本机绝对路径。服务地址、命令参数和凭据留在原机器，目标缺少的服务需在对应客户端重新配置。Codex 的 TOML 清单使用 Python 3.11+ 标准库解析（Windows 使用 `py -3`），不可用时界面会提示该来源未核对。[Codex MCP](https://learn.chatgpt.com/docs/extend/mcp?surface=cli) · [Claude Code MCP](https://code.claude.com/docs/en/mcp) · [Kimi Code MCP](https://moonshotai.github.io/kimi-code/en/customization/mcp.html)
+
+项目指令按启动会话的客户端识别。Kimi Code CLI 可同时使用项目中的 `.kimi-code/AGENTS.md` 与 `AGENTS.md`。DeepSeek Harness 的默认约定包括 `AGENTS.md`、`CLAUDE.md` 和对应的 `.local.md` 文件；通过 Codex 或 Claude Code 使用 DeepSeek 模型时，查看对应客户端的规则。工具展示所选目录及已知用户级文件，Monitor 的会话与用量采集范围仍为 Codex 和 Claude Code。[DeepSeek Harness 指令说明](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/context/agent-instructions/README.zh.md) · [Kimi Code 项目指令](https://moonshotai.github.io/kimi-code/en/customization/agents)
+
+「我的 Skills」按 Codex、Claude Code、Kimi Code CLI 和 DeepSeek Harness 的本地目录约定查找含 `SKILL.md` 的文件夹。同一物理目录只列一次，详情保留各客户端的发现路径。选择项目后，在 Skill 详情点击 **用 Codex 核对**，可以从本机 Codex 的项目清单确认它已启用、已停用或未被列出。其他客户端展示目录发现结果。扫描范围限已知目录中的文件夹式 Skills，插件、单文件 Skill 和单次会话自定义目录另行管理。打开 **浏览开源 Skills** 可前往公共目录。[Codex Skills](https://learn.chatgpt.com/docs/build-skills) · [Claude Code Skills](https://code.claude.com/docs/en/skills) · [Kimi Code CLI Skills](https://moonshotai.github.io/kimi-code/en/customization/skills) · [DeepSeek Harness 本地 Skills](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/skill/skill-filesystem/README.md)
 
 ![AI Monitor 总览，左栏切换工具，第二栏切换监控页面](docs/images/monitor-overview.png)
 
@@ -34,6 +51,8 @@ npm run desktop
 `desktop:prepare` 下载本项目锁定版本的 Electron。之后可直接用 `npm run desktop` 打开「我的工具」。关闭主窗口后，Monitor 会继续在托盘采集。要完全退出，在托盘菜单选择「退出并停止本产品采集」。
 
 桌面端优先使用 `127.0.0.1:4318`，端口被占用时自动切换到空闲的本机端口。再次打开监控台或浮窗会回到同一桌面实例。
+
+在 Windows 上核对 Codex Skills、检查环境和查询额度时，平台会使用 `CODEX_CLI_PATH` 显式指定的程序。未指定时，平台先查找 PATH，再从当前用户已安装的官方 Codex 桌面包中查找自带的 CLI。
 
 从源码启动浏览器版时，运行 `npm start` 并打开终端打印的完整本机链接。浏览器版默认固定使用 4318；需要系统分配空闲端口时，先在 PowerShell 中设置 `$env:AIWM_PORT = '0'`。启动链接含访问凭据，请仅在本机使用。
 
