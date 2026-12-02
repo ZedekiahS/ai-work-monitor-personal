@@ -1,0 +1,52 @@
+name: Claude PR 审查
+
+# 触发：PR 打开/重开/转为可审查时自动审查；
+# 或在 PR 下评论包含 "@claude" 时按需审查（仅仓库所有者/协作者）。
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review]
+  issue_comment:
+    types: [created]
+
+concurrency:
+  group: claude-review-${{ github.event.pull_request.number || github.event.issue.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    if: >-
+      (github.event_name == 'pull_request' && github.event.pull_request.draft == false) ||
+      (github.event_name == 'issue_comment' &&
+       github.event.issue.pull_request &&
+       contains(github.event.comment.body, '@claude') &&
+       contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          track_progress: true
+          prompt: |
+            REPO: ${{ github.repository }}
+            PR NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
+
+            请审查这个 PR，只关注会真正出错的问题：功能错误、数据丢失或损坏、隐私/密钥泄露、
+            安全问题、Windows 桌面版兼容性、与仓库 AGENTS.md / CLAUDE.md 规则冲突。
+            不要提纯风格或命名类意见。每个问题必须先在代码里核实，给出具体的触发场景。
+
+            - 对具体代码行的问题，用 mcp__github_inline_comment__create_inline_comment 留行内评论。
+            - 最后用 `gh pr comment` 发一条中文总结：结论（可以合并 / 建议先修）、按严重程度排序的问题列表。
+              没有发现问题时也要发总结说明已审查。
+            - 只审查，不要修改代码、不要提交、不要合并。
+          claude_args: |
+            --allowedTools "mcp__github_inline_comment__create_inline_comment,Bash(gh pr comment:*),Bash(gh pr diff:*),Bash(gh pr view:*),Read,Grep,Glob"
