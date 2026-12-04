@@ -26,7 +26,7 @@ import { hookPreview, migrateHookSwitch } from "../collector/hooks.js";
 import { readDatabaseHistory } from "../collector/database-history.js";
 import { execFile } from "node:child_process";
 import { HistoryRecovery } from "./history-recovery.js";
-import { cliPresence, inspectSourceDirectories, runCodexDoctor } from "./environment.js";
+import { cliPresence, inspectSourceDirectories, newSourcePath, runCodexDoctor } from "./environment.js";
 import { checkInstructions } from "./instructions-check.js";
 import { instructionProfiles } from "../core/instruction-profiles.js";
 import { InstructionConflict, ProjectInstructions } from "./project-instructions.js";
@@ -996,30 +996,16 @@ const server = http.createServer(async (req, res) => {
       }
       if (p === "/api/sources") {
         const claude = v.kind === "claude-code";
-        const sourcePath = claude && (v.path === "" || v.path === undefined)
-          ? process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude")
-          : v.path;
-        if (
-          typeof sourcePath !== "string" ||
-          !path.isAbsolute(sourcePath) ||
-          !fs.statSync(sourcePath, { throwIfNoEntry: false })?.isDirectory()
-        )
-          throw Error("需要可读的绝对数据目录");
         const configs = collector.configs();
-        if (
-          configs.some(
-            (c) =>
-              path.resolve(c.path).toLowerCase() ===
-              path.resolve(sourcePath).toLowerCase(),
-          )
-        )
-          throw Error("此数据目录已存在");
+        const sourcePath = newSourcePath(claude && (v.path === "" || v.path === undefined)
+          ? process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude")
+          : v.path, configs);
         const id = randomUUID();
         store.setSetting("sourceConfigs", [
           ...configs,
           {
             id,
-            path: path.resolve(sourcePath),
+            path: sourcePath,
             label: String(v.label || (claude ? "本机 Claude Code" : "额外来源")).slice(0, 80),
             kind: String(v.kind || "manual"),
             environmentId: randomUUID(),

@@ -154,3 +154,16 @@ test("an explicitly selected project alias is verified against the original dire
   fs.symlinkSync(sameName, alias, "junction");
   assert.equal(match(alias), false);
 });
+
+test("a macOS physical project root can quote a transcript recorded with the system /tmp spelling", { skip: process.platform !== "darwin" }, async t => {
+  const { store, addCodex } = fixture(t);
+  const recordedFolder = fs.mkdtempSync("/tmp/aiwm-session-root-");
+  t.after(() => fs.rmSync(recordedFolder, { recursive: true, force: true }));
+  const physical = fs.realpathSync.native(recordedFolder);
+  const reader = new ProjectSessionReferences(store.file, physical);
+  t.after(() => reader.close());
+  await addCodex("tmp-session", recordedFolder, [answer("temporary project session")]);
+  store.projectDirty();
+  assert.equal(reader.read({ id: "tmp-session" }).messages[0].text, "temporary project session");
+  assert.equal(projectDirectoryMatcher(recordedFolder)(physical), true);
+});

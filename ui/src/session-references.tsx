@@ -24,7 +24,7 @@ function ReferenceSetup({ folder }: { folder: string }) {
   return <section className="reference-config" aria-label="客户端配置">
     <h3>客户端配置</h3>
     <p>在 <code>{config.project}</code> 的客户端配置中加入以下服务。连接后，可以在对话中按关键词查找另一边的会话，并引用选定消息。引用的文字会交给当前 AI。</p>
-    <label className="form-field">客户端
+    <label className="field">客户端
       <select value={client} onChange={e => setClient(e.target.value === "claude" ? "claude" : "codex")}>
         <option value="codex">Codex</option><option value="claude">Claude Code</option>
       </select>
@@ -55,7 +55,7 @@ export function SessionReferencesPage() {
     </div></header>
     <Panel title="选择项目">
       <div className="reference-config">
-        <label className="form-field">项目文件夹
+        <label className="field">项目文件夹
           <input list="reference-projects" value={folder} placeholder="输入项目的完整路径"
             onChange={e => setFolder(e.target.value)}/>
         </label>

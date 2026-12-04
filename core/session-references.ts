@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { resolveMacSystemAlias } from "./macos-path.js";
 import { indexedClaudeTranscript } from "../collector/transcript-integrity.js";
 import { claudeTranscriptEvents, injected, redact } from "./session-export.js";
 
@@ -60,12 +61,12 @@ function absoluteFolder(folder: string) {
 export function projectDirectoryMatcher(projectRoot: string) {
   if (!absoluteFolder(projectRoot)) throw Error("请选择项目的绝对目录。");
   const root = ordinaryPath(fs.realpathSync.native(projectRoot));
-  const suppliedRoot = path.resolve(ordinaryPath(projectRoot));
+  const suppliedRoot = resolveMacSystemAlias(path.resolve(ordinaryPath(projectRoot)));
   const identity = fs.statSync(root, { bigint: true });
   if (!identity.isDirectory()) throw Error("请选择项目目录。");
   return (folder: unknown) => {
     if (typeof folder !== "string" || !absoluteFolder(folder)) return false;
-    const recorded = path.resolve(ordinaryPath(folder));
+    const recorded = resolveMacSystemAlias(path.resolve(ordinaryPath(folder)));
     if (recorded === root) return true;
     const caseVariant = process.platform === "win32" ? path.relative(root, recorded) === "" :
       process.platform === "darwin" && [root, suppliedRoot].some(name => name.toLowerCase() === recorded.toLowerCase());

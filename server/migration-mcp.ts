@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { resolveMacSystemAlias } from "../core/macos-path.js";
 import type { MigrationMcp, MigrationScope } from "../core/environment-migration.js";
 import { canonicalSkillProject } from "./skill-inventory.js";
 
@@ -34,6 +35,7 @@ function codexDeclarations(source: string): Promise<unknown> {
 }
 
 function readConfig(file: string) {
+  file = resolveMacSystemAlias(file);
   const stat = fs.lstatSync(file, { throwIfNoEntry: false });
   if (!stat) return null;
   if (!stat.isFile() || stat.nlink !== 1 || stat.size > maxConfigBytes ||
@@ -85,7 +87,7 @@ export async function scanMigrationMcp(folder: unknown, home = os.homedir(), env
         declarations = doc.mcpServers;
         if (localClaude && project) {
           const config = map(doc.projects) && Object.entries(doc.projects).find(([p]) =>
-            path.isAbsolute(p) && path.relative(p, project) === "")?.[1];
+            path.isAbsolute(p) && path.relative(resolveMacSystemAlias(p), project) === "")?.[1];
           if (map(config)) add(client, "project", config.mcpServers);
         }
       }

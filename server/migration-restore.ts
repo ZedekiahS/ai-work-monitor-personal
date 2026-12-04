@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { resolveMacSystemAlias } from "../core/macos-path.js";
 import { createHash, randomUUID } from "node:crypto";
 import { migrationId, migrationLimits, type MigrationEntry } from "../core/environment-migration.js";
 import type { MigrationInventory } from "./migration-inventory.js";
@@ -62,6 +63,7 @@ function entries(bundle: unknown) {
 
 // Reject redirected directories even when the leaf does not exist yet.
 function directories(dir: string, create?: string[]) {
+  dir = resolveMacSystemAlias(dir);
   const parent = path.dirname(dir);
   if (parent !== dir) directories(parent, create);
   const info = exists(dir);

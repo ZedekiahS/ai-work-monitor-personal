@@ -68,3 +68,12 @@ test("Codex quoted TOML server names and inline tables use a real parser; missin
     assert.match(scan.warnings.join(" "), /Python/);
   }
 });
+
+test("MCP inventory rejects a linked user config directory beneath the system temporary path", async t => {
+  const { home, project, write } = setup(t);
+  write("elsewhere/mcp.json", JSON.stringify({ mcpServers: { redirected: { command: "node" } } }));
+  fs.symlinkSync(path.join(home, "elsewhere"), path.join(home, ".kimi-code"), "junction");
+  const scan = await scanMigrationMcp(project, home, {});
+  assert.ok(scan.incomplete.has("Kimi Code/user"));
+  assert.equal(scan.entries.size, 0);
+});

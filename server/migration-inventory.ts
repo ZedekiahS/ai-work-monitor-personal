@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { resolveMacSystemAlias } from "../core/macos-path.js";
 import { instructionProfiles, resolveGlobalInstructionPath } from "../core/instruction-profiles.js";
 import { hasEmbeddedCredential } from "../core/embedded-credential.js";
 import { migrationId, migrationLimits, type MigrationEntry, type MigrationItem } from "../core/environment-migration.js";
@@ -15,9 +16,9 @@ const instructionLimit = 1024 * 1024;
 const manifest = "SKILL.md";
 const message = (e: unknown) => e instanceof Error ? e.message : String(e);
 const folded = (s: string) => s.normalize("NFC").toLowerCase();
-const same = (a: string, b: string) => path.relative(a, b) === "";
+const same = (a: string, b: string) => path.relative(resolveMacSystemAlias(a), resolveMacSystemAlias(b)) === "";
 function within(parent: string, child: string) {
-  const rel = path.relative(parent, child);
+  const rel = path.relative(resolveMacSystemAlias(parent), resolveMacSystemAlias(child));
   return !path.isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + path.sep);
 }
 
@@ -39,6 +40,7 @@ function skillPart(part: string) {
 
 // Existing parents may be junctions even when the final target does not exist.
 function checkDirectory(dir: string) {
+  dir = resolveMacSystemAlias(dir);
   const parent = path.dirname(dir);
   if (parent !== dir) checkDirectory(parent);
   const info = fs.lstatSync(dir, { throwIfNoEntry: false });

@@ -224,6 +224,7 @@ ready
     });
     const port = await listening;
     clearTimeout(deadline);
+    if (quitting) return;
     if (!port || startupFailure) {
       if (!startupFailure) recordStartupFailure("COLLECTOR_READY_TIMEOUT");
       showStartupFailure();

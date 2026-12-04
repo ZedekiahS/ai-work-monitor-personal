@@ -1,6 +1,6 @@
 // Exercise the installed renderer and its authenticated local API on an isolated macOS runner.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -71,9 +71,30 @@ try {
   assert.ok(!links.includes("#handoff"));
   const statuses = await evaluate('Promise.all(["/api/overview","/api/usage","/api/sources"].map(async u => (await fetch(u)).status))');
   assert.deepEqual(statuses, [200, 200, 200]);
+  assert.equal(await evaluate('fetch("/api/sources").then(r => r.json()).then(data => data.hostPlatform)'), "darwin");
   await evaluate('document.querySelector(".tool-card[href=\'#references\']").click()');
   await waitFor(() => evaluate('document.querySelector("h1")?.textContent === "只读会话引用"'), "session reference setup");
-  console.log("Installed app opened the tools home, authenticated three monitor endpoints and opened read-only session references.");
+  const project = fs.mkdtempSync(path.join(temp, "project-"));
+  const config = await evaluate(`(async () => {
+    const res = await fetch("/api/session-references/config", { method: "POST",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify({ folder: ${JSON.stringify(project)} }) });
+    if (!res.ok) throw Error("Could not generate packaged MCP configuration");
+    return (await res.json()).claude;
+  })()`);
+  const service = JSON.parse(config).mcpServers.aiwm_sessions;
+  const input = [
+    { id: 1, method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: {} } },
+    { method: "notifications/initialized" },
+    { id: 2, method: "tools/call", params: { name: "list_project_sessions", arguments: {} } },
+  ].map(request => JSON.stringify({ jsonrpc: "2.0", ...request })).join("\n") + "\n";
+  const mcp = spawnSync(service.command, service.args, {
+    cwd: project, env: { ...process.env, ...service.env }, input, encoding: "utf8", timeout: 15000,
+  });
+  assert.equal(mcp.status, 0, mcp.stderr);
+  const replies = mcp.stdout.trim().split("\n").map(line => JSON.parse(line));
+  const result = replies.find(reply => reply.id === 2)?.result;
+  assert.deepEqual(JSON.parse(result.content[0].text).sessions, []);
+  console.log("Installed app opened, authenticated its APIs, and its generated MCP configuration read the fixture project.");
 } finally {
   client?.close();
   app.kill("SIGTERM");

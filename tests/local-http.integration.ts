@@ -358,6 +358,11 @@ test(
       const second = path.join(dir, "empty-source");
       fs.mkdirSync(second);
       const other = await request("/api/sources", "POST", { path: second, label: "Empty" });
+      const secondAlias = path.join(dir, "alias-to-empty-source");
+      fs.symlinkSync(second, secondAlias, "junction");
+      const duplicate = await request("/api/sources", "POST", { path: secondAlias });
+      assert.equal(duplicate.status, 400);
+      assert.match(duplicate.data.error, /此数据目录已存在/);
       const empty = await check(other.data.id);
       assert.equal(empty.data.sourceId, other.data.id);
       assert.equal(empty.data.latest, null);

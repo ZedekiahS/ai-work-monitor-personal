@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -6,8 +7,31 @@ import test from "node:test";
 import {
   cliPresence,
   inspectSourceDirectories,
+  newSourcePath,
   runCodexDoctor,
 } from "../server/environment.js";
+
+test("adding a source compares physical directories, including aliases and case-sensitive volumes", async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "aiwm-source-path-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const folder = path.join(root, "data"), otherCase = path.join(root, "DATA"), alias = path.join(root, "alias");
+  await mkdir(folder);
+  fs.symlinkSync(folder, alias, "junction");
+  const known = [{ path: folder }];
+  assert.throws(() => newSourcePath(alias, known), /已存在/);
+  assert.equal(newSourcePath(folder, [{ path: path.join(root, "offline") }]), folder);
+  if (!fs.existsSync(otherCase)) {
+    await mkdir(otherCase);
+    assert.equal(newSourcePath(otherCase, known), otherCase);
+  } else {
+    assert.throws(() => newSourcePath(otherCase, known), /已存在/);
+    // Exercise a case-sensitive APFS volume even on a case-insensitive runner.
+    const differentDirectory = fs.statSync(root, { bigint: true });
+    const stat = fs.statSync.bind(fs);
+    t.mock.method(fs, "statSync", (file, options) => file === otherCase ? differentDirectory : stat(file, options));
+    assert.equal(newSourcePath(otherCase, known), otherCase);
+  }
+});
 
 test("source checks distinguish absent, unreadable and empty session directories without returning content", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "aiwm-environment-"));

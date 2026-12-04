@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { skillManifestName } from "../core/skill-metadata.js";
+import { resolveMacSystemAlias } from "../core/macos-path.js";
 
 export type SkillImportChange = {
   path: string;
@@ -28,6 +29,7 @@ const decode = new TextDecoder("utf-8", { fatal: true });
 
 // Check missing paths component by component as their existing parent can be a junction.
 function checkAncestors(dir: string, role: "来源" | "目标") {
+  dir = resolveMacSystemAlias(dir);
   const parent = path.dirname(dir);
   if (parent !== dir) checkAncestors(parent, role);
   const stat = fs.lstatSync(dir, { throwIfNoEntry: false });
@@ -36,7 +38,7 @@ function checkAncestors(dir: string, role: "来源" | "目标") {
 }
 
 function overlaps(first: string, second: string) {
-  const relative = path.relative(first, second);
+  const relative = path.relative(resolveMacSystemAlias(first), resolveMacSystemAlias(second));
   return !path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(".." + path.sep);
 }
 
