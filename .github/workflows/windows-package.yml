@@ -20,6 +20,11 @@ jobs:
   installer:
     runs-on: windows-latest
     timeout-minutes: 30
+    # The runner's default %TEMP% is an 8.3 short path (C:\Users\RUNNER~1\...), so test
+    # fixtures there get two spellings of one folder. Use the long runner temp folder instead.
+    env:
+      TEMP: ${{ runner.temp }}
+      TMP: ${{ runner.temp }}
     steps:
       - uses: actions/checkout@v4
         with:
