@@ -281,8 +281,10 @@ test(
         const scan = () => request("/api/skills/scan", "POST", { folder });
         const initial = await scan();
         assert.equal(initial.status, 200, JSON.stringify(initial.data));
+        const physicalProject = fs.realpathSync.native(folder);
+        assert.equal(initial.data.folder, physicalProject);
         const root = initial.data.roots.find((r: any) => r.importable && r.agents.includes("claude-code") &&
-          r.path === path.join(folder, ".claude", "skills"))?.path;
+          r.path === path.join(physicalProject, ".claude", "skills"))?.path;
         assert.ok(root, "Claude Code project skills target");
         const rejected = await request("/api/skills/import/preview", "POST", { folder, sourceFolder, root: dir });
         assert.equal(rejected.status, 400);
