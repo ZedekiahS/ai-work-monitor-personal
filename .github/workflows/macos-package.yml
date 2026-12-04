@@ -1,7 +1,17 @@
 name: macOS installer
 on:
   push:
-    branches: [codex/macos-platform]
+    branches: [main, codex/macos-platform]
+    tags: ['v*']
+    paths-ignore: ['**.md', 'docs/**']
+  pull_request:
+    branches: [main]
+    paths-ignore: ['**.md', 'docs/**']
+  workflow_dispatch:
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -27,6 +37,9 @@ jobs:
           node-version: '24'
       - run: npm ci
       - run: npm run package:mac
+        env:
+          # electron-builder skips signing on pull requests by default, even the ad-hoc identity.
+          CSC_FOR_PULL_REQUEST: 'true'
       - name: Install the disk image and smoke-test the desktop app
         id: smoke
         env:
@@ -37,8 +50,10 @@ jobs:
           test "${#dmg[@]}" = 1
           hdiutil verify "${dmg[0]}"
           mount="$RUNNER_TEMP/aiwm-volume"
-          install="$RUNNER_TEMP/aiwm-install"
-          mkdir -p "$mount" "$install"
+          # Install where users do: outside Applications the app asks to be moved first.
+          install=/Applications
+          mkdir -p "$mount"
+          rm -rf "$install/AI Work Monitor.app"
           hdiutil attach -readonly -nobrowse -mountpoint "$mount" "${dmg[0]}"
           ditto "$mount/AI Work Monitor.app" "$install/AI Work Monitor.app"
           hdiutil detach "$mount"

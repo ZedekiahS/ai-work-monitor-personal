@@ -9,12 +9,27 @@ import {
   hookConfiguration,
   installationStatus,
 } from "../collector/hook-install.js";
+import { sessionReferenceConfig } from "../server/session-reference-config.js";
 
 test("an external macOS hook explicitly starts the bundled Electron binary in Node mode", () => {
   const plain = hookConfiguration(os.tmpdir(), false).hooks.Stop[0].hooks[0].command;
   const bundled = hookConfiguration(os.tmpdir(), true).hooks.Stop[0].hooks[0];
   assert.equal(bundled.command, "/usr/bin/env ELECTRON_RUN_AS_NODE=1 " + plain);
   assert.equal(bundled.commandWindows, plain);
+});
+
+test("a macOS copy running outside Applications refuses to write hooks or reference configs, but can still turn hooks off", () => {
+  const f = fixture();
+  process.env.AIWM_TRANSIENT_INSTALL = "1";
+  try {
+    assert.throws(() => configureHooks(f.data, true, f.home), /应用程序/);
+    assert.equal(fs.existsSync(f.file), false);
+    assert.throws(() => sessionReferenceConfig(f.root, f.root, path.join(f.root, "db")), /应用程序/);
+    assert.deepEqual(configureHooks(f.data, false, f.home), { configured: false, cleanupError: null });
+  } finally {
+    delete process.env.AIWM_TRANSIENT_INSTALL;
+    f.clean();
+  }
 });
 
 function fixture() {

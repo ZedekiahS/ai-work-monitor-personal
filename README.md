@@ -4,7 +4,15 @@
 
 **下载 v0.2.0 正式版**　[Windows x64 安装包](https://github.com/ZedekiahS/ai-work-monitor-personal/releases/download/v0.2.0/AI.Work.Monitor.Setup.0.2.0.exe) · [Mac 安装包（Apple 芯片）](https://github.com/ZedekiahS/ai-work-monitor-personal/releases/download/v0.2.0/AI.Work.Monitor-0.2.0-mac-arm64.dmg) · [Mac 安装包（Intel）](https://github.com/ZedekiahS/ai-work-monitor-personal/releases/download/v0.2.0/AI.Work.Monitor-0.2.0-mac-x64.dmg) · [发行说明和 SHA-256 校验值](https://github.com/ZedekiahS/ai-work-monitor-personal/releases/tag/v0.2.0)
 
-**安装**　Windows 用户运行安装程序，然后从开始菜单打开 **AI Work Monitor**。Mac 用户可在“关于本机”查看芯片，下载对应的磁盘映像，把 **AI Work Monitor** 拖入“应用程序”后再启动。两个 Mac 安装包均使用临时签名，未经 Apple 公证，首次打开时系统可能要求手动确认。[Apple 的应用打开说明](https://support.apple.com/zh-cn/102445) · [从源码启动](#从源码启动)
+**安装**　Windows 用户运行安装程序，然后从开始菜单打开 **AI Work Monitor**。Mac 用户可在“关于本机”查看芯片，下载对应的磁盘映像，把 **AI Work Monitor** 拖入“应用程序”后再启动。[从源码启动](#从源码启动)
+
+**Mac 首次打开**　两个 Mac 安装包均使用临时签名，未经 Apple 公证，第一次打开时系统会提示无法验证开发者，这是预期行为。按以下步骤放行一次即可：
+
+1. 先把 **AI Work Monitor** 拖入“应用程序”，再从“应用程序”双击打开。如果从磁盘映像或“下载”文件夹直接打开，本产品会提示先移动，否则之后写入的 Hook 和会话引用路径会失效。
+2. 看到“无法打开”的提示后点 **完成**，然后打开 **系统设置 → 隐私与安全性**，在“安全性”一栏点 **仍要打开**，输入 Mac 登录密码确认。macOS 15 起不能再用右键“打开”跳过这一步。[Apple 的说明](https://support.apple.com/zh-cn/102445)
+3. 首次启动和每次升级后，系统可能询问是否允许访问钥匙串中的“Safe Storage”。请输入登录密码并点 **始终允许**。如果点了“拒绝”，本产品会提示无法读取钥匙串并退出，重新打开后选择“始终允许”即可，监控记录不受影响。
+
+从访达打开时，Monitor 会读取登录 Shell 的 PATH，所以通过 Homebrew、nvm、volta 等安装的 `codex` 和 `claude` 都能找到。
 
 ## 工具怎么用
 
