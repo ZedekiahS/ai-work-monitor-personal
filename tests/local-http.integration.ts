@@ -32,7 +32,7 @@ test("桌面端口冲突时服务只在实际绑定的本机端口接受请求",
     child.kill();
     await exited;
     await new Promise<void>(resolve => holder.close(() => resolve()));
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
   const port = await Promise.race([
     new Promise<number>(resolve => child.on("message", (msg: any) => {
@@ -483,7 +483,7 @@ test(
           setTimeout(r, 3000).unref();
         }
       });
-      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
   },
 );
@@ -699,7 +699,7 @@ for (const scenario of [
         if (child.exitCode === null)
           await new Promise<void>((r) => child.once("exit", () => r()));
         await new Promise<void>((r) => remote.close(() => r()));
-        fs.rmSync(dir, { recursive: true, force: true });
+        fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
       }
     },
   );
