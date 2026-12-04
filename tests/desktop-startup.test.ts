@@ -31,6 +31,9 @@ async function runStartup(
     widgetSecond?: boolean;
     widgetPage?: string;
     activate?: boolean;
+    outsideApplications?: boolean;
+    moveChoice?: 0 | 1;
+    shellPath?: string;
   } = {},
 ) {
   const actions: string[] = [];
@@ -68,6 +71,8 @@ async function runStartup(
       ? (key === "home" ? "/Users/tester" : "/Users/tester/Library/Application Support/ai-work-monitor")
       : "C:\\Users\\tester\\AppData\\Roaming\\ai-work-monitor",
     getLoginItemSettings: () => ({ openAtLogin: false }),
+    isInApplicationsFolder: () => !options.outsideApplications,
+    moveToApplicationsFolder: () => { actions.push("move-to-applications"); return true; },
     setLoginItemSettings() {},
     quit: () => actions.push("quit"),
     whenReady: () => ({
@@ -153,6 +158,7 @@ async function runStartup(
             showOpenDialog: async () => ({ canceled: false, filePaths: ["C:\\demo"] }),
             showErrorBox: (title: string, message: string) =>
               errors.push({ title, message }),
+            showMessageBox: async () => { actions.push("dialog:move"); return { response: options.moveChoice ?? 1 }; },
           },
           safeStorage: {
             isAsyncEncryptionAvailable: async () => true,
@@ -164,6 +170,10 @@ async function runStartup(
         };
       if (name === "node:child_process")
         return {
+          execFile: (_file: string, _args: string[], _options: unknown, callback: (error: unknown, stdout: string) => void) => {
+            actions.push("login-shell");
+            queueMicrotask(() => callback(null, "noise\n__AIWM_PATH__" + (options.shellPath ?? "") + "__AIWM_PATH__"));
+          },
           spawn: (exe: string, _args: string[], { env }: { env: Record<string, string> }) => {
             actions.push("spawn");
             collectorCommand = exe;
@@ -255,11 +265,15 @@ async function runStartup(
 }
 
 test("packaged macOS uses its embedded Node, Finder search paths, and restores the monitor from the Dock", async () => {
-  const result = await runStartup({ platform: "darwin", activate: true });
+  const result = await runStartup({ platform: "darwin", activate: true,
+    shellPath: "/Users/tester/.nvm/versions/node/v24.1.0/bin:relative:/usr/bin" });
   assert.deepEqual(result.errors, []);
   assert.equal(result.collectorCommand, "/Applications/AI Work Monitor.app/Contents/MacOS/AI Work Monitor");
   assert.equal(result.collectorEnv.ELECTRON_RUN_AS_NODE, "1");
-  assert.deepEqual(result.collectorEnv.PATH.split(":"), ["/custom/bin", "/usr/bin", "/bin", "/usr/local/bin", "/Users/tester/.local/bin", "/opt/homebrew/bin"]);
+  assert.deepEqual(result.collectorEnv.PATH.split(":"), ["/custom/bin", "/usr/bin", "/bin", "/usr/local/bin",
+    "/Users/tester/.nvm/versions/node/v24.1.0/bin", "/Users/tester/.local/bin", "/opt/homebrew/bin", "/Users/tester/.volta/bin"]);
+  assert.equal(result.collectorEnv.AIWM_TRANSIENT_INSTALL, undefined);
+  assert.ok(!result.actions.includes("dialog:move"));
   assert.equal(result.actions.filter(a => a === "window:new").length, 1);
   assert.ok(result.actions.includes("window:focus"));
   const windows = await runStartup();
@@ -267,6 +281,27 @@ test("packaged macOS uses its embedded Node, Finder search paths, and restores t
   assert.equal(windows.collectorEnv.ELECTRON_RUN_AS_NODE, undefined);
   const failed = await runStartup({ platform: "darwin", fault: "spawn" });
   assert.match(failed.errors[0].message, /访达/);
+});
+
+test("macOS outside Applications offers a move and marks the install transient when declined", async () => {
+  const declined = await runStartup({ platform: "darwin", outsideApplications: true, moveChoice: 1 });
+  assert.deepEqual(declined.errors, []);
+  assert.ok(declined.actions.includes("dialog:move"));
+  assert.equal(declined.collectorEnv.AIWM_TRANSIENT_INSTALL, "1");
+  const moved = await runStartup({ platform: "darwin", outsideApplications: true, moveChoice: 0 });
+  assert.ok(moved.actions.includes("move-to-applications"));
+  assert.ok(!moved.actions.includes("spawn"));
+  const dev = await runStartup({ platform: "darwin", packaged: false, outsideApplications: true });
+  assert.ok(!dev.actions.includes("dialog:move") && !dev.actions.includes("login-shell"));
+});
+
+test("macOS explains a refused Keychain prompt instead of the generic startup failure", async () => {
+  const mac = await runStartup({ platform: "darwin", fault: "credentials" });
+  assert.equal(mac.errors.length, 1);
+  assert.match(mac.errors[0].message, /始终允许/);
+  assert.doesNotMatch(mac.errors[0].message, /PRIVATE/);
+  const windows = await runStartup({ fault: "credentials" });
+  assert.doesNotMatch(windows.errors[0].message, /钥匙串/);
 });
 
 test("Skills folder picker accepts only the trusted main window and discovery opens the directory homepage", async () => {

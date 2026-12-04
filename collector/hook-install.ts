@@ -17,6 +17,12 @@ const events = [
   "PostToolUse",
   "PermissionRequest",
 ];
+// Set by the macOS desktop when it runs outside Applications (a disk image or an
+// App Translocation copy). Paths written from there stop working later.
+export function assertDurableInstall(env: NodeJS.ProcessEnv = process.env) {
+  if (env.AIWM_TRANSIENT_INSTALL === "1")
+    throw Error("请先退出，把 AI Work Monitor 移到「应用程序」后再从那里打开，否则写入的程序路径之后会失效");
+}
 export const hookHome = () =>
   path.resolve(process.env.CODEX_HOME || path.join(os.homedir(), ".codex"));
 export function hookConfiguration(dataDir: string, electronNode = process.platform === "darwin" && !!process.versions.electron) {
@@ -101,6 +107,7 @@ export function configureHooks(
   enabled: boolean,
   home = hookHome(),
 ) {
+  if (enabled) assertDurableInstall();
   const manifestFile = path.join(dataDir, "hook-install.json");
   const previous = JSON.parse(read(manifestFile) || "null");
   const file = previous?.file || path.join(home, "hooks.json");

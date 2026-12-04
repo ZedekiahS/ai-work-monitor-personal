@@ -1,7 +1,17 @@
 name: macOS installer
 on:
   push:
-    branches: [codex/macos-platform]
+    branches: [main, codex/macos-platform]
+    tags: ['v*']
+    paths-ignore: ['**.md', 'docs/**']
+  pull_request:
+    branches: [main]
+    paths-ignore: ['**.md', 'docs/**']
+  workflow_dispatch:
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -37,8 +47,10 @@ jobs:
           test "${#dmg[@]}" = 1
           hdiutil verify "${dmg[0]}"
           mount="$RUNNER_TEMP/aiwm-volume"
-          install="$RUNNER_TEMP/aiwm-install"
-          mkdir -p "$mount" "$install"
+          # Install where users do: outside Applications the app asks to be moved first.
+          install=/Applications
+          mkdir -p "$mount"
+          rm -rf "$install/AI Work Monitor.app"
           hdiutil attach -readonly -nobrowse -mountpoint "$mount" "${dmg[0]}"
           ditto "$mount/AI Work Monitor.app" "$install/AI Work Monitor.app"
           hdiutil detach "$mount"

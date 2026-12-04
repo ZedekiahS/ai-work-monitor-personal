@@ -10,7 +10,7 @@ const {
   dialog,
   ipcMain,
 } = require("electron");
-const { spawn } = require("node:child_process");
+const { spawn, execFile } = require("node:child_process");
 const path = require("node:path");
 const fs = require("node:fs");
 const crypto = require("node:crypto");
@@ -45,6 +45,15 @@ function recordStartupFailure(code) {
   } catch {}
 }
 function showStartupFailure() {
+  if (process.platform === "darwin" && startupFailure === "CREDENTIAL_DECRYPT_FAILED") {
+    // Ad-hoc signed builds change identity on every release, so Keychain asks again after an upgrade.
+    dialog.showErrorBox(
+      "AI Work Monitor 无法读取钥匙串",
+      "本产品用钥匙串里的密钥保护已保存的凭据，但这次没有获得读取权限。如果刚才在系统弹窗中点了「拒绝」，请从访达的「应用程序」重新打开本产品，在弹窗中输入 Mac 登录密码并选择「始终允许」。升级到新版本后系统可能会再询问一次。监控记录和 Codex 会话已保留。",
+    );
+    app.quit();
+    return;
+  }
   const entry = process.platform === "darwin"
     ? "访达的「应用程序」"
     : "Windows 开始菜单、桌面快捷方式或文件资源管理器";
@@ -53,6 +62,19 @@ function showStartupFailure() {
     `本机监控服务未能启动。请关闭本产品后，从${entry}重新打开。若仍无法启动，请联系支持并保留启动日志。监控记录和 Codex 会话已保留。`,
   );
   app.quit();
+}
+// Ask the user's login shell for PATH once; give up quickly if a profile script blocks.
+function loginShellPath() {
+  const shell = process.env.SHELL && path.isAbsolute(process.env.SHELL) ? process.env.SHELL : "/bin/zsh";
+  const mark = "__AIWM_PATH__";
+  return new Promise((resolve) => {
+    execFile(shell, ["-ilc", `printf '${mark}%s${mark}' "$PATH"`],
+      { timeout: 3000, encoding: "utf8", env: { HOME: app.getPath("home"), USER: process.env.USER, SHELL: shell, TERM: "dumb" } },
+      (_error, stdout) => {
+        const found = new RegExp(mark + "(.*?)" + mark, "s").exec(String(stdout || ""))?.[1] || "";
+        resolve(found.split(path.delimiter).filter((dir) => path.isAbsolute(dir)));
+      });
+  });
 }
 // Give Windows an explicit identity instead of inheriting the launcher/Electron identity.
 if (process.platform === "win32")
@@ -101,13 +123,39 @@ ready
     const collectorEnv = { ...process.env };
     let runtime = process.env.AIWM_NODE_EXE || "node";
     if (process.platform === "darwin") {
-      // Apps started from Finder don't inherit a login shell's PATH.
+      if (app.isPackaged && !app.isInApplicationsFolder()) {
+        startupStage = "MOVE_TO_APPLICATIONS";
+        // Paths outside Applications can be a read-only disk image or a
+        // randomized App Translocation copy; hooks would point there later.
+        const { response } = await dialog.showMessageBox({
+          type: "warning",
+          message: "请把 AI Work Monitor 移到「应用程序」",
+          detail: "当前是从磁盘映像或下载目录运行的。移动后再开启 Codex Hook 或生成会话引用配置，路径才不会失效。",
+          buttons: ["移到「应用程序」", "暂不移动"],
+          defaultId: 0,
+          cancelId: 1,
+        });
+        if (response === 0) {
+          try {
+            if (app.moveToApplicationsFolder()) return; // Electron relaunches the moved copy.
+          } catch {
+            dialog.showErrorBox("未能移动 AI Work Monitor", "请退出后在访达中把 AI Work Monitor 拖到「应用程序」，再从那里打开。");
+          }
+        }
+        collectorEnv.AIWM_TRANSIENT_INSTALL = "1";
+      }
+      // Apps started from Finder don't inherit a login shell's PATH, which is
+      // where nvm, volta, fnm and similar managers put codex and claude.
+      startupStage = "DESKTOP_STARTUP";
+      const home = app.getPath("home");
       const searchPath = (collectorEnv.PATH || "/usr/bin:/bin:/usr/sbin:/sbin").split(path.delimiter);
       collectorEnv.PATH = [...new Set([
         ...searchPath.filter(Boolean),
-        path.join(app.getPath("home"), ".local", "bin"),
+        ...(app.isPackaged ? await loginShellPath() : []),
+        path.join(home, ".local", "bin"),
         "/opt/homebrew/bin",
         "/usr/local/bin",
+        path.join(home, ".volta", "bin"),
       ])].join(path.delimiter);
       if (app.isPackaged) {
         runtime = process.execPath;

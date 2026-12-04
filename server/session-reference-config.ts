@@ -1,7 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
+import { assertDurableInstall } from "../collector/hook-install.js";
 
 export function sessionReferenceConfig(folder: unknown, root: string, database: string) {
+  assertDurableInstall();
   if (typeof folder !== "string" || !path.isAbsolute(folder) || !fs.statSync(folder, { throwIfNoEntry: false })?.isDirectory())
     throw Error("请选择本机已有项目的完整目录。");
   const project = fs.realpathSync.native(folder);
