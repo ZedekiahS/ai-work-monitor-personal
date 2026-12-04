@@ -24,6 +24,8 @@ AI Work Monitor 采用独立领域模型，并局部复用 MIT 额度 RPC 实现
 
 ## 产品依赖与发布条件
 
+macOS 安装包使用 Electron 45.1.0 内置的 Node.js。安装后，在 `AI Work Monitor.app/Contents/Resources/` 可查阅 Electron 原始许可 `LICENSE.electron.txt` 和包含 Node.js 许可的 `LICENSES.chromium.html`。已核对 Apple 芯片和 Intel 两份官方发行包，这两个文件的内容在两种架构上各自相同。[Electron 45.1.0 官方发行包](https://github.com/electron/electron/releases/tag/v45.1.0)
+
 产品实际依赖的精确版本以本工程 lockfile 为准，不继承参考仓库全部依赖或其许可证。安装依赖后须保留各包自身 LICENSE/NOTICE；桌面分发需包含 Electron、Chromium、Node.js 及其第三方许可资源，不能仅携带本文件替代上游完整许可。
 
 当前本文件对参考仓库的审查已完成；对最终桌面安装包中运行时/传递依赖的许可清单、原生二进制及所需 NOTICE 的完整核验，需随实际打包产物完成。尚无经过本文件确认的正式发布合规结论。该状态不阻止本地开发，但不能标记为“已完成发布许可审计”。

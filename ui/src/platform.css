@@ -230,3 +230,9 @@
     padding: 5px 2px;
   }
 }
+
+.reference-config { display: grid; min-width: 0; gap: 12px; }
+.panel > .reference-config { padding: 0 24px 22px; }
+.reference-config > .button { justify-self: start; }
+.reference-config textarea { width: 100%; resize: vertical; }
+.reference-config code { overflow-wrap: anywhere; }

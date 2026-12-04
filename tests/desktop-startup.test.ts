@@ -30,6 +30,7 @@ async function runStartup(
     widgetDefault?: boolean;
     widgetSecond?: boolean;
     widgetPage?: string;
+    activate?: boolean;
   } = {},
 ) {
   const actions: string[] = [];
@@ -37,6 +38,10 @@ async function runStartup(
   const openedOrigins: string[] = [];
   const requestOrigins: string[] = [];
   let widgetBase: string | undefined, preferredPort: string | undefined;
+  let collectorCommand: string | undefined, collectorEnv: Record<string, string> = {};
+  const mac = options.platform === "darwin";
+  const resources = mac ? "/Applications/AI Work Monitor.app/Contents/Resources" : "C:\\Product\\resources";
+  const hostPath = mac ? path.posix : path.win32;
   let monitorContents: unknown;
   let pickDirectory: ((event: { sender: unknown; trusted: boolean }) => Promise<string | null>) | undefined;
   let openLink: ((request: { url: string }) => { action: string }) | undefined;
@@ -58,8 +63,10 @@ async function runStartup(
     setAppUserModelId() {},
     setPath() {},
     requestSingleInstanceLock: () => options.ownsLock ?? true,
-    getAppPath: () => "C:\\Product\\resources\\app",
-    getPath: () => "C:\\Users\\tester\\AppData\\Roaming\\ai-work-monitor",
+    getAppPath: () => hostPath.join(resources, "app"),
+    getPath: (key: string) => mac
+      ? (key === "home" ? "/Users/tester" : "/Users/tester/Library/Application Support/ai-work-monitor")
+      : "C:\\Users\\tester\\AppData\\Roaming\\ai-work-monitor",
     getLoginItemSettings: () => ({ openAtLogin: false }),
     setLoginItemSettings() {},
     quit: () => actions.push("quit"),
@@ -157,8 +164,10 @@ async function runStartup(
         };
       if (name === "node:child_process")
         return {
-          spawn: (_exe: string, _args: string[], { env }: { env: Record<string, string> }) => {
+          spawn: (exe: string, _args: string[], { env }: { env: Record<string, string> }) => {
             actions.push("spawn");
+            collectorCommand = exe;
+            collectorEnv = env;
             preferredPort = env.AIWM_PORT;
             queueMicrotask(() => {
               if (options.fault === "spawn") {
@@ -194,14 +203,16 @@ async function runStartup(
           },
         };
       if (name === "node:fs") return mockedFs;
-      if (name === "node:path") return path.win32;
+      if (name === "node:path") return hostPath;
       if (name === "node:crypto") return crypto;
       throw new Error("Unexpected import " + name);
     },
     process: {
       platform: options.platform ?? "win32",
-      resourcesPath: "C:\\Product\\resources",
+      resourcesPath: resources,
+      execPath: mac ? "/Applications/AI Work Monitor.app/Contents/MacOS/AI Work Monitor" : "C:\\Product\\Monitor.exe",
       env: {
+        ...(mac && { PATH: "/custom/bin:/usr/bin:/bin:/usr/local/bin" }),
         LOCALAPPDATA:
           options.localAppData ?? "C:\\Users\\tester\\AppData\\Local",
         PRIVATE_ENV_DO_NOT_LOG: "PRIVATE_SECRET_DO_NOT_LOG",
@@ -209,7 +220,7 @@ async function runStartup(
         AIWM_DEFAULT_VIEW: options.widgetDefault ? "widget" : "monitor",
       },
     },
-    __dirname: "C:\\Product\\resources\\app\\desktop",
+    __dirname: hostPath.join(resources, "app", "desktop"),
     Buffer,
     URL,
     AbortSignal,
@@ -236,11 +247,27 @@ async function runStartup(
   await startup.catch(() => {});
   await Promise.resolve();
   if (options.secondInstance) app.emit("second-instance", {}, [], "", { view: options.widgetSecond ? "widget" : "monitor" });
+  if (options.activate) app.emit("activate");
   if (options.widgetPage) await openFromWidget?.(options.widgetPage);
   await pollNotifications?.();
   return { actions, openedPages, openedOrigins, requestOrigins, preferredPort, widgetBase, errors, writes, readyRegistrations,
-    monitorContents, pickDirectory, openLink, externalLinks };
+    monitorContents, pickDirectory, openLink, externalLinks, collectorCommand, collectorEnv };
 }
+
+test("packaged macOS uses its embedded Node, Finder search paths, and restores the monitor from the Dock", async () => {
+  const result = await runStartup({ platform: "darwin", activate: true });
+  assert.deepEqual(result.errors, []);
+  assert.equal(result.collectorCommand, "/Applications/AI Work Monitor.app/Contents/MacOS/AI Work Monitor");
+  assert.equal(result.collectorEnv.ELECTRON_RUN_AS_NODE, "1");
+  assert.deepEqual(result.collectorEnv.PATH.split(":"), ["/custom/bin", "/usr/bin", "/bin", "/usr/local/bin", "/Users/tester/.local/bin", "/opt/homebrew/bin"]);
+  assert.equal(result.actions.filter(a => a === "window:new").length, 1);
+  assert.ok(result.actions.includes("window:focus"));
+  const windows = await runStartup();
+  assert.equal(windows.collectorCommand, "C:\\Product\\resources\\runtime\\node.exe");
+  assert.equal(windows.collectorEnv.ELECTRON_RUN_AS_NODE, undefined);
+  const failed = await runStartup({ platform: "darwin", fault: "spawn" });
+  assert.match(failed.errors[0].message, /访达/);
+});
 
 test("Skills folder picker accepts only the trusted main window and discovery opens the directory homepage", async () => {
   const { monitorContents, pickDirectory, openLink, externalLinks } = await runStartup();

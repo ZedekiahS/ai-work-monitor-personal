@@ -26,7 +26,7 @@ const paths: Record<string, ReactNode> = {
       <path d="M5 8v12h8m6-12v4m-9-1h4m0 7h7m-3-3 3 3-3 3"/>
     </>
   ),
-  handoff: (
+  references: (
     <>
       <circle cx="5" cy="17" r="2.5" />
       <circle cx="5" cy="6" r="2.5" />

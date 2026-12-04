@@ -45,16 +45,19 @@ function recordStartupFailure(code) {
   } catch {}
 }
 function showStartupFailure() {
+  const entry = process.platform === "darwin"
+    ? "访达的「应用程序」"
+    : "Windows 开始菜单、桌面快捷方式或文件资源管理器";
   dialog.showErrorBox(
     "AI Work Monitor 未能启动",
-    "本机监控服务未能启动。请关闭本产品后，从 Windows 开始菜单、桌面快捷方式或文件资源管理器重新打开。若仍无法启动，请联系支持并保留启动日志。监控记录和 Codex 会话已保留。",
+    `本机监控服务未能启动。请关闭本产品后，从${entry}重新打开。若仍无法启动，请联系支持并保留启动日志。监控记录和 Codex 会话已保留。`,
   );
   app.quit();
 }
 // Give Windows an explicit identity instead of inheriting the launcher/Electron identity.
 if (process.platform === "win32")
   app.setAppUserModelId("local.ai.work.monitor");
-const appIcon = path.join(__dirname, "assets", "icon.ico");
+const appIcon = path.join(__dirname, "assets", process.platform === "win32" ? "icon.ico" : "icon.png");
 if (process.env.AIWM_USER_DATA_DIR)
   app.setPath("userData", path.resolve(process.env.AIWM_USER_DATA_DIR));
 else
@@ -95,9 +98,24 @@ ready
     const root = app.isPackaged
       ? app.getAppPath()
       : path.resolve(__dirname, "..");
-    const runtime = app.isPackaged
-      ? path.join(process.resourcesPath, "runtime", "node.exe")
-      : process.env.AIWM_NODE_EXE || "node";
+    const collectorEnv = { ...process.env };
+    let runtime = process.env.AIWM_NODE_EXE || "node";
+    if (process.platform === "darwin") {
+      // Apps started from Finder don't inherit a login shell's PATH.
+      const searchPath = (collectorEnv.PATH || "/usr/bin:/bin:/usr/sbin:/sbin").split(path.delimiter);
+      collectorEnv.PATH = [...new Set([
+        ...searchPath.filter(Boolean),
+        path.join(app.getPath("home"), ".local", "bin"),
+        "/opt/homebrew/bin",
+        "/usr/local/bin",
+      ])].join(path.delimiter);
+      if (app.isPackaged) {
+        runtime = process.execPath;
+        collectorEnv.ELECTRON_RUN_AS_NODE = "1";
+      }
+    } else if (app.isPackaged) {
+      runtime = path.join(process.resourcesPath, "runtime", "node.exe");
+    }
     const data = process.env.AIWM_DATA_DIR
       ? path.resolve(process.env.AIWM_DATA_DIR)
       : app.isPackaged
@@ -111,7 +129,7 @@ ready
       windowsHide: true,
       stdio: ["ignore", "ignore", "ignore", "ipc"],
       env: {
-        ...process.env,
+        ...collectorEnv,
         AIWM_DATA_DIR: data,
         AIWM_PORT: process.env.AIWM_PORT || "4318",
         AIWM_LAUNCH_TOKEN: launchToken,
@@ -206,6 +224,7 @@ ready
     });
     const port = await listening;
     clearTimeout(deadline);
+    if (quitting) return;
     if (!port || startupFailure) {
       if (!startupFailure) recordStartupFailure("COLLECTOR_READY_TIMEOUT");
       showStartupFailure();
@@ -279,9 +298,10 @@ ready
       await openMonitor();
       if (widget.state().visible) await widget.show();
     }
+    const trayIconSize = process.platform === "darwin" ? 18 : 32;
     const icon = nativeImage
       .createFromPath(path.join(__dirname, "assets", "icon.png"))
-      .resize({ width: 32, height: 32 });
+      .resize({ width: trayIconSize, height: trayIconSize });
     tray = new Tray(icon);
     tray.setToolTip("AI Work Monitor · 关闭窗口后继续本机采集");
     tray.setContextMenu(
@@ -317,11 +337,12 @@ ready
         },
       ]),
     );
-    tray.on("double-click", () =>
+    const showDefaultWindow = () =>
       (requestedView === "widget" ? widget.show() : openMonitor()).catch(() =>
         recordStartupFailure("WINDOW_OPEN_FAILED"),
-      ),
-    );
+      );
+    tray.on("double-click", showDefaultWindow);
+    if (process.platform === "darwin") app.on("activate", showDefaultWindow);
     const shown = new Set();
     setInterval(async () => {
       try {

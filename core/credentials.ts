@@ -5,21 +5,30 @@ let desktopKey: Buffer | undefined;
 export async function receiveDesktopKey() {
   if (!process.send) return;
   desktopKey = await new Promise<Buffer>((resolve, reject) => {
-    const timer = setTimeout(() => reject(Error("系统凭据存储未就绪")), 10000);
-    const receive = (v: any) => {
-      if (v?.type !== "credential-key") return;
-      const key = Buffer.from(v.key ?? "", "base64");
-      if (key.length !== 32) {
-        clearTimeout(timer);
-        reject(Error("系统凭据存储不可用"));
-        return;
-      }
+    const disconnected = () => fail("桌面端连接已关闭");
+    // macOS Keychain can ask the user to unlock or allow access on first launch.
+    const timer = process.platform === "darwin" ? undefined :
+      setTimeout(() => fail("系统凭据存储未就绪"), 10000);
+    function cleanup() {
       clearTimeout(timer);
       process.off("message", receive);
+      process.off("disconnect", disconnected);
+    }
+    function fail(reason: string) {
+      cleanup();
+      reject(Error(reason));
+    }
+    const receive = (v: any) => {
+      if (v?.type === "shutdown") return fail("已取消解锁系统凭据");
+      if (v?.type !== "credential-key") return;
+      const key = Buffer.from(typeof v.key === "string" ? v.key : "", "base64");
+      if (key.length !== 32) return fail("系统凭据存储不可用");
+      cleanup();
       resolve(key);
     };
+    process.once("disconnect", disconnected);
     process.on("message", receive);
-    process.send!({ type: "credential-key-request" });
+    process.send!({ type: "credential-key-request" }, error => { if (error) disconnected(); });
   });
 }
 export const protectedSettings = new Set([

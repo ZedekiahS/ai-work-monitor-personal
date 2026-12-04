@@ -5,7 +5,7 @@ import path from "node:path";
 import os from "node:os";
 import net from "node:net";
 import http from "node:http";
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
@@ -247,40 +247,20 @@ test(
         const saved = clean.data.bundle.items[0].files.find((f: { path: string }) => f.path === "settings.json");
         assert.equal(Buffer.from(saved.data, "base64").toString("utf8"), template);
       });
-      await t.test("协作台从提交和暂存区生成审查包，只导出勾选文件的 Git 快照", async () => {
-        const folder = fs.mkdtempSync(path.join(dir, "handoff-project-"));
-        const git = (...args: string[]) => execFileSync("git", ["-C", folder, ...args], {
-          encoding: "utf8", windowsHide: true, env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: path.join(dir, "fixture.gitconfig") },
-        }).trim();
-        git("init", "--quiet");
-        const selected = "review me.txt", other = "unselected.txt";
-        fs.writeFileSync(path.join(folder, selected), "committed-review-marker\n");
-        fs.writeFileSync(path.join(folder, other), "unselected-content-marker\n");
-        git("add", "--", selected, other);
-        git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--quiet", "-m", "fixture revision");
-        const head = git("rev-parse", "HEAD");
-        fs.writeFileSync(path.join(folder, selected), "staged-review-marker\n");
-        git("add", "--", selected);
-        fs.writeFileSync(path.join(folder, selected), "unstaged-review-marker\n");
-
-        const inspect = await request("/api/handoff/inspect", "POST", { folder });
-        assert.equal(inspect.status, 200, JSON.stringify(inspect.data));
-        assert.equal(inspect.data.revision, head);
-        assert.deepEqual(inspect.data.files.map((f: { path: string }) => f.path).sort(), [selected, other]);
-        const task = { folder, paths: [selected], title: "Review the totals", focus: "Check the historical zeros", tests: "Ran the fixture tests locally" };
-        const preview = (revision: string) => request("/api/handoff/preview", "POST", { ...task, revision });
-        const committed = await preview(head);
-        assert.equal(committed.status, 200, JSON.stringify(committed.data));
-        assert.match(committed.data.filename, /\.md$/);
-        for (const included of [task.title, task.focus, task.tests, selected, "+committed-review-marker"])
-          assert.ok(committed.data.markdown.includes(included), included);
-        for (const excluded of [other, "unselected-content-marker", "staged-review-marker", "unstaged-review-marker"])
-          assert.ok(!committed.data.markdown.includes(excluded), excluded);
-
-        const staged = await preview("staged");
-        assert.equal(staged.status, 200, JSON.stringify(staged.data));
-        assert.match(staged.data.markdown, /\+staged-review-marker/);
-        assert.doesNotMatch(staged.data.markdown, /unstaged-review-marker|unselected-content-marker/);
+      await t.test("只读会话引用可为普通项目目录生成配置，协作台接口已移除", async () => {
+        const folder = fs.mkdtempSync(path.join(dir, "references-"));
+        const cfg = await request("/api/session-references/config", "POST", { folder });
+        assert.equal(cfg.status, 200, JSON.stringify(cfg.data));
+        const service = JSON.parse(cfg.data.claude).mcpServers.aiwm_sessions;
+        assert.equal(service.type, "stdio");
+        assert.deepEqual(service.args.slice(1, 4), ["--project", fs.realpathSync.native(folder), "--database"]);
+        assert.equal(path.basename(service.args[4]), "monitor.sqlite");
+        assert.ok(fs.existsSync(service.args[0]));
+        assert.ok(cfg.data.codex.includes(JSON.stringify(service.args)));
+        assert.equal(fs.existsSync(path.join(folder, ".mcp.json")), false);
+        for (const endpoint of ["/api/handoff/inspect", "/api/handoff/preview"]) {
+          assert.equal((await request(endpoint, "POST", { folder })).status, 404);
+        }
       });
       await t.test("缓存读取占比的可核对输入在每日明细和用量报表中一致", async () => {
         for (const [url, field] of [["/api/usage", "days"], ["/api/usage/report", "rows"]]) {
@@ -301,8 +281,10 @@ test(
         const scan = () => request("/api/skills/scan", "POST", { folder });
         const initial = await scan();
         assert.equal(initial.status, 200, JSON.stringify(initial.data));
+        const physicalProject = fs.realpathSync.native(folder);
+        assert.equal(initial.data.folder, physicalProject);
         const root = initial.data.roots.find((r: any) => r.importable && r.agents.includes("claude-code") &&
-          r.path === path.join(folder, ".claude", "skills"))?.path;
+          r.path === path.join(physicalProject, ".claude", "skills"))?.path;
         assert.ok(root, "Claude Code project skills target");
         const rejected = await request("/api/skills/import/preview", "POST", { folder, sourceFolder, root: dir });
         assert.equal(rejected.status, 400);
@@ -378,6 +360,11 @@ test(
       const second = path.join(dir, "empty-source");
       fs.mkdirSync(second);
       const other = await request("/api/sources", "POST", { path: second, label: "Empty" });
+      const secondAlias = path.join(dir, "alias-to-empty-source");
+      fs.symlinkSync(second, secondAlias, "junction");
+      const duplicate = await request("/api/sources", "POST", { path: secondAlias });
+      assert.equal(duplicate.status, 400);
+      assert.match(duplicate.data.error, /此数据目录已存在/);
       const empty = await check(other.data.id);
       assert.equal(empty.data.sourceId, other.data.id);
       assert.equal(empty.data.latest, null);

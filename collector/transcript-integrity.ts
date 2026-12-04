@@ -1,6 +1,9 @@
 import fs from "node:fs";
+import path from "node:path";
+import type { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
 import { hash } from "../core/model.js";
+import { claudeTranscript } from "./platforms.js";
 
 export function transcriptSignature(fd: number, size: number) {
   const head = Buffer.alloc(Math.min(128, size));
@@ -27,6 +30,27 @@ export interface TranscriptCursor {
   offset: number;
   signature: string;
   digest: string | null;
+}
+
+export function indexedClaudeTranscript(db: DatabaseSync, source: { id: string; path: string },
+  sessionId: string, scope?: { projectId: string; deviceId: string; sameProject: (folder: string) => boolean }) {
+  const rows = db.prepare(`
+    SELECT path,offset,signature,json_extract(context,'$.transcriptDigest') digest,
+      json_extract(context,'$.projectId') projectId,json_extract(context,'$.projectPath') folder,
+      json_extract(context,'$.deviceId') deviceId
+    FROM cursors WHERE json_extract(context,'$.sessionId')=? AND json_extract(context,'$.sourceId')=?
+      AND json_extract(context,'$.platform')='claude-code' ORDER BY offset DESC,path
+  `).all(sessionId, source.id) as unknown as (TranscriptCursor & { projectId: string; folder: string; deviceId: string })[];
+  for (const cursor of rows) {
+    if (scope && (scope.deviceId !== cursor.deviceId || scope.projectId !== cursor.projectId || !scope.sameProject(cursor.folder))) continue;
+    const relative = path.relative(path.resolve(source.path, "projects"), path.resolve(cursor.path));
+    if (relative.startsWith(".." + path.sep) || path.isAbsolute(relative)) continue;
+    const parsed = claudeTranscript(relative);
+    if (!parsed || sessionId !== "claude-code:" + parsed.session + (parsed.agent ? ":agent:" + parsed.agent : "")) continue;
+    const text = readIndexedTranscript(cursor);
+    if (text !== null) return text;
+  }
+  return null;
 }
 
 export function readIndexedTranscript(cursor: TranscriptCursor): string | null {

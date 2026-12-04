@@ -142,6 +142,17 @@ test("overlap, unmanaged target directories, and oversize packages are rejected 
   assert.equal(fs.readFileSync(path.join(destination, "documents.txt"), "utf8"), "unrelated");
 });
 
+test("macOS temp aliases cannot disguise overlapping source and target packages", { skip: process.platform !== "darwin" }, t => {
+  const base = fs.mkdtempSync("/tmp/aiwm-alias-skill-");
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const source = path.join(base, "demo");
+  fs.mkdirSync(source);
+  fs.writeFileSync(path.join(source, "SKILL.md"), "# demo");
+  const physicalSource = fs.realpathSync.native(source);
+  assert.throws(() => new SkillImporter().preview(source, path.join(physicalSource, "nested")), /重叠/);
+  assert.throws(() => new SkillImporter().preview(physicalSource, path.join(source, "nested")), /重叠/);
+});
+
 test("a failed publish restores the previous complete package and removes staging files", t => {
   const { source, root, destination, importer } = setup(t);
   fs.mkdirSync(destination, { recursive: true });

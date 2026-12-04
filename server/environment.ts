@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import fs from "node:fs";
 import { open, opendir } from "node:fs/promises";
 import path from "node:path";
 import { historyDirectories, isTranscript, type Platform } from "../collector/platforms.js";
@@ -6,6 +7,29 @@ import { resolveCliCommand as cliCommand } from "../collector/codex-command.js";
 export { cliCommand };
 
 type DirectoryState = "readable" | "missing" | "unreadable";
+
+export function newSourcePath(value: unknown, configured: readonly { path: string }[]) {
+  if (typeof value !== "string" || !path.isAbsolute(value)) throw Error("需要可读的绝对数据目录");
+  const folder = path.resolve(value);
+  const target = fs.statSync(folder, { bigint: true, throwIfNoEntry: false });
+  if (!target?.isDirectory()) throw Error("需要可读的绝对数据目录");
+  const duplicate = configured.some(source => {
+    if (folder === path.resolve(source.path)) return true;
+    try {
+      const existing = fs.statSync(source.path, { bigint: true, throwIfNoEntry: false });
+      if (!existing?.isDirectory()) return false;
+      if (existing.ino !== 0n && target.ino !== 0n)
+        return existing.dev === target.dev && existing.ino === target.ino;
+      return fs.realpathSync.native(source.path) === fs.realpathSync.native(folder);
+    } catch (error) {
+      // An old source can be inaccessible after its volume is unmounted or permissions change.
+      if (["EACCES", "EPERM", "ENOTDIR", "ENOENT", "ELOOP", "ESTALE", "ENODEV"].includes((error as NodeJS.ErrnoException).code ?? "")) return false;
+      throw error;
+    }
+  });
+  if (duplicate) throw Error("此数据目录已存在");
+  return folder;
+}
 
 async function directoryState(directory: string): Promise<DirectoryState> {
   try {

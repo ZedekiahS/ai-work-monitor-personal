@@ -26,19 +26,22 @@ import { hookPreview, migrateHookSwitch } from "../collector/hooks.js";
 import { readDatabaseHistory } from "../collector/database-history.js";
 import { execFile } from "node:child_process";
 import { HistoryRecovery } from "./history-recovery.js";
-import { cliPresence, inspectSourceDirectories, runCodexDoctor } from "./environment.js";
+import { cliPresence, inspectSourceDirectories, newSourcePath, runCodexDoctor } from "./environment.js";
 import { checkInstructions } from "./instructions-check.js";
 import { instructionProfiles } from "../core/instruction-profiles.js";
 import { InstructionConflict, ProjectInstructions } from "./project-instructions.js";
 import { SkillError, SkillInventory } from "./skill-inventory.js";
 import { SkillImporter, SkillImportConflict } from "./skill-import.js";
 import { verifyCodexSkills } from "./skill-verification.js";
-import { inspectHandoff, readHandoffDiff } from "./review-handoff.js";
-import { formatReviewPackage } from "./review-package.js";
+import { sessionReferenceConfig } from "./session-reference-config.js";
 import { migrationLimits, type MigrationBundle } from "../core/environment-migration.js";
 import { MigrationInventory } from "./migration-inventory.js";
 import { MigrationRestore, MigrationConflict } from "./migration-restore.js";
 import { scanMigrationMcp, selectMcp, validateMcp, compareMcp } from "./migration-mcp.js";
+// The macOS package runs this server with Electron's Node runtime. Keep that
+// setting local to our own Node processes; an external desktop app may use Electron too.
+const bundledElectronNode = process.platform === "darwin" && !!process.versions.electron;
+if (bundledElectronNode) delete process.env.ELECTRON_RUN_AS_NODE;
 const root = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   import.meta.url.includes("/dist/") ? "../.." : "..",
@@ -179,7 +182,7 @@ function runDiagnostics() {
     [...args, "--out", path.join(dataDir, "diagnostics.json")],
     {
       cwd: root,
-      env: { ...process.env, AIWM_DATA_DIR: dataDir },
+      env: { ...process.env, ...(bundledElectronNode && { ELECTRON_RUN_AS_NODE: "1" }), AIWM_DATA_DIR: dataDir },
       windowsHide: true,
       timeout: 90000,
       maxBuffer: 1024 * 1024,
@@ -516,7 +519,7 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       if (p === "/api/sources") {
-        json(res, 200, { sources: collectionSources(), scan: collector.scan });
+        json(res, 200, { sources: collectionSources(), scan: collector.scan, hostPlatform: process.platform });
         return;
       }
       if (p === "/api/accounts") {
@@ -694,13 +697,8 @@ const server = http.createServer(async (req, res) => {
         json(res, 200, migrationRestore.apply(v?.token, v?.ids, v?.overwrite));
         return;
       }
-      if (p === "/api/handoff/inspect") {
-        json(res, 200, await inspectHandoff(v?.folder, v?.revision));
-        return;
-      }
-      if (p === "/api/handoff/preview") {
-        const changes = await readHandoffDiff(v?.folder, v?.revision, v?.paths);
-        json(res, 200, formatReviewPackage(changes, v));
+      if (p === "/api/session-references/config") {
+        json(res, 200, sessionReferenceConfig(v?.folder, root, store.file));
         return;
       }
       if (p === "/api/skills/scan") {
@@ -998,30 +996,16 @@ const server = http.createServer(async (req, res) => {
       }
       if (p === "/api/sources") {
         const claude = v.kind === "claude-code";
-        const sourcePath = claude && (v.path === "" || v.path === undefined)
-          ? process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude")
-          : v.path;
-        if (
-          typeof sourcePath !== "string" ||
-          !path.isAbsolute(sourcePath) ||
-          !fs.statSync(sourcePath, { throwIfNoEntry: false })?.isDirectory()
-        )
-          throw Error("需要可读的绝对数据目录");
         const configs = collector.configs();
-        if (
-          configs.some(
-            (c) =>
-              path.resolve(c.path).toLowerCase() ===
-              path.resolve(sourcePath).toLowerCase(),
-          )
-        )
-          throw Error("此数据目录已存在");
+        const sourcePath = newSourcePath(claude && (v.path === "" || v.path === undefined)
+          ? process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude")
+          : v.path, configs);
         const id = randomUUID();
         store.setSetting("sourceConfigs", [
           ...configs,
           {
             id,
-            path: path.resolve(sourcePath),
+            path: sourcePath,
             label: String(v.label || (claude ? "本机 Claude Code" : "额外来源")).slice(0, 80),
             kind: String(v.kind || "manual"),
             environmentId: randomUUID(),

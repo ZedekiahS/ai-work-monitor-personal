@@ -4,7 +4,7 @@ import os from "node:os";
 import { randomUUID } from "node:crypto";
 import { setImmediate as yieldNow } from "node:timers/promises";
 import { Store } from "../core/store.js";
-import { extendTranscriptDigest, readIndexedTranscript, transcriptSignature, type TranscriptCursor } from "./transcript-integrity.js";
+import { extendTranscriptDigest, indexedClaudeTranscript, transcriptSignature } from "./transcript-integrity.js";
 import { ParserContext, Scan, Source } from "../core/model.js";
 import { parseLine } from "./codex.js";
 import { claudeParsingVersion, parseClaudeLine } from "./claude.js";
@@ -205,19 +205,7 @@ export class Collector {
   }
   indexedClaudeTranscript(sessionId: string, sourceId: string) {
     const source = this.configs().find((c) => c.id === sourceId && platformOf(c.kind) === "claude-code");
-    if (!source) return null;
-    const cursors = this.store.db.prepare(
-      `SELECT path,offset,signature,json_extract(context,'$.transcriptDigest') AS digest FROM cursors
-       WHERE json_extract(context,'$.sessionId')=? AND json_extract(context,'$.sourceId')=?
-       AND json_extract(context,'$.platform')='claude-code' ORDER BY offset DESC,path`,
-    ).all(sessionId, sourceId) as unknown as TranscriptCursor[];
-    for (const cursor of cursors) {
-      const relative = path.relative(path.resolve(source.path, "projects"), path.resolve(cursor.path));
-      if (!claudeTranscript(relative) || relative.startsWith(".." + path.sep) || path.isAbsolute(relative)) continue;
-      const text = readIndexedTranscript(cursor);
-      if (text !== null) return text;
-    }
-    return null;
+    return source ? indexedClaudeTranscript(this.store.db, source, sessionId) : null;
   }
   async ingestFile(
     file: string,

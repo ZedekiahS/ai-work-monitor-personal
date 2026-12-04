@@ -45,7 +45,7 @@ const time = (iso: string) => {
     : "时间未知";
 };
 // Instruction and environment blocks the tools inject into the first message.
-const injected = (text: string) =>
+export const injected = (text: string) =>
   /^\s*(?:#\s*AGENTS\.md instructions|<environment_context>|<user_instructions>|<INSTRUCTIONS>|<system-reminder>|<command-|<local-command-)/i.test(
     text,
   );
@@ -65,9 +65,12 @@ type Item =
  * program indexes without storing the text. For an export the transcript is
  * read again and turned into the same event shapes the renderer uses.
  */
-export function claudeTranscriptEvents(jsonl: string, sessionId: string): Event[] {
+export function claudeTranscriptEvents(jsonl: string, sessionId: string, visibleProject?: (folder: string) => boolean): Event[] {
   const [, session, , agent = null] = sessionId.split(":");
   const out: Event[] = [];
+  // Some transcript rows omit cwd. Carry the most recent explicit directory
+  // for this session so a switch to another project also covers those rows.
+  let inProject = !visibleProject;
   const push = (row: any, kind: string, data: Record<string, unknown>) =>
     out.push({
       id: `${row.uuid}:${out.length}`,
@@ -83,11 +86,11 @@ export function claudeTranscriptEvents(jsonl: string, sessionId: string): Event[
     } catch {
       continue;
     }
+    if (row?.sessionId !== session || (row.agentId ?? null) !== agent) continue;
+    if (visibleProject && typeof row.cwd === "string") inProject = visibleProject(row.cwd);
     if (
-      row?.sessionId !== session ||
-      (row.agentId ?? null) !== agent ||
       !["user", "assistant"].includes(row.type) ||
-      row.isMeta ||
+      row.isMeta || (visibleProject && (!inProject || row.isCompactSummary || row.isVisibleInTranscriptOnly || row.isApiErrorMessage)) ||
       !Number.isFinite(Date.parse(row.timestamp))
     )
       continue;
