@@ -34,6 +34,10 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          # electron-builder names it "AI Work Monitor Setup <version>.exe"; publish it with dots as before.
+          $built = @(Get-ChildItem release -Filter 'AI Work Monitor Setup *.exe' | Where-Object Name -notmatch 'uninstaller')
+          if ($built.Count -ne 1) { throw "Expected one installer, found $($built.Count)" }
+          Copy-Item $built[0].FullName (Join-Path release ($built[0].Name -replace ' ', '.'))
           $setup = @(Get-ChildItem release -Filter 'AI.Work.Monitor.Setup.*.exe')
           if ($setup.Count -ne 1) { throw "Expected one installer, found $($setup.Count)" }
           $install = Join-Path $env:RUNNER_TEMP 'aiwm-install'
