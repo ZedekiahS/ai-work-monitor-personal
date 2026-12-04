@@ -205,3 +205,25 @@ test("global instructions are editable only after an explicit unlock, keep their
   await service.save(folder, claudeFile, null, "created", { unlockGlobal: true });
   assert.equal(fs.readFileSync(claudeFile, "utf8"), "created");
 });
+
+test("a global config folder reached through a linked parent can be unlocked, but a linked global file stays read-only", async t => {
+  const { folder, service, home, files } = fixture(t);
+  const real = path.join(home, "dotfiles-codex");
+  fs.mkdirSync(real);
+  fs.symlinkSync(real, path.join(home, ".codex"), "junction");
+  const codexFile = path.join(home, ".codex", "AGENTS.md");
+  fs.writeFileSync(path.join(real, "AGENTS.md"), "linked folder");
+  const global = (await files()).find(f => f.path === codexFile)!;
+  assert.equal(global.unlockable, true);
+  await service.save(folder, codexFile, global.revision, "edited", { unlockGlobal: true });
+  assert.equal(fs.readFileSync(path.join(real, "AGENTS.md"), "utf8"), "edited");
+  assert.equal(fs.lstatSync(path.join(home, ".codex")).isSymbolicLink(), true);
+
+  const claude = path.join(home, ".claude");
+  fs.mkdirSync(claude);
+  fs.writeFileSync(path.join(real, "CLAUDE.md"), "source");
+  fs.symlinkSync(path.join(real, "CLAUDE.md"), path.join(claude, "CLAUDE.md"));
+  const linked = (await files()).find(f => f.path === path.join(claude, "CLAUDE.md"))!;
+  assert.equal(linked.unlockable, false);
+  await assert.rejects(service.save(folder, linked.path, linked.revision, "x", { unlockGlobal: true }), /链接/);
+});

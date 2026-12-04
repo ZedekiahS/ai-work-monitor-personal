@@ -173,12 +173,16 @@ export class ProjectInstructions {
     const raw = exists ? readBytes(real) : null;
     const text = raw ? decode(raw.bytes) : "";
     const readOnly = raw && !(raw.info.mode & 0o222);
-    const plain = !linked && !(raw && raw.info.nlink > 1) && !readOnly;
+    // A global config folder reached through a linked parent (for example
+    // macOS /var -> /private/var, or a dotfiles link) is still the file the
+    // agent reads; only a linked file itself stays read-only.
+    const fileLinked = global ? !!fs.lstatSync(wanted, { throwIfNoEntry: false })?.isSymbolicLink() : linked;
+    const plain = !fileLinked && !(raw && raw.info.nlink > 1) && !readOnly;
     // A missing global file may be created only inside an existing config
     // directory, so unlocking never creates ~/.codex or ~/.claude itself.
     const unlockable = global && plain && (!!raw || !!fs.statSync(path.dirname(real), { throwIfNoEntry: false })?.isDirectory());
     const writable = global ? unlocked && unlockable : !isGlobal && plain;
-    const issue = linked || (raw && raw.info.nlink > 1) ? "链接文件只读，请编辑规则的源文件。" :
+    const issue = fileLinked || (raw && raw.info.nlink > 1) ? "链接文件只读，请编辑规则的源文件。" :
       isGlobal && !global ? "这是全局指令，请在全局指令中解锁后编辑。" : readOnly ? "此文件的权限为只读。" : undefined;
     const refs = !global && /(?:^|\/)CLAUDE(?:\.local)?\.md$/.test(entry.path)
       ? importPaths(text).map(rel => path.resolve(path.dirname(wanted), rel)) : [];
