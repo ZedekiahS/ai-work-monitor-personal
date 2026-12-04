@@ -47,14 +47,16 @@ jobs:
           test "${#dmg[@]}" = 1
           hdiutil verify "${dmg[0]}"
           mount="$RUNNER_TEMP/aiwm-volume"
-          # Install where users do: outside Applications the app asks to be moved first.
-          install=/Applications
-          mkdir -p "$mount"
+          # Install into an Applications folder as users do: elsewhere the app asks to be moved first.
+          # ~/Applications counts too, and avoids the system App Management protection on /Applications.
+          install="$HOME/Applications"
+          mkdir -p "$mount" "$install"
           rm -rf "$install/AI Work Monitor.app"
           hdiutil attach -readonly -nobrowse -mountpoint "$mount" "${dmg[0]}"
           ditto "$mount/AI Work Monitor.app" "$install/AI Work Monitor.app"
           hdiutil detach "$mount"
           app="$install/AI Work Monitor.app"
+          du -sh "$app"; ls "$app/Contents" "$app/Contents/_CodeSignature" || true
           codesign --verify --deep --strict "$app"
           test -s "$app/Contents/Resources/LICENSE.electron.txt"
           test -s "$app/Contents/Resources/LICENSES.chromium.html"
