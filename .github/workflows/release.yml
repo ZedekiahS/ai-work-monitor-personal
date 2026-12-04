@@ -1,0 +1,58 @@
+name: Publish release
+# Run by hand from the Actions tab on main. Builds and checks all three installers,
+# then publishes v<package.json version> with docs/releases/v<version>.md as its notes.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    uses: ./.github/workflows/macos-package.yml
+  windows:
+    uses: ./.github/workflows/windows-package.yml
+  publish:
+    needs: [macos, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check the version, tag and notes
+        id: meta
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          version=$(node -p 'require("./package.json").version')
+          notes="docs/releases/v$version.md"
+          test -s "$notes"
+          if gh release view "v$version" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "v$version is already published" >&2; exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "notes=$notes" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: AI-Work-Monitor-*
+          path: assets
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          NOTES: ${{ steps.meta.outputs.notes }}
+        run: |
+          set -euo pipefail
+          cd assets
+          ls -la
+          files=("AI.Work.Monitor.Setup.$VERSION.exe" "AI.Work.Monitor-$VERSION-mac-arm64.dmg" "AI.Work.Monitor-$VERSION-mac-x64.dmg")
+          for f in "${files[@]}"; do test -s "$f"; done
+          sha256sum "${files[@]}" > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          gh release create "v$VERSION" "${files[@]}" SHA256SUMS.txt -R "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "AI Work Monitor v$VERSION" --notes-file "../$NOTES" --latest
