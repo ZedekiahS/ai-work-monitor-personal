@@ -2,9 +2,9 @@
 
 从「我的工具」打开 **AI Monitor** 可以查看 Codex 和 Claude Code 的会话与项目 Token 用量，以及 Codex 的任务状态和剩余额度。如果刚完成的会话没有出现，可以切到 **环境检查**，确认 Monitor 能否读到对应的会话日志。还可以在工具箱里管理项目指令与 Skills、引用当前项目的历史会话，或将工作环境迁移到新电脑。
 
-**获取 Windows 版**　下载 `v0.2.0-candidate.9` 预发布版，安装 AI Work Monitor 后从「我的工具」打开监控台或环境检查。只需要桌面浮窗时，可选择同版 AI Usage Window 安装包。[下载 Windows 安装包](https://github.com/ZedekiahS/ai-work-monitor-personal/releases/tag/v0.2.0-candidate.9) · [从源码启动](#从源码启动)
+**下载 v0.2.0 正式版**　[Windows x64 安装包](https://github.com/ZedekiahS/ai-work-monitor-personal/releases/download/v0.2.0/AI.Work.Monitor.Setup.0.2.0.exe) · [Mac 安装包（Apple 芯片）](https://github.com/ZedekiahS/ai-work-monitor-personal/releases/download/v0.2.0/AI.Work.Monitor-0.2.0-mac-arm64.dmg) · [Mac 安装包（Intel）](https://github.com/ZedekiahS/ai-work-monitor-personal/releases/download/v0.2.0/AI.Work.Monitor-0.2.0-mac-x64.dmg) · [发行说明和 SHA-256 校验值](https://github.com/ZedekiahS/ai-work-monitor-personal/releases/tag/v0.2.0)
 
-**macOS 安装**　在“关于本机”中查看芯片。Apple 芯片选择文件名带 `mac-arm64.dmg` 的安装包，Intel 处理器选择 `mac-x64.dmg`。打开磁盘映像，把 **AI Work Monitor** 拖入“应用程序”后再启动。本分支的测试包使用临时签名，未经 Apple 公证，首次打开时系统可能要求手动确认。[Apple 的应用打开说明](https://support.apple.com/zh-cn/102445)
+**安装**　Windows 用户运行安装程序，然后从开始菜单打开 **AI Work Monitor**。Mac 用户可在“关于本机”查看芯片，下载对应的磁盘映像，把 **AI Work Monitor** 拖入“应用程序”后再启动。两个 Mac 安装包均使用临时签名，未经 Apple 公证，首次打开时系统可能要求手动确认。[Apple 的应用打开说明](https://support.apple.com/zh-cn/102445) · [从源码启动](#从源码启动)
 
 ## 工具怎么用
 
