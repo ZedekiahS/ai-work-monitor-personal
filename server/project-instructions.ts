@@ -13,11 +13,15 @@ export type InstructionFile = {
   text: string;
   revision: string | null;
   writable: boolean;
+  /** A global file that can be edited after the user explicitly unlocks it. */
+  unlockable?: boolean;
   issue?: string;
   backups: Backup[];
   references: string[];
 };
 export type InstructionProject = { folder: string; files: InstructionFile[] };
+
+export type WriteOptions = { unlockGlobal?: boolean };
 
 export class InstructionConflict extends Error {
   constructor() { super("文件已被修改，请重新读取后核对差异。"); }
@@ -125,16 +129,17 @@ export class ProjectInstructions {
     this.entries = registry(home, env);
   }
 
-  private backupDir(folder: string, rel: string) {
+  // Global files keep one history whichever project they were edited from.
+  private backupDir(folder: string, rel: string, global = false) {
     const base = location(path.resolve(this.dataDir)).real;
-    const history = path.join(base, "instruction-backups", digest(JSON.stringify([folder, rel])));
+    const history = path.join(base, "instruction-backups", digest(JSON.stringify(global ? ["global", rel] : [folder, rel])));
     if (location(history).linked) throw Error("备份目录是链接，请检查本机备份位置。");
     return history;
   }
 
-  private backups(folder: string, rel: string): Backup[] {
+  private backups(folder: string, rel: string, global = false): Backup[] {
     try {
-      return fs.readdirSync(this.backupDir(folder, rel)).filter(id => backupId.test(id)).sort().reverse()
+      return fs.readdirSync(this.backupDir(folder, rel, global)).filter(id => backupId.test(id)).sort().reverse()
         .map(id => ({ id, createdAt: new Date(Number(id.slice(0, 13))).toISOString() }));
     } catch (error) { if (missing(error)) return []; throw error; }
   }
@@ -155,7 +160,7 @@ export class ProjectInstructions {
     return targets;
   }
 
-  private inspect(folder: string, entry: Registered, project: Map<string, Registered>, protectedFiles = this.globalTargets()) {
+  private inspect(folder: string, entry: Registered, project: Map<string, Registered>, protectedFiles = this.globalTargets(), unlocked = false) {
     const global = entry.scope === "global";
     const wanted = global ? entry.path : path.join(folder, entry.path);
     const { real, linked } = location(wanted);
@@ -168,14 +173,23 @@ export class ProjectInstructions {
     const raw = exists ? readBytes(real) : null;
     const text = raw ? decode(raw.bytes) : "";
     const readOnly = raw && !(raw.info.mode & 0o222);
-    const writable = !isGlobal && !linked && !(raw && raw.info.nlink > 1) && !readOnly;
-    const issue = linked || (raw && raw.info.nlink > 1) ? "链接文件只读，请编辑规则的源文件。" :
-      isGlobal && !global ? "这是全局指令，只读。" : readOnly ? "此文件的权限为只读。" : undefined;
+    // A global config folder reached through a linked parent (for example
+    // macOS /var -> /private/var, or a dotfiles link) is still the file the
+    // agent reads; only a linked file itself stays read-only.
+    const fileLinked = global ? !!fs.lstatSync(wanted, { throwIfNoEntry: false })?.isSymbolicLink() : linked;
+    const plain = !fileLinked && !(raw && raw.info.nlink > 1) && !readOnly;
+    // A missing global file may be created only inside an existing config
+    // directory, so unlocking never creates ~/.codex or ~/.claude itself.
+    const unlockable = global && plain && (!!raw || !!fs.statSync(path.dirname(real), { throwIfNoEntry: false })?.isDirectory());
+    const writable = global ? unlocked && unlockable : !isGlobal && plain;
+    const issue = fileLinked || (raw && raw.info.nlink > 1) ? "链接文件只读，请编辑规则的源文件。" :
+      isGlobal && !global ? "这是全局指令，请在全局指令中解锁后编辑。" : readOnly ? "此文件的权限为只读。" : undefined;
     const refs = !global && /(?:^|\/)CLAUDE(?:\.local)?\.md$/.test(entry.path)
       ? importPaths(text).map(rel => path.resolve(path.dirname(wanted), rel)) : [];
     const file: InstructionFile = {
       ...entry, text, revision: raw ? digest(raw.bytes) : null, writable, issue,
-      backups: global ? [] : this.backups(folder, entry.path),
+      ...(global && { unlockable }),
+      backups: this.backups(folder, entry.path, global),
       references: [...project.keys()].filter(rel => refs.some(ref => sameSpelling(ref, path.join(folder, rel)))),
     };
     return { file, real, raw };
@@ -196,7 +210,7 @@ export class ProjectInstructions {
     return { folder: root, files };
   }
 
-  async save(folder: string, rel: string, revision: string | null, text: string) {
+  async save(folder: string, rel: string, revision: string | null, text: string, options: WriteOptions = {}) {
     if (typeof text !== "string" || text.includes("\0") || Buffer.byteLength(text) > limit)
       throw Error("请提供 1 MB 以内的 UTF-8 指令文本。");
     return this.replace(folder, rel, revision, current => {
@@ -205,41 +219,48 @@ export class ProjectInstructions {
       if (old.includes("\r\n") && !/(?<!\r)\n/.test(old)) text = text.replace(/\r?\n/g, "\r\n");
       if (current?.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf]))) text = "\ufeff" + text;
       return Buffer.from(text);
-    });
+    }, options);
   }
 
-  async restore(folder: string, rel: string, revision: string | null, id: string) {
+  async restore(folder: string, rel: string, revision: string | null, id: string, options: WriteOptions = {}) {
     if (typeof id !== "string" || !backupId.test(id)) throw Error("请选择该文件的备份。");
-    return this.replace(folder, rel, revision, (_current, root) => {
-      const file = path.join(this.backupDir(root, rel), id);
+    return this.replace(folder, rel, revision, (_current, root, global) => {
+      const file = path.join(this.backupDir(root, rel, global), id);
       if (!fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) throw Error("未找到该文件的备份。");
       const { bytes } = readBytes(file);
       decode(bytes);
       return bytes;
-    });
+    }, options);
   }
 
   // The bounded commit is synchronous so two requests carrying the same
   // revision cannot both commit in this server. Re-read immediately before
   // replacement to detect intervening edits by other applications as well.
   private replace(folder: string, rel: string, revision: string | null,
-    content: (current: Buffer | null, root: string) => Buffer): InstructionFile {
+    content: (current: Buffer | null, root: string, global: boolean) => Buffer, options: WriteOptions): InstructionFile {
     const root = projectFolder(folder);
     if (!this.opened.has(root)) throw Error("请先打开所选项目。");
     const project = fileEntries(this.entries.project, root);
-    const entry = project.get(rel);
+    // Global paths are only addressable with an explicit unlock, so a project
+    // request can never reach a file outside the project by accident.
+    const unlocked = options.unlockGlobal === true;
+    const global = unlocked ? fileEntries(this.entries.global, root).get(rel) : undefined;
+    const entry = global ?? (unlocked ? undefined : project.get(rel));
     if (!entry) {
       if (revision && this.entries.project.has(rel)) throw new InstructionConflict();
-      throw Error("请选择已登记的项目指令文件。");
+      throw Error(unlocked ? "请选择已登记的全局指令文件。" : "请选择已登记的项目指令文件。");
     }
-    const state = this.inspect(root, entry, project);
-    if (!state.file.writable) throw Error(state.file.issue ?? "该文件只读。");
+    const isGlobal = !!global;
+    const protectedFiles = this.globalTargets();
+    const state = this.inspect(root, entry, project, protectedFiles, isGlobal);
+    if (!state.file.writable) throw Error(state.file.issue
+      ?? (isGlobal && !state.raw ? "全局配置文件夹不存在，请先运行一次对应的 Agent。" : "该文件只读。"));
     if (state.file.revision !== revision) throw new InstructionConflict();
-    const next = content(state.raw?.bytes ?? null, root);
+    const next = content(state.raw?.bytes ?? null, root, isGlobal);
     if (next.length > limit) throw Error("文件编码后超过 1 MB。");
     if (state.raw?.bytes.equals(next)) return state.file;
     const dir = path.dirname(state.real);
-    fs.mkdirSync(dir, { recursive: true });
+    if (!isGlobal) fs.mkdirSync(dir, { recursive: true });
     const temp = path.join(dir, ".instructions-" + randomUUID() + ".tmp");
     let backup: string | undefined;
     let committed = false;
@@ -247,12 +268,12 @@ export class ProjectInstructions {
       fs.writeFileSync(temp, next, { flag: "wx", mode: state.raw ? state.raw.info.mode & 0o777 : 0o600, flush: true });
       if (state.raw && process.platform !== "win32") fs.chmodSync(temp, state.raw.info.mode & 0o777);
       if (state.raw) {
-        const history = this.backupDir(root, rel);
+        const history = this.backupDir(root, rel, isGlobal);
         fs.mkdirSync(history, { recursive: true, mode: 0o700 });
         backup = path.join(history, Date.now() + "-" + randomUUID());
         fs.writeFileSync(backup, state.raw.bytes, { flag: "wx", mode: 0o600, flush: true });
       }
-      const latest = this.inspect(root, entry, project);
+      const latest = this.inspect(root, entry, project, protectedFiles, isGlobal);
       if (!latest.file.writable || latest.file.revision !== revision || latest.real !== state.real) throw new InstructionConflict();
       if (state.raw) fs.renameSync(temp, state.real);
       else {
@@ -274,6 +295,6 @@ export class ProjectInstructions {
       fs.rmSync(temp, { force: true });
       if (!committed && backup) fs.rmSync(backup, { force: true });
     }
-    return this.inspect(root, entry, project).file;
+    return this.inspect(root, entry, project, protectedFiles, isGlobal).file;
   }
 }
