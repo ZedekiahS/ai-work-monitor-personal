@@ -1,0 +1,66 @@
+name: Windows installer
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths-ignore: ['**.md', 'docs/**']
+  pull_request:
+    branches: [main]
+    paths-ignore: ['**.md', 'docs/**']
+  workflow_dispatch:
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      # The runner's default %TEMP% is an 8.3 short path (C:\Users\RUNNER~1\...), so test
+      # fixtures there get two spellings of one folder. Use the long runner temp folder instead.
+      - run: |
+          "TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
+          "TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
+        shell: pwsh
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci
+      - run: npm run package:win
+      - name: Install silently and smoke-test the desktop app
+        id: smoke
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # electron-builder names it "AI Work Monitor Setup <version>.exe"; publish it with dots as before.
+          $built = @(Get-ChildItem release -Filter 'AI Work Monitor Setup *.exe' | Where-Object Name -notmatch 'uninstaller')
+          if ($built.Count -ne 1) { throw "Expected one installer, found $($built.Count)" }
+          Copy-Item $built[0].FullName (Join-Path release ($built[0].Name -replace ' ', '.'))
+          $setup = @(Get-ChildItem release -Filter 'AI.Work.Monitor.Setup.*.exe')
+          if ($setup.Count -ne 1) { throw "Expected one installer, found $($setup.Count)" }
+          $install = Join-Path $env:RUNNER_TEMP 'aiwm-install'
+          Start-Process -FilePath $setup[0].FullName -ArgumentList '/S', "/D=$install" -Wait
+          $exe = Join-Path $install 'AI Work Monitor.exe'
+          if (-not (Test-Path $exe)) { throw 'Installed executable missing' }
+          node scripts/test-win-install.mjs $exe
+          Get-FileHash -Algorithm SHA256 $setup[0].FullName | ForEach-Object { "$($_.Hash.ToLower())  $($setup[0].Name)" } | Set-Content release/SHA256-win.txt
+      - run: npm run typecheck:ui
+      - run: npm test
+      - run: npm run test:ui
+        if: ${{ !cancelled() && steps.smoke.outcome == 'success' }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AI-Work-Monitor-win-x64
+          path: |
+            release/AI.Work.Monitor.Setup.*.exe
+            release/SHA256-win.txt
+          compression-level: 0
+          if-no-files-found: error
