@@ -10,7 +10,8 @@ type Preview =
   | { kind: "save"; path: string }
   | { kind: "discard"; path: string }
   | { kind: "append"; path: string; text: string; source: string }
-  | { kind: "restore"; path: string; backupId: string; createdAt: string };
+  | { kind: "restore"; path: string; backupId: string; createdAt: string }
+  | { kind: "unlock"; path: string };
 
 const lines = (text: string) => text.replace(/\r\n/g, "\n");
 const basename = (folder: string) => folder.split(/[\\/]/).filter(Boolean).at(-1) ?? folder;
@@ -135,11 +136,15 @@ export function ProjectInstructionsPage({ initialFolder = "" }: { initialFolder?
   const [preview, setPreview] = useState<Preview | null>(null);
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [notice, setNotice] = useState("");
   const [conflict, setConflict] = useState("");
+  const [unlocked, setUnlocked] = useState<string[]>([]);
   const request = useRef(0);
   const previewRef = useRef<HTMLElement>(null);
   const projectFiles = project?.files.filter(f => f.scope === "project") ?? [];
   const globals = project?.files.filter(f => f.scope === "global") ?? [];
   const recent = [...new Set([...visited, ...(known.data?.folders ?? [])])];
+  // Global rules stay read-only until the user confirms an unlock for that file.
+  const editable = (file: InstructionFile): InstructionFile => file.scope === "global"
+    ? { ...file, writable: unlocked.includes(file.path) && (file.writable || !!file.unlockable) } : file;
   const draftFor = (file: InstructionFile) => drafts[draftKey(project!.folder, file.path)]?.text ?? lines(file.text);
   function edit(file: InstructionFile, text: string) {
     const key = draftKey(project!.folder, file.path);
@@ -180,7 +185,7 @@ export function ProjectInstructionsPage({ initialFolder = "" }: { initialFolder?
       setProject(result); setInput(result.folder); setConflict("");
       setVisited(previous => [result.folder, ...previous.filter(path => path !== result.folder)]);
       if (reviewPath) {
-        const file = files.find(f => f.path === reviewPath);
+        const file = result.files.map(editable).find(f => f.path === reviewPath);
         if (file?.writable && drafts[draftKey(result.folder, file.path)] !== undefined) {
           setNotice("已读取磁盘上的最新版本。请核对草稿后再保存。");
           setPreview({ kind: "save", path: reviewPath });
@@ -194,13 +199,20 @@ export function ProjectInstructionsPage({ initialFolder = "" }: { initialFolder?
     if (initialFolder) void open(initialFolder);
     return () => { request.current++; };
   }, [initialFolder]);
-  const target = projectFiles.find(f => f.path === preview?.path);
+  const found = project?.files.find(f => f.path === preview?.path);
+  const target = found && editable(found);
   const displayedFiles = slots.map(path => projectFiles.find(f => f.path === path));
   const targetDraft = target && project ? drafts[draftKey(project.folder, target.path)] : undefined;
   useEffect(() => { if (preview) previewRef.current?.focus(); }, [preview]);
   async function confirm() {
     if (!project || !target || !preview || busy) return;
     const text = draftFor(target);
+    if (preview.kind === "unlock") {
+      setUnlocked(previous => [...new Set([...previous, target.path])]);
+      setPreview(null);
+      setNotice(`${target.path} 已解锁，可以编辑。保存前仍会显示改动预览。`);
+      return;
+    }
     if (preview.kind === "discard") {
       edit(target, lines(target.text));
       setNotice(`已放弃 ${target.path} 的草稿。`);
@@ -213,11 +225,12 @@ export function ProjectInstructionsPage({ initialFolder = "" }: { initialFolder?
     }
     setBusy(true); setError(""); setNotice("");
     try {
-      const common = { folder: project.folder, path: target.path, revision: target.revision };
+      const common = { folder: project.folder, path: target.path, revision: target.revision,
+        ...(target.scope === "global" && { unlockGlobal: true }) };
       const saved = preview.kind === "save"
         ? await mutate<InstructionFile>("/api/instructions/save", { ...common, text })
         : await mutate<InstructionFile>("/api/instructions/restore", { ...common, backupId: preview.backupId });
-      setProject({ ...project, files: project.files.map(f => f === target ? saved : f) });
+      setProject({ ...project, files: project.files.map(f => f === found ? saved : f) });
       const key = draftKey(project.folder, target.path);
       setDrafts(previous => { const next = { ...previous }; delete next[key]; return next; });
       setNotice(`${target.path} 已${preview.kind === "save" ? "保存" : "恢复"}。`);
@@ -267,19 +280,20 @@ export function ProjectInstructionsPage({ initialFolder = "" }: { initialFolder?
             })}
           </div>
           {preview && target && <section className="instruction-preview" aria-label="写入预览" ref={previewRef} tabIndex={-1}>
-            <h3>{{ save: "保存预览", restore: "恢复备份", append: "追加选区预览", discard: "放弃草稿" }[preview.kind]} · {target.path}</h3>
+            <h3>{{ save: "保存预览", restore: "恢复备份", append: "追加选区预览", discard: "放弃草稿", unlock: "解锁全局指令" }[preview.kind]} · {target.path}</h3>
             {preview.kind === "save" && targetDraft && targetDraft.revision !== target.revision &&
               <p role="alert" className="instruction-issue">编辑期间磁盘版本有变化。请核对最新内容，确认后才会写入草稿。</p>}
             {preview.kind === "append" && target.references.includes(preview.source) &&
               <p className="instruction-issue">目标文件已引用 {preview.source}。追加后，这一段也将直接保存在目标文件中。</p>}
-            {preview.kind === "restore" ? <p>恢复 {date(preview.createdAt)} 的版本。当前磁盘版本将留存为备份。</p> :
+            {preview.kind === "unlock" ? <p>这是 {agents(target)} 的全局指令，会影响这台电脑上的所有项目。解锁后可以在这里编辑，每次保存前都会自动备份当前版本。</p> :
+              preview.kind === "restore" ? <p>恢复 {date(preview.createdAt)} 的版本。当前磁盘版本将留存为备份。</p> :
               preview.kind === "discard" ? <p>放弃这份未保存的修改，恢复为上次读取的内容。</p> :
               <Difference before={preview.kind === "save" ? target.text : draftFor(target)}
                 after={preview.kind === "save" ? draftFor(target) : appendSelection(draftFor(target), preview.text)}
                 left={preview.kind === "save" ? "磁盘版本" : "当前草稿"} right={preview.kind === "save" ? "待保存草稿" : "追加后的草稿"}/>}
             <div className="actions"><Button disabled={busy} onClick={() => setPreview(null)}>取消</Button>
-              <Button disabled={busy || (preview.kind !== "discard" && !target.writable)} variant="primary" onClick={confirm}>
-                {{ append: "加入目标草稿", restore: "确认恢复", save: "确认保存", discard: "确认放弃" }[preview.kind]}
+              <Button disabled={busy || (preview.kind !== "discard" && preview.kind !== "unlock" && !target.writable)} variant="primary" onClick={confirm}>
+                {{ append: "加入目标草稿", restore: "确认恢复", save: "确认保存", discard: "确认放弃", unlock: "确认解锁" }[preview.kind]}
               </Button></div>
           </section>}
           {displayedFiles[0] && displayedFiles[1] &&
@@ -287,12 +301,29 @@ export function ProjectInstructionsPage({ initialFolder = "" }: { initialFolder?
               <summary>比较两份指令的内容</summary>
               {compareOpen && <Difference before={draftFor(displayedFiles[0])} after={draftFor(displayedFiles[1])} left={slots[0]} right={slots[1]}/>}
             </details>}
-          {!!globals.length && <details className="instruction-disclosure">
-            <summary>全局指令 · 只读</summary>
-            {globals.map(file => <section key={file.path}><h3>{file.path}</h3><small>{agents(file)}</small>
-              {file.issue && <p>{file.issue}</p>}
-              {file.revision !== null ? <pre>{file.text}</pre> : !file.issue && <p>未找到全局指令</p>}
-            </section>)}
+          {!!globals.length && <details className="instruction-disclosure" open={unlocked.length > 0 || undefined}>
+            <summary>{unlocked.length ? "全局指令 · 已解锁" : "全局指令 · 只读"}</summary>
+            {globals.map(file => {
+              const key = draftKey(project.folder, file.path), dirty = draftFor(file) !== lines(file.text);
+              if (unlocked.includes(file.path)) return <div key={file.path} className="instruction-global">
+                <FileEditor file={editable(file)} text={draftFor(file)} busy={busy} dirty={dirty}
+                  clients={project.clients} choices={[file]} select={() => undefined} showReference={() => undefined}
+                  edit={text => edit(file, text)} append={() => undefined}
+                  save={() => setPreview({ kind: "save", path: file.path })}
+                  discard={() => setPreview({ kind: "discard", path: file.path })}
+                  restore={id => { const backup = file.backups.find(b => b.id === id);
+                    if (backup) setPreview({ kind: "restore", path: file.path, backupId: id, createdAt: backup.createdAt }); }}/>
+                <Button disabled={busy || dirty} title={dirty ? "请先保存或放弃草稿" : undefined}
+                  onClick={() => { setUnlocked(previous => previous.filter(p => p !== file.path)); setPreview(null); }}>重新锁定</Button>
+              </div>;
+              return <section key={key}><h3>{file.path}</h3><small>{agents(file)}</small>
+                {file.issue && <p>{file.issue}</p>}
+                {file.revision !== null ? <pre>{file.text}</pre> : !file.issue && <p>未找到全局指令</p>}
+                {file.unlockable ? <Button disabled={busy} onClick={() => setPreview({ kind: "unlock", path: file.path })}>
+                  {file.revision === null ? "解锁并创建" : "解锁编辑"}</Button>
+                  : file.revision === null && !file.issue && <small>对应的配置文件夹不存在，需先运行一次该 Agent。</small>}
+              </section>;
+            })}
           </details>}
           {project.clients.some(c => c.note) && <details className="instruction-disclosure"><summary>Agent 读取约定</summary>
             {project.clients.filter(c => c.note).map(c => <p key={c.id}><strong>{c.label}</strong> · {c.note}</p>)}
