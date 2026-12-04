@@ -44,7 +44,7 @@ function sessionDescription(files: Files["sessions"], archived = false, claude =
         : claude ? "没有 projects 目录。请在「来源设置」选择 Claude Code 配置目录。"
         : "没有 sessions 目录。请在「来源设置」核对 Codex 历史目录。";
     default:
-      return "无法读取。请确认当前 Windows 用户有权访问该目录，再重新检查。";
+      return "无法读取。请确认当前用户有权访问该目录，再重新检查。";
   }
 }
 
@@ -134,7 +134,7 @@ function SourceCheck({
                     missing:
                       "目录不存在。请在「来源设置」核对位置或选择其他来源。",
                     unreadable:
-                      "无法读取。请确认当前 Windows 用户可以打开此目录，再重新检查。",
+                      "无法读取。请确认当前用户可以打开此目录，再重新检查。",
                   }[report.directory]
                 }
               />

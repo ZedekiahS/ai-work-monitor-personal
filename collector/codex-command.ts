@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
-import { statSync } from "node:fs";
+import { accessSync, constants, statSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 type DesktopPackage = { PackageFamilyName: string; InstallLocation: string; Version: string };
@@ -47,6 +48,32 @@ function desktopBinary(packages: DesktopPackage[]) {
   }
 }
 
+function macCodexBinary(env: NodeJS.ProcessEnv) {
+  const paths: string[] = [];
+  let guiSibling: string | undefined;
+  for (const dir of (env.PATH || "").split(path.delimiter).filter(dir => path.isAbsolute(dir))) {
+    // Case-insensitive volumes can match the graphical "Codex" launcher.
+    if (/[\\/](?:Codex|ChatGPT)\.app[\\/]Contents[\\/]MacOS[\\/]?$/i.test(dir)) {
+      guiSibling ??= path.join(dir, "..", "Resources", "codex");
+    } else {
+      paths.push(path.join(dir, "codex"));
+    }
+  }
+  if (guiSibling) paths.push(guiSibling);
+  // Finder can launch Monitor without a shell CLI on PATH. The app bundle's
+  // Resources/codex speaks app-server; Contents/MacOS is the GUI launcher.
+  for (const folder of [path.join(env.HOME || os.homedir(), "Applications"), "/Applications"]) {
+    for (const bundle of ["ChatGPT.app", "Codex.app"])
+      paths.push(path.join(folder, bundle, "Contents", "Resources", "codex"));
+  }
+  for (const file of paths) {
+    if (!fileExists(file)) continue;
+    try { accessSync(file, constants.X_OK); return file; }
+    catch { /* A non-executable file cannot serve the CLI. */ }
+  }
+  return guiSibling || "codex";
+}
+
 export async function resolveCliCommand(
   platform: "codex" | "claude-code" = "codex",
   { host = process.platform, env = process.env, packages = registeredPackages }: {
@@ -55,7 +82,10 @@ export async function resolveCliCommand(
 ): Promise<[string, ...string[]]> {
   const name = platform === "codex" ? "codex" : "claude";
   const configured = platform === "codex" ? env.CODEX_CLI_PATH : env.CLAUDE_CLI_PATH;
-  if (host !== "win32") return [configured || name];
+  if (host !== "win32") {
+    if (!configured && host === "darwin" && platform === "codex") return [macCodexBinary(env)];
+    return [configured || name];
+  }
   if (configured && (!/\.(cmd|ps1)$/i.test(configured) || !fileExists(configured))) return [configured];
   const directories = configured ? [path.dirname(configured)] : (env.PATH || "").split(";");
   let guiSibling: string | undefined;

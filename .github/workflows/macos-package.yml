@@ -1,0 +1,62 @@
+name: macOS installer
+on:
+  push:
+    branches: [codex/macos-platform]
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci
+      - run: npm run package:mac
+      - name: Install the disk image and smoke-test the desktop app
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          dmg=(release/*-mac-"$EXPECTED_ARCH".dmg)
+          test "${#dmg[@]}" = 1
+          hdiutil verify "${dmg[0]}"
+          mount="$RUNNER_TEMP/aiwm-volume"
+          install="$RUNNER_TEMP/aiwm-install"
+          mkdir -p "$mount" "$install"
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" "${dmg[0]}"
+          ditto "$mount/AI Work Monitor.app" "$install/AI Work Monitor.app"
+          hdiutil detach "$mount"
+          app="$install/AI Work Monitor.app"
+          codesign --verify --deep --strict "$app"
+          exe="$app/Contents/MacOS/AI Work Monitor"
+          ELECTRON_RUN_AS_NODE=1 "$exe" -e 'require("node:assert/strict").equal(process.arch,process.env.EXPECTED_ARCH); new (require("node:sqlite").DatabaseSync)(":memory:").close()'
+          node scripts/test-mac-install.mjs "$exe"
+          cd release
+          shasum -a 256 *-mac-"$EXPECTED_ARCH".dmg > "SHA256-$EXPECTED_ARCH.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AI-Work-Monitor-mac-${{ matrix.arch }}
+          path: |
+            release/*.dmg
+            release/SHA256-*.txt
+          compression-level: 0
+          if-no-files-found: error
+      - run: npm run typecheck:ui
+      - run: npm test
+      - run: npm run test:ui
+      - run: npm run test:local-http

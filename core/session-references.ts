@@ -60,15 +60,18 @@ function absoluteFolder(folder: string) {
 export function projectDirectoryMatcher(projectRoot: string) {
   if (!absoluteFolder(projectRoot)) throw Error("请选择项目的绝对目录。");
   const root = ordinaryPath(fs.realpathSync.native(projectRoot));
+  const suppliedRoot = path.resolve(ordinaryPath(projectRoot));
   const identity = fs.statSync(root, { bigint: true });
   if (!identity.isDirectory()) throw Error("请选择项目目录。");
   return (folder: unknown) => {
     if (typeof folder !== "string" || !absoluteFolder(folder)) return false;
     const recorded = path.resolve(ordinaryPath(folder));
     if (recorded === root) return true;
-    if (process.platform !== "win32" || path.relative(root, recorded) !== "") return false;
-    // Only case differs. NTFS directories can opt in to case sensitivity.
-    // Check the actual identity before treating two spellings as one project.
+    const caseVariant = process.platform === "win32" ? path.relative(root, recorded) === "" :
+      process.platform === "darwin" && [root, suppliedRoot].some(name => name.toLowerCase() === recorded.toLowerCase());
+    if (recorded !== suppliedRoot && !caseVariant) return false;
+    // APFS and NTFS support both case modes. The selected path may itself be
+    // an alias (e.g. macOS /var). Verify identity before accepting either spelling.
     try {
       const other = fs.statSync(recorded, { bigint: true, throwIfNoEntry: false });
       return !!other && identity.ino !== 0n && other.dev === identity.dev && other.ino === identity.ino;

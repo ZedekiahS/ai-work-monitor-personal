@@ -33,13 +33,15 @@ import { InstructionConflict, ProjectInstructions } from "./project-instructions
 import { SkillError, SkillInventory } from "./skill-inventory.js";
 import { SkillImporter, SkillImportConflict } from "./skill-import.js";
 import { verifyCodexSkills } from "./skill-verification.js";
-import { inspectHandoff, readHandoffDiff } from "./review-handoff.js";
-import { formatReviewPackage } from "./review-package.js";
 import { sessionReferenceConfig } from "./session-reference-config.js";
 import { migrationLimits, type MigrationBundle } from "../core/environment-migration.js";
 import { MigrationInventory } from "./migration-inventory.js";
 import { MigrationRestore, MigrationConflict } from "./migration-restore.js";
 import { scanMigrationMcp, selectMcp, validateMcp, compareMcp } from "./migration-mcp.js";
+// The macOS package runs this server with Electron's Node runtime. Keep that
+// setting local to our own Node processes; an external desktop app may use Electron too.
+const bundledElectronNode = process.platform === "darwin" && !!process.versions.electron;
+if (bundledElectronNode) delete process.env.ELECTRON_RUN_AS_NODE;
 const root = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   import.meta.url.includes("/dist/") ? "../.." : "..",
@@ -180,7 +182,7 @@ function runDiagnostics() {
     [...args, "--out", path.join(dataDir, "diagnostics.json")],
     {
       cwd: root,
-      env: { ...process.env, AIWM_DATA_DIR: dataDir },
+      env: { ...process.env, ...(bundledElectronNode && { ELECTRON_RUN_AS_NODE: "1" }), AIWM_DATA_DIR: dataDir },
       windowsHide: true,
       timeout: 90000,
       maxBuffer: 1024 * 1024,
@@ -517,7 +519,7 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       if (p === "/api/sources") {
-        json(res, 200, { sources: collectionSources(), scan: collector.scan });
+        json(res, 200, { sources: collectionSources(), scan: collector.scan, hostPlatform: process.platform });
         return;
       }
       if (p === "/api/accounts") {
@@ -697,15 +699,6 @@ const server = http.createServer(async (req, res) => {
       }
       if (p === "/api/session-references/config") {
         json(res, 200, sessionReferenceConfig(v?.folder, root, store.file));
-        return;
-      }
-      if (p === "/api/handoff/inspect") {
-        json(res, 200, await inspectHandoff(v?.folder, v?.revision));
-        return;
-      }
-      if (p === "/api/handoff/preview") {
-        const changes = await readHandoffDiff(v?.folder, v?.revision, v?.paths);
-        json(res, 200, formatReviewPackage(changes, v));
         return;
       }
       if (p === "/api/skills/scan") {

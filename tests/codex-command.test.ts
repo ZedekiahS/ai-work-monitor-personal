@@ -63,3 +63,21 @@ test("the desktop GUI on PATH can never be launched as the Codex CLI", async t =
   assert.deepEqual(await resolveCliCommand("codex", options), [path.join(dir, "resources", "codex.exe")]);
   assert.deepEqual(await resolveCliCommand("codex", { ...options, env: {} }), ["codex.exe"]);
 });
+
+test("macOS selects an explicit CLI, a PATH executable or the CLI inside the user's desktop app", async t => {
+  const { root, write } = fixture(t);
+  const options = { host: "darwin" as const, env: { HOME: root, PATH: path.join(root, "bin") } };
+  const bundled = write("Applications", "Codex.app", "Contents", "Resources", "codex");
+  fs.chmodSync(bundled, 0o755);
+  write("Applications", "Codex.app", "Contents", "MacOS", "Codex");
+  assert.deepEqual(await resolveCliCommand("codex", options), [bundled]);
+  assert.deepEqual(await resolveCliCommand("claude-code", options), ["claude"]);
+  const launcher = write("Moved apps", "Codex.app", "Contents", "MacOS", "codex");
+  fs.chmodSync(launcher, 0o755);
+  assert.deepEqual(await resolveCliCommand("codex", { ...options, env: { ...options.env, PATH: path.dirname(launcher) } }), [bundled]);
+  const cli = write("bin", "codex");
+  fs.chmodSync(cli, 0o755);
+  assert.deepEqual(await resolveCliCommand("codex", options), [cli]);
+  const explicit = path.join(root, "specific-cli");
+  assert.deepEqual(await resolveCliCommand("codex", { ...options, env: { ...options.env, CODEX_CLI_PATH: explicit } }), [explicit]);
+});

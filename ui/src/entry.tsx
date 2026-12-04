@@ -5,7 +5,6 @@ import "./styles.css";
 import "./platform.css";
 import "./project-instructions.css";
 import "./skills.css";
-import "./review-handoff.css";
 import "./environment-migration.css";
 import "./widget.css";
 

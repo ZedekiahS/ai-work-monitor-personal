@@ -6,8 +6,16 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import {
   configureHooks,
+  hookConfiguration,
   installationStatus,
 } from "../collector/hook-install.js";
+
+test("an external macOS hook explicitly starts the bundled Electron binary in Node mode", () => {
+  const plain = hookConfiguration(os.tmpdir(), false).hooks.Stop[0].hooks[0].command;
+  const bundled = hookConfiguration(os.tmpdir(), true).hooks.Stop[0].hooks[0];
+  assert.equal(bundled.command, "/usr/bin/env ELECTRON_RUN_AS_NODE=1 " + plain);
+  assert.equal(bundled.commandWindows, plain);
+});
 
 function fixture() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "aiwm-toggle-"));

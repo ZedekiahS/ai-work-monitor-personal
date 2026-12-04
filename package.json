@@ -16,6 +16,7 @@
     "benchmark": "tsx scripts/benchmark.ts",
     "desktop": "electron desktop/main.cjs",
     "package:win": "npm run build && node scripts/prepare-runtime.mjs && electron-builder --win nsis",
+    "package:mac": "npm run build && electron-builder --mac dmg --publish never",
     "typecheck:ui": "tsc -p ui/tsconfig.json",
     "test:local-http": "tsx --test tests/local-http.integration.ts tests/local-export.integration.ts",
     "repair:usage": "tsx scripts/recompute-derived.ts",
@@ -70,12 +71,6 @@
       "dist/scripts/history-recovery.js",
       "LICENSE"
     ],
-    "extraResources": [
-      {
-        "from": "work/runtime",
-        "to": "runtime"
-      }
-    ],
     "nsis": {
       "oneClick": false,
       "perMachine": false,
@@ -87,7 +82,20 @@
     },
     "win": {
       "target": "nsis",
-      "icon": "desktop/assets/icon.ico"
+      "icon": "desktop/assets/icon.ico",
+      "extraResources": [
+        {
+          "from": "work/runtime",
+          "to": "runtime"
+        }
+      ]
+    },
+    "mac": {
+      "target": "dmg",
+      "icon": "build/icon.icns",
+      "category": "public.app-category.developer-tools",
+      "identity": "-",
+      "artifactName": "AI.Work.Monitor-${version}-mac-${arch}.${ext}"
     },
     "asar": false,
     "extraMetadata": {

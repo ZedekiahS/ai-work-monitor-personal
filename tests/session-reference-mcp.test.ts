@@ -8,9 +8,32 @@ import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Collector } from "../collector/collector.js";
 import { Store } from "../core/store.js";
+import { sessionReferenceConfig } from "../server/session-reference-config.js";
 
 const entry = fileURLToPath(new URL("../server/session-reference-mcp.ts", import.meta.url));
 const nodeArgs = ["--import", import.meta.resolve("tsx"), entry];
+
+test("standalone clients launch the read-only server in Node mode when the runtime is Electron", t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "aiwm-mcp-runtime-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const dist = path.join(root, "dist", "server");
+  fs.mkdirSync(dist, { recursive: true });
+  fs.writeFileSync(path.join(dist, "session-reference-mcp.js"), "");
+  const database = path.join(root, "monitor.sqlite");
+  const generate = () => sessionReferenceConfig(root, root, database);
+  const original = generate();
+  assert.doesNotMatch(original.codex, /ELECTRON_RUN_AS_NODE/);
+  assert.equal(JSON.parse(original.claude).mcpServers.aiwm_sessions.env, undefined);
+  Object.defineProperty(process.versions, "electron", { configurable: true, value: "45.1.0" });
+  try {
+    const desktop = generate();
+    const config = JSON.parse(desktop.claude).mcpServers.aiwm_sessions;
+    assert.equal(config.command, process.execPath);
+    assert.deepEqual(config.env, { ELECTRON_RUN_AS_NODE: "1" });
+    assert.match(desktop.codex, /^env = \{ ELECTRON_RUN_AS_NODE = "1" \}$/m);
+    assert.deepEqual(config.args, JSON.parse(original.claude).mcpServers.aiwm_sessions.args);
+  } finally { Reflect.deleteProperty(process.versions, "electron"); }
+});
 
 test("MCP exposes read-only quotes through tools and resources, checking current client roots on each read", { timeout: 15000 }, async t => {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "aiwm-mcp-"));

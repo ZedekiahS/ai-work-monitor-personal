@@ -1933,12 +1933,14 @@ export function SettingsPage({
 function SourceSettings({
   revision, notify, onChanged, checkedSource, onReturnToTasks,
 }: PageProps & { checkedSource?: string; onReturnToTasks?: () => void }) {
-  const sources = useResource<{ sources: Source[] }>("/api/sources", revision);
+  const sources = useResource<{ sources: Source[]; hostPlatform: string }>("/api/sources", revision);
+  const windowsHost = sources.data?.hostPlatform === "win32";
   const [label, setLabel] = useState(""),
     [path, setPath] = useState(""),
-    [kind, setKind] = useState("windows-cli"),
+    [chosenKind, setKind] = useState(""),
     [busy, setBusy] = useState(false),
     [remove, setRemove] = useState<Source | null>(null);
+  const kind = chosenKind || (windowsHost ? "windows-cli" : "native");
   const add = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
@@ -2031,14 +2033,16 @@ function SourceSettings({
               required={kind !== "claude-code"}
               maxLength={80}
               onChange={(e) => setLabel(e.target.value)}
-              placeholder={kind === "claude-code" ? "本机 Claude Code" : "如：WSL 工作环境"}
+              placeholder={kind === "claude-code" ? "本机 Claude Code" : "如：工作账号"}
             />
           </FormField>
           <FormField label="运行环境类型">
             <select value={kind} onChange={(e) => setKind(e.target.value)}>
-              <option value="windows-cli">Codex · Windows 原生 CLI</option>
-              <option value="windows-desktop">Codex · Windows 桌面端</option>
-              <option value="wsl-cli">Codex · WSL CLI</option>
+              {windowsHost ? <>
+                <option value="windows-cli">Codex · Windows 原生 CLI</option>
+                <option value="windows-desktop">Codex · Windows 桌面端</option>
+                <option value="wsl-cli">Codex · WSL CLI</option>
+              </> : <option value="native">Codex · 本机 CLI 或桌面端</option>}
               <option value="manual">Codex · 其他只读目录</option>
               <option value="claude-code">Claude Code · 桌面端或 CLI</option>
             </select>
@@ -2051,7 +2055,7 @@ function SourceSettings({
               value={path}
               required={kind !== "claude-code"}
               onChange={(e) => setPath(e.target.value)}
-              placeholder={kind === "claude-code" ? "~/.claude" : "C:\\Users\\…\\.codex"}
+              placeholder={kind === "claude-code" ? "~/.claude" : windowsHost ? "C:\\Users\\…\\.codex" : sources.data?.hostPlatform === "darwin" ? "/Users/…/.codex" : "/home/…/.codex"}
             />
           </FormField>
           <Button type="submit" disabled={busy} icon="plus">

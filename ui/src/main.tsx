@@ -14,7 +14,7 @@ import { EmployeeConnector } from "./sync";
 import { EnvironmentPage } from "./environment";
 import { ProjectInstructionsPage } from "./project-instructions";
 import { SkillsPage } from "./skills";
-import { ReviewHandoffPage } from "./review-handoff";
+import { SessionReferencesPage } from "./session-references";
 import { EnvironmentMigrationPage } from "./environment-migration";
 import { UsageWidget } from "./widget";
 
@@ -53,10 +53,10 @@ const toolLinks = [
     description: "按项目查看各 Agent 的本地 Skills，预览文件并导入。",
   },
   {
-    id: "handoff",
-    title: "多 AI 协作台",
-    icon: "handoff",
-    description: "选择 Git 改动和审查重点，生成交给另一个 AI 的 Markdown。",
+    id: "references",
+    title: "只读会话引用",
+    icon: "references",
+    description: "在 Codex 或 Claude Code 中查找和引用本项目的历史消息。",
   },
   {
     id: "migration",
@@ -67,15 +67,14 @@ const toolLinks = [
 ] as const;
 const isMonitor = (id: string) =>
   id === "history" || navigation.some((item) => item.id === id);
-function readRoute(previousMonitor = "", visitedInstructions = false, visitedHandoff = false) {
+function readRoute(previousMonitor = "", visitedInstructions = false) {
   const hash = location.hash.slice(1);
   const id = hash.split("?")[0];
-  if (isMonitor(id)) return { tool: "monitor", monitor: hash, hash, visitedInstructions, visitedHandoff };
+  if (isMonitor(id)) return { tool: "monitor", monitor: hash, hash, visitedInstructions };
   return {
-    tool: id === "environment" || id === "instructions" || id === "skills" || id === "handoff" || id === "migration" ? id : "home",
+    tool: id === "environment" || id === "instructions" || id === "skills" || id === "references" || id === "migration" ? id : "home",
     monitor: previousMonitor,
     visitedInstructions: visitedInstructions || id === "instructions",
-    visitedHandoff: visitedHandoff || id === "handoff",
     hash,
   };
 }
@@ -147,7 +146,7 @@ function EnvironmentTool({ hash }: { hash: string }) {
 function Platform() {
   const [route, setRoute] = useState(() => readRoute());
   useEffect(() => {
-    const change = () => setRoute((previous) => readRoute(previous.monitor, previous.visitedInstructions, previous.visitedHandoff));
+    const change = () => setRoute((previous) => readRoute(previous.monitor, previous.visitedInstructions));
     window.addEventListener("hashchange", change);
     return () => window.removeEventListener("hashchange", change);
   }, []);
@@ -184,7 +183,7 @@ function Platform() {
             aria-current={route.tool === tool.id ? "page" : undefined}
           >
             <Icon name={tool.icon} size={22} />
-            <span>{tool.id === "handoff" ? "协作台" : tool.id === "migration" ? "环境迁移" : tool.title}</span>
+            <span>{tool.id === "references" ? "会话引用" : tool.id === "migration" ? "环境迁移" : tool.title}</span>
           </a>
         ))}
       </nav>
@@ -215,9 +214,9 @@ function Platform() {
           <main id="main" tabIndex={-1}><EnvironmentMigrationPage /></main>
         </div>
       )}
-      {route.visitedHandoff && (
-        <div className="platform-content" hidden={route.tool !== "handoff"}>
-          <main id={route.tool === "handoff" ? "main" : undefined} tabIndex={-1}><ReviewHandoffPage /></main>
+      {route.tool === "references" && (
+        <div className="platform-content">
+          <main id="main" tabIndex={-1}><SessionReferencesPage /></main>
         </div>
       )}
       {route.monitor && (

@@ -19,7 +19,7 @@ const events = [
 ];
 export const hookHome = () =>
   path.resolve(process.env.CODEX_HOME || path.join(os.homedir(), ".codex"));
-export function hookConfiguration(dataDir: string) {
+export function hookConfiguration(dataDir: string, electronNode = process.platform === "darwin" && !!process.versions.electron) {
   const script = path.resolve("scripts/hook-receiver.mjs");
   const paths = [process.execPath, script, path.resolve(dataDir)];
   // Commands may be interpreted by a shell. Reject ambiguous path expansion.
@@ -35,7 +35,8 @@ export function hookConfiguration(dataDir: string) {
             hooks: [
               {
                 type: "command",
-                command,
+                // Hooks are launched later by Codex, outside Monitor's process.
+                command: electronNode ? "/usr/bin/env ELECTRON_RUN_AS_NODE=1 " + command : command,
                 commandWindows: command,
                 timeout: 2,
                 statusMessage: marker,

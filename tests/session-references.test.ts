@@ -125,13 +125,14 @@ test("project scope distinguishes case-sensitive siblings and does not probe unr
   assert.equal(match(project), true);
   assert.equal(match(path.toNamespacedPath(project)), true);
   const differentCase = path.join(path.dirname(project), "DEMO");
-  if (process.platform !== "win32") {
+  if (process.platform !== "win32" && !fs.existsSync(differentCase)) {
     fs.mkdirSync(differentCase);
     assert.equal(match(differentCase), false);
     return;
   }
-  // A case-sensitive Windows directory would report two directory file IDs.
-  // Supply an actual other directory's stat without requiring an elevated NTFS setup.
+  // The other spelling resolves to the same directory on default APFS / NTFS;
+  // also check what happens when a case-sensitive volume supplies a distinct ID.
+  if (fs.existsSync(differentCase)) assert.equal(match(differentCase), true);
   const otherIdentity = fs.statSync(sameName, { bigint: true });
   const stat = t.mock.method(fs, "statSync", () => otherIdentity);
   try {
@@ -140,4 +141,16 @@ test("project scope distinguishes case-sensitive siblings and does not probe unr
     assert.equal(match(project.slice(2)), false);
     assert.equal(stat.mock.callCount(), 1);
   } finally { stat.mock.restore(); }
+});
+
+test("an explicitly selected project alias is verified against the original directory", t => {
+  const { project, sameName } = fixture(t);
+  const alias = path.join(path.dirname(project), "alias");
+  fs.symlinkSync(project, alias, "junction");
+  const match = projectDirectoryMatcher(alias);
+  assert.equal(match(alias), true);
+  assert.equal(match(fs.realpathSync.native(project)), true);
+  fs.unlinkSync(alias);
+  fs.symlinkSync(sameName, alias, "junction");
+  assert.equal(match(alias), false);
 });
