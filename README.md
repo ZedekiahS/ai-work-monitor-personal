@@ -2,7 +2,7 @@
 
 从「我的工具」打开 **AI Monitor** 可以查看 Codex 和 Claude Code 的会话与项目 Token 用量，以及 Codex 的任务状态和剩余额度。如果刚完成的会话没有出现，可以切到 **环境检查**，确认 Monitor 能否读到对应的会话日志。还可以在工具箱里管理项目指令与 Skills、引用当前项目的历史会话，或将工作环境迁移到新电脑。
 
-**下载 v0.2.0 正式版**　[Windows x64 安装包](https://github.com/ZedekiahS/ai-work-monitor-personal/releases/download/v0.2.0/AI.Work.Monitor.Setup.0.2.0.exe) · [Mac 安装包（Apple 芯片）](https://github.com/ZedekiahS/ai-work-monitor-personal/releases/download/v0.2.0/AI.Work.Monitor-0.2.0-mac-arm64.dmg) · [Mac 安装包（Intel）](https://github.com/ZedekiahS/ai-work-monitor-personal/releases/download/v0.2.0/AI.Work.Monitor-0.2.0-mac-x64.dmg) · [发行说明和 SHA-256 校验值](https://github.com/ZedekiahS/ai-work-monitor-personal/releases/tag/v0.2.0)
+**下载 v0.2.1 正式版**　[Windows x64 安装包](https://github.com/ZedekiahS/ai-work-monitor-personal/releases/download/v0.2.1/AI.Work.Monitor.Setup.0.2.1.exe) · [Mac 安装包（Apple 芯片）](https://github.com/ZedekiahS/ai-work-monitor-personal/releases/download/v0.2.1/AI.Work.Monitor-0.2.1-mac-arm64.dmg) · [Mac 安装包（Intel）](https://github.com/ZedekiahS/ai-work-monitor-personal/releases/download/v0.2.1/AI.Work.Monitor-0.2.1-mac-x64.dmg) · [发行说明和 SHA-256 校验值](https://github.com/ZedekiahS/ai-work-monitor-personal/releases/tag/v0.2.1)
 
 **安装**　Windows 用户运行安装程序，然后从开始菜单打开 **AI Work Monitor**。Mac 用户可在“关于本机”查看芯片，下载对应的磁盘映像，把 **AI Work Monitor** 拖入“应用程序”后再启动。[从源码启动](#从源码启动)
 
