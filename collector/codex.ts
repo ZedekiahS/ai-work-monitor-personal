@@ -130,6 +130,8 @@ export function parseLine(
       data = {
         usage: usageOf(p.info.total_token_usage),
         cacheReadReported: cacheReadReported(p.info.total_token_usage),
+        // The latest single request, used only as context-size evidence.
+        ...(p.info.last_token_usage && !inherited ? { lastUsage: usageOf(p.info.last_token_usage) } : {}),
         model: ctx.model,
         rateLimits: inherited ? null : (p.rate_limits ?? null),
         inherited,

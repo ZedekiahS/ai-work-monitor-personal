@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { encodeCursor, decodeCursor } from "./pagination.js";
 import { Credentials, protectedSettings } from "./credentials.js";
 import { lookbackMinutes, quotaForecast } from "./quota-forecast.js";
+import { budgetAlerts, defaultAlertSettings, quotaAlerts, type Alert, type AlertSettings, type FiredAlert } from "./quota-alerts.js";
 import { defaultPrices, estimateCost, isLegacyHaikuRate, periodOf, type ModelPrice, type ReportRow, type ReportUsage } from "./usage-report.js";
 import { legacyResponseCacheKnown } from "./usage.js";
 import {
@@ -311,28 +312,6 @@ export class Store {
         q.observedAt,
         JSON.stringify(q),
       );
-    const pref = this.getSetting<any>("preferences", {}).notifications;
-    if (
-      pref?.enabled &&
-      q.accountId &&
-      !q.accountId.startsWith("unknown:") &&
-      q.remainingPercent !== null &&
-      q.remainingPercent <= Number(pref.quotaThreshold ?? 15) &&
-      Date.now() - Date.parse(q.observedAt) < 120000 &&
-      (!q.resetsAt || Date.parse(q.resetsAt) > Date.now())
-    )
-      this.notify(
-        "low-quota:" +
-          hash(
-            q.accountId +
-              q.pool +
-              q.window +
-              (q.resetsAt ?? q.observedAt.slice(0, 10)) +
-              String(pref.quotaThreshold ?? 15),
-          ),
-        "账号额度偏低",
-        `${q.pool} / ${q.window} 分钟窗口：剩余 ${q.remainingPercent}%（账号级观察）`,
-      );
   }
   notify(id: string, title: string, body: string) {
     const pref = this.getSetting<any>("preferences", {}).notifications;
@@ -356,6 +335,63 @@ export class Store {
           createdAt: new Date().toISOString(),
         }),
       );
+  }
+  /** True inside the user's quiet hours (local time). */
+  private quietNow(now = new Date()) {
+    const pref = this.getSetting<any>("preferences", {}).notifications ?? {};
+    const hour = now.getHours(),
+      start = Number(pref.quietStart ?? 22),
+      end = Number(pref.quietEnd ?? 8);
+    return start !== end && (start > end ? hour >= start || hour < end : hour >= start && hour < end);
+  }
+  private pushNotification(alert: Alert) {
+    this.db
+      .prepare("INSERT OR IGNORE INTO notifications(id,json) VALUES(?,?)")
+      .run(alert.id, JSON.stringify({ ...alert, createdAt: new Date().toISOString() }));
+  }
+  alertSettings(): AlertSettings {
+    return { ...defaultAlertSettings, ...this.getSetting<Partial<AlertSettings>>("alerts", {}) };
+  }
+  /**
+   * Quota and budget alerts for every source that stored a quota. Called on a
+   * timer, so sources need no alert code of their own. Nothing is marked as
+   * announced during quiet hours; a still-low quota is announced afterwards.
+   */
+  checkAlerts(now = Date.now()) {
+    if (this.quietNow(new Date(now))) return [];
+    const settings = this.alertSettings();
+    const threshold = Number(this.getSetting<any>("preferences", {}).notifications?.quotaThreshold ?? 15);
+    const out: Alert[] = [];
+    if (settings.quota) {
+      const result = quotaAlerts(this.quotas(), { quota: true, forecast: settings.forecast, threshold }, this.getSetting<FiredAlert[]>("quotaAlertsFired", []), now);
+      this.setSetting("quotaAlertsFired", result.fired);
+      out.push(...result.alerts);
+    }
+    if (settings.dailyBudgetUsd || settings.monthlyBudgetUsd) {
+      const d = new Date(now);
+      const pad = (n: number) => String(n).padStart(2, "0");
+      const day = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+      const month = day.slice(0, 7);
+      const sum = (from: Date) =>
+        this.usageReport(new URLSearchParams({ from: from.toISOString(), period: "month" }), new Map()).rows.reduce(
+          (total, r) => total + (r.cost ?? 0),
+          0,
+        );
+      const result = budgetAlerts(
+        {
+          day,
+          dayUsd: settings.dailyBudgetUsd ? sum(new Date(d.getFullYear(), d.getMonth(), d.getDate())) : 0,
+          month,
+          monthUsd: settings.monthlyBudgetUsd ? sum(new Date(d.getFullYear(), d.getMonth(), 1)) : 0,
+        },
+        settings,
+        this.getSetting<string[]>("budgetAlertsFired", []),
+      );
+      this.setSetting("budgetAlertsFired", result.fired);
+      out.push(...result.alerts);
+    }
+    for (const alert of out) this.pushNotification(alert);
+    return out;
   }
   quotas(): Quota[] {
     const now = Date.now();
