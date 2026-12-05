@@ -34,6 +34,8 @@ export interface SessionCost {
   maxInput: number;
   longContextResponses: number;
   longContextTokens: number;
+  /** Some long-context tokens could not be told apart from a checkpoint delta. */
+  longContextPartial?: boolean;
   cacheKnownInput: number;
   cacheKnownRead: number;
   turns: number;
@@ -61,7 +63,7 @@ export function sessionHints(s: SessionCost): Hint[] {
       code: "long_context",
       severity: s.longContextTokens >= 0.6 * s.total ? "high" : "medium",
       title: "上下文过长",
-      detail: `${s.longContextResponses} 次请求的上下文超过 ${tokens(longContext)} Token（最长 ${tokens(s.maxInput)}），占这条会话用量的 ${pct(s.longContextTokens / Math.max(1, s.total))}。每次请求都会带上整段上下文，越长越耗额度。一件事做完就压缩（/compact）或开新会话。`,
+      detail: `${s.longContextResponses} 次请求的上下文超过 ${tokens(longContext)} Token（最长 ${tokens(s.maxInput)}），${s.longContextPartial ? "至少" : ""}占这条会话用量的 ${pct(s.longContextTokens / Math.max(1, s.total))}。每次请求都会带上整段上下文，越长越耗额度。一件事做完就压缩（/compact）或开新会话。`,
     });
   if (s.cacheKnownInput >= 1_000_000 && s.cacheKnownRead / s.cacheKnownInput < 0.5)
     hints.push({

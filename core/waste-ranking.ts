@@ -40,6 +40,7 @@ export function wasteRanking(db: DatabaseSync, params = new URLSearchParams()): 
     .prepare(`
       SELECT u.session_id id,u.usage,u.occurred_at at,
         json_extract(u.event_json,'$.kind') kind,json_extract(u.event_json,'$.data.lastUsage.input') lastInput,
+        json_extract(u.event_json,'$.data.lastUsage.total') lastTotal,
         json_extract(u.event_json,'$.provider') platform,
         json_extract(u.event_json,'$.data.cacheReadKnown') cacheReadKnown,
         ((json_extract(u.event_json,'$.data.usageBasis')='response_record'
@@ -59,7 +60,7 @@ export function wasteRanking(db: DatabaseSync, params = new URLSearchParams()): 
     if (!s) {
       s = {
         sessionId: r.id, title: "", project: "", platform: r.platform ?? "codex", model: "", parentId: null,
-        total: 0, input: 0, cached: 0, output: 0, responses: 0, maxInput: 0, longContextResponses: 0, longContextTokens: 0,
+        total: 0, input: 0, cached: 0, output: 0, responses: 0, maxInput: 0, longContextResponses: 0, longContextTokens: 0, longContextPartial: false,
         cacheKnownInput: 0, cacheKnownRead: 0, turns: 0, toolCalls: 0, toolErrors: 0, failedTurns: 0, cancelledTurns: 0,
         upstreamErrors: 0, firstAt: r.at, lastAt: r.at,
       };
@@ -75,8 +76,13 @@ export function wasteRanking(db: DatabaseSync, params = new URLSearchParams()): 
       s.maxInput = Math.max(s.maxInput, request);
       if (request >= longContext) {
         s.longContextResponses++;
-        // A checkpoint delta's tokens all count: its latest request was long.
-        s.longContextTokens += u.total;
+        if (r.kind === "usage_response") s.longContextTokens += u.total;
+        else {
+          // A checkpoint delta can span many requests; only its latest one is
+          // known to be long, so count that request alone (a lower bound).
+          s.longContextTokens += Math.min(u.total, typeof r.lastTotal === "number" ? r.lastTotal : request);
+          if (u.total > (typeof r.lastTotal === "number" ? r.lastTotal : request)) s.longContextPartial = true;
+        }
       }
     }
     if (r.cacheReadKnown === 1 || (r.cacheReadKnown === null && r.legacyResponse === 1 && legacyResponseCacheKnown(s.platform, u))) {

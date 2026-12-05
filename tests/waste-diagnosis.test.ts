@@ -157,6 +157,32 @@ test("ranking orders sessions by tokens in the period and counts events", (t) =>
   assert.equal(small.longContextResponses, 0);
 });
 
+test("a checkpoint delta counts only its known long request as long context", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "aiwm-waste-ckpt-"));
+  const store = new Store(dir);
+  t.after(() => {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  store.db
+    .prepare("INSERT INTO sessions(id,title,project,project_id,model,source_id,started_at,updated_at,state,evidence,usage) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
+    .run("ckpt", "检查点", "alpha", "p1", "gpt-x", "src", "2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z", "completed", "confirmed", "{}");
+  const point = store.db.prepare("INSERT INTO usage_points VALUES(?,?,?,?,?,?,?,?)");
+  // 5M tokens in five deltas; each delta's latest request (150k of it) was long.
+  for (let i = 0; i < 5; i++)
+    point.run("c" + i, "ckpt", `2026-12-01T10:0${i}:00Z`, "gpt-x", "p", null,
+      JSON.stringify({ input: 990_000, cached: 0, output: 10_000, reasoning: 0, total: 1_000_000 }),
+      JSON.stringify({ provider: "codex", kind: "usage_snapshot", data: { lastUsage: { input: 149_000 + 1_000 * 2, cached: 0, output: 1_000, reasoning: 0, total: 150_000 } } }));
+  const s = wasteRanking(store.db, new URLSearchParams({ from: "2026-11-30" })).sessions[0];
+  assert.equal(s.total, 5_000_000);
+  assert.equal(s.longContextResponses, 5);
+  assert.equal(s.longContextTokens, 750_000);
+  assert.deepEqual(s.hints, [], "15% long context is below the hint line");
+  const shown = sessionHints({ ...s, longContextTokens: 2_000_000 });
+  assert.match(shown[0].detail, /至少占这条会话用量的 40%/);
+  assert.equal(shown[0].severity, "medium");
+});
+
 test("transcript diagnosis reads the indexed Codex rollout inside its source", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "aiwm-waste-src-"));
   const store = new Store(join(dir, "data"));
