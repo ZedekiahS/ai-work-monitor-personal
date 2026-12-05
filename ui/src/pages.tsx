@@ -55,6 +55,7 @@ import {
 } from "./components";
 import { AgentTree } from "./sessions";
 import { UsageReportView } from "./usage-report";
+import { WasteView } from "./waste";
 import { CacheReadShare, cacheShareLabel, sumCacheCoverage, type CacheCoverage } from "./cache-read-share";
 import { PersonalSyncPage, SyncStatus } from "./sync";
 import { desktopBridge } from "./desktop";
@@ -484,12 +485,14 @@ export function UsagePage({
   revision,
   accounts,
   notify,
+  onOpenSession,
 }: {
   revision: number;
   accounts: Accounts | null;
   notify?: (text: string, error?: boolean) => void;
+  onOpenSession?: (id: string) => void;
 }) {
-  const [view, setView] = useState<"trend" | "report">("trend"),
+  const [view, setView] = useState<"trend" | "report" | "waste">("trend"),
     [days, setDays] = useState(30),
     [from, setFrom] = useState(""),
     [to, setTo] = useState(""),
@@ -523,6 +526,9 @@ export function UsagePage({
           </button>
           <button className={view === "report" ? "active" : ""} onClick={() => setView("report")}>
             报表
+          </button>
+          <button className={view === "waste" ? "active" : ""} onClick={() => setView("waste")}>
+            耗额度排行
           </button>
         </div>
         <div className="segmented">
@@ -572,8 +578,9 @@ export function UsagePage({
       {view === "report" && (
         <UsageReportView query={q} revision={revision} notify={notify} />
       )}
+      {view === "waste" && <WasteView query={q} revision={revision} onOpenSession={onOpenSession} />}
       {view === "trend" && r.error && <ErrorBox message={r.error} onRetry={r.refresh} />}{" "}
-      {view === "report" ? null : !d ? (
+      {view !== "trend" ? null : !d ? (
         <Loading />
       ) : (
         <>
