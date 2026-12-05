@@ -571,8 +571,40 @@ export class McpManager {
     decode(bytes);
     const current = readFile(target.path);
     if ((current ? digest(current) : null) !== revision) throw new McpConflict();
-    this.write(target.path, current, bytes);
+    if (target.client === "claude-desktop") await this.restoreDesktop(target.path, current, bytes);
+    else this.write(target.path, current, bytes);
     return this.scan(inventory.folder ?? undefined);
+  }
+
+  /**
+   * Claude desktop has no "disabled" flag: a disabled server lives only in the
+   * platform's stash. A restored file that lacks a server the current file has
+   * would otherwise lose it, so such servers are stashed as disabled; servers
+   * the restored file brings back leave the stash.
+   */
+  private async restoreDesktop(file: string, current: Buffer | null, next: Buffer) {
+    // An unreadable file (e.g. the broken config a backup is meant to fix) has
+    // no servers to reconcile; it must not block the restore itself.
+    const servers = (bytes: Buffer | null): Json => {
+      if (!bytes) return {};
+      try {
+        const text = decode(bytes);
+        const doc = text.trim() ? JSON.parse(text) : {};
+        return map(doc) && map(doc.mcpServers) ? doc.mcpServers : {};
+      } catch { return {}; }
+    };
+    const now = servers(current), restored = servers(next);
+    const key = path.resolve(file);
+    const before = this.readStash();
+    const stash = { ...before, [key]: { ...(before[key] ?? {}) } };
+    for (const [name, config] of Object.entries(now))
+      if (validName(name) && map(config) && !(name in restored)) stash[key][name] = config;
+    for (const name of Object.keys(restored)) delete stash[key][name];
+    if (!Object.keys(stash[key]).length) delete stash[key];
+    const changed = canonical(stash) !== canonical(before);
+    if (changed) await this.writeStash(stash);
+    try { this.write(file, current, next); }
+    catch (error) { if (changed) await this.writeStash(before); throw error; }
   }
 }
 

@@ -127,7 +127,7 @@ export function McpPage() {
   }
   const value = query.trim().toLowerCase();
   const shown = inventory?.servers.filter(s => (!client || s.client === client) &&
-    (!status || (status === "on" ? s.enabled !== false : s.enabled === false)) &&
+    (!status || (status === "on" ? s.enabled === true : s.enabled === false)) &&
     [s.name, s.command ?? "", s.url ?? "", s.file].some(text => text.toLowerCase().includes(value))) ?? [];
   const selected = shown.find(s => s.id === selectedId) ?? shown[0];
   const blocked = loading || busy;

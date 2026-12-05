@@ -1,6 +1,7 @@
 import { Connections } from "../collector/connections.js";
 import { appVersion } from "../core/version.js";
 import { QuotaScheduler } from "../collector/quota-scheduler.js";
+import { ClaudeQuotaImporter } from "../collector/claude-quota.js";
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
@@ -160,9 +161,15 @@ const quotaScheduler = new QuotaScheduler(store, () => {
   checkAlerts();
   void sync.once();
 });
+const claudeQuota = new ClaudeQuotaImporter(store, () => {
+  revision++;
+  checkAlerts();
+  void sync.once();
+});
 async function pauseMonitorWrites() {
   maintenance = true;
   quotaScheduler.stop();
+  claudeQuota.stop();
   collector.stop();
   sync.stop();
   const { refreshQuota } = await import("../collector/quota.js");
@@ -179,7 +186,10 @@ function resumeMonitorWrites() {
   if (!shuttingDown) {
     collector.start();
     sync.start();
-    if (process.env.AIWM_QUOTA_DISABLED !== "1") quotaScheduler.start();
+    if (process.env.AIWM_QUOTA_DISABLED !== "1") {
+      quotaScheduler.start();
+      claudeQuota.start();
+    }
   }
 }
 const historyRecovery = new HistoryRecovery(store, {
@@ -1318,7 +1328,10 @@ server.once("listening", () => {
   else console.log(`AI Work Monitor: http://127.0.0.1:${port}/?launch=${launchToken}`);
   collector.start();
   sync.start();
-  if (process.env.AIWM_QUOTA_DISABLED !== "1") quotaScheduler.start();
+  if (process.env.AIWM_QUOTA_DISABLED !== "1") {
+    quotaScheduler.start();
+    claudeQuota.start();
+  }
   if (!fs.existsSync(path.join(dataDir, "diagnostics.json"))) runDiagnostics();
 });
 // The desktop already owns the single-instance lock. Keep the standalone
@@ -1342,6 +1355,7 @@ const shutdown = async () => {
   // halfway through preparing a consistent backup or applying the transaction.
   while (historyRecovery.busy) await new Promise((resolve) => setTimeout(resolve, 20));
   quotaScheduler.stop();
+  claudeQuota.stop();
   collector.stop();
   sync.stop();
   const { refreshQuota } = await import("../collector/quota.js");

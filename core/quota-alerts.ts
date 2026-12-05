@@ -95,20 +95,29 @@ const minute = 60_000;
 // The same reset can be reported a few seconds apart by the probe and by logs.
 const confirmed = (id: string | null | undefined) => (id && !id.startsWith("unknown:") ? id : null);
 // Known accounts never silence each other. An unconfirmed observation (e.g. a
-// session log) matches any account, since it is usually the probed one.
-const sameAccount = (a: FiredAlert, q: QuotaAlertInput) => {
+// session log) is usually the probed account, so it and that account's alerts
+// silence each other; but when several confirmed accounts share the window, an
+// unconfirmed alert cannot stand in for any one of them.
+const sameAccount = (a: FiredAlert, q: QuotaAlertInput, confirmedAccounts: number) => {
   const x = confirmed(a.accountId),
     y = confirmed(q.accountId);
-  return !x || !y || x === y;
+  if (x && y) return x === y;
+  if (!x && y) return confirmedAccounts <= 1;
+  return true;
 };
-const samePeriod = (a: FiredAlert, q: QuotaAlertInput, provider: string) =>
-  a.provider === provider &&
-  sameAccount(a, q) &&
+const sameWindow = (
+  a: { provider?: string; pool: string; window: string; resetsAt: string | null },
+  q: QuotaAlertInput,
+  provider: string,
+) =>
+  quotaProvider(a) === provider &&
   a.pool === q.pool &&
   a.window === q.window &&
   (a.resetsAt === q.resetsAt ||
     (!!a.resetsAt && !!q.resetsAt && Math.abs(Date.parse(a.resetsAt) - Date.parse(q.resetsAt)) < 10 * minute) ||
     (!a.resetsAt && !q.resetsAt));
+const samePeriod = (a: FiredAlert, q: QuotaAlertInput, provider: string, confirmedAccounts: number) =>
+  sameWindow(a, q, provider) && sameAccount(a, q, confirmedAccounts);
 
 /**
  * Decides which alerts one current quota observation raises. Pure: the caller
@@ -133,23 +142,29 @@ export function quotaAlerts(
     if (now - Date.parse(q.observedAt) > 30 * minute) continue;
     if (q.resetsAt && Date.parse(q.resetsAt) <= now) continue;
     const provider = quotaProvider(q);
+    const confirmedAccounts = new Set(
+      quotas.filter((o) => confirmed(o.accountId) && sameWindow(o, q, provider)).map((o) => o.accountId),
+    ).size;
+    // Only a real 0% is exhausted; 0.4% is still "low", shown as under 1%.
+    const exhausted = q.remainingPercent <= 0;
     const left = Math.max(0, Math.round(q.remainingPercent));
+    const shown = !exhausted && left < 1 ? "不到 1" : String(left);
     // Without a reset time a clear rise above the line is the reset.
     if (!q.resetsAt && left > settings.threshold + 5)
-      kept = kept.filter((a) => !samePeriod(a, q, provider));
-    const done = new Set(kept.filter((a) => samePeriod(a, q, provider)).map((a) => a.level));
+      kept = kept.filter((a) => !samePeriod(a, q, provider, confirmedAccounts));
+    const done = new Set(kept.filter((a) => samePeriod(a, q, provider, confirmedAccounts)).map((a) => a.level));
     const name = `${windowLabel(q.window)}${q.pool && q.pool !== "codex" && q.pool !== provider ? `（${q.pool}）` : ""}`;
     const reset = q.resetsAt ? `，${clock(q.resetsAt, now)} 重置` : "";
     let level: FiredAlert["level"] | null = null,
       title = "",
       body = "";
-    if (left <= 0 && !done.has("exhausted")) {
+    if (exhausted && !done.has("exhausted")) {
       level = "exhausted";
       title = `${providerLabel(provider)} 额度已用完`;
       body = `${name}剩余 0%${reset}。`;
-    } else if (left > 0 && left <= settings.threshold && !done.has("low") && !done.has("exhausted")) {
+    } else if (!exhausted && left <= settings.threshold && !done.has("low") && !done.has("exhausted")) {
       level = "low";
-      title = `${providerLabel(provider)} 额度剩余 ${left}%`;
+      title = `${providerLabel(provider)} 额度剩余 ${shown}%`;
       body = `${name}已低于提醒线 ${settings.threshold}%${reset}。`;
     } else if (
       settings.forecast &&
@@ -161,7 +176,7 @@ export function quotaAlerts(
     ) {
       level = "forecast";
       title = `${providerLabel(provider)} 额度可能提前用完`;
-      body = `${name}剩余 ${left}%，按最近用量预计 ${clock(q.forecast.exhaustsAt, now)} 用完${reset}（估算）。`;
+      body = `${name}剩余 ${shown}%，按最近用量预计 ${clock(q.forecast.exhaustsAt, now)} 用完${reset}（估算）。`;
     }
     if (!level) continue;
     const entry: FiredAlert = { provider, accountId: confirmed(q.accountId), pool: q.pool, window: q.window, resetsAt: q.resetsAt, level, at: new Date(now).toISOString() };

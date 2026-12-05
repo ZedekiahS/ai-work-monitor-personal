@@ -112,6 +112,9 @@ export function UsageReportView({
   const unpricedModels = [
     ...new Set(filtered.filter((x) => x.cost === null).map(modelLabel)),
   ];
+  // The page warns that totals are a lower bound; exports must carry it too.
+  const lowerBound = d?.usageUncertain ? "部分用量无法完整统计，Token 为已确认的最低用量" : null;
+  const lowerBoundColumn = lowerBound ? { 用量说明: lowerBound } : {};
   const exportReport = () =>
     download(
       `ai-usage-report-${period}-${by}.csv`,
@@ -134,6 +137,7 @@ export function UsageReportView({
             缓存记录覆盖: share.coverage,
             ...(by === "platform" && selectedProject ? { 筛选项目: projects.get(selectedProject) } : {}),
             ...(selectedModel ? { 筛选模型: selectedModel } : {}),
+            ...lowerBoundColumn,
           };
         }),
       ),
@@ -169,6 +173,7 @@ export function UsageReportView({
         其中推理: x.reasoning,
         合计Token: x.total,
         "估算费用USD(非账单)": x.estimatedCostUsd ?? "",
+        ...lowerBoundColumn,
       }))),
       "text/csv;charset=utf-8",
     );
@@ -183,7 +188,9 @@ export function UsageReportView({
         platform: query.get("platform"),
         project: selectedProject ? projects.get(selectedProject) : null,
         model: selectedModel || null,
-        note: "Token 按 UTC 日期归入周期；input 含缓存读取，output 含推理。estimatedCostUsd 按本机价格表估算，不是账单，null 表示未定价。",
+        usageUncertain: !!lowerBound,
+        note: "Token 按 UTC 日期归入周期；input 含缓存读取，output 含推理。estimatedCostUsd 按本机价格表估算，不是账单，null 表示未定价。" +
+          (lowerBound ? lowerBound + "。" : ""),
         rows: detail,
       }, null, 2),
       "application/json;charset=utf-8",

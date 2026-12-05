@@ -148,6 +148,47 @@ test("Claude desktop: disabling moves the entry to the platform's list and enabl
   assert.equal(fs.readFileSync(desktop, "utf8").slice(1), JSON.stringify(original, null, 2) + "\n");
 });
 
+test("Claude desktop: restoring the backup taken while a server was disabled keeps it re-enableable", async t => {
+  const { manager, desktop } = setup(t);
+  fs.mkdirSync(path.dirname(desktop), { recursive: true });
+  const fsConfig = { command: "npx", args: ["-y", "fs-mcp"] };
+  fs.writeFileSync(desktop, JSON.stringify({ mcpServers: { fs: fsConfig, other: { command: "x" } } }, null, 2) + "\n");
+  const fsServer = (await manager.scan()).servers.find(s => s.name === "fs")!;
+  const off = await manager.toggle(undefined, fsServer.id, fsServer.revision, false);
+  await manager.toggle(undefined, off.id, off.revision, true);
+  // The newest backup is the file as it was while fs was disabled.
+  const file = (await manager.scan()).files.find(f => f.client === "claude-desktop")!;
+  const restored = await manager.restore(undefined, file.path, file.revision, file.backups[0].id);
+  const fsAfter = restored.servers.find(s => s.client === "claude-desktop" && s.name === "fs")!;
+  assert.ok(fsAfter, "still listed");
+  assert.equal(fsAfter.enabled, false);
+  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(desktop, "utf8")).mcpServers), ["other"]);
+  const on = await manager.toggle(undefined, fsAfter.id, fsAfter.revision, true);
+  assert.equal(on.enabled, true);
+  assert.deepEqual(JSON.parse(fs.readFileSync(desktop, "utf8")).mcpServers.fs, fsConfig);
+  // Restoring a file that has the server again takes it out of the stash.
+  const disabled = (await manager.scan()).servers.find(s => s.client === "claude-desktop" && s.name === "fs")!;
+  await manager.toggle(undefined, disabled.id, disabled.revision, false);
+  const latest = (await manager.scan()).files.find(f => f.client === "claude-desktop")!;
+  const back = await manager.restore(undefined, latest.path, latest.revision, latest.backups[0].id);
+  const names = back.servers.filter(s => s.client === "claude-desktop").map(s => [s.name, s.enabled]);
+  assert.deepEqual(names, [["fs", true], ["other", true]]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(path.dirname(desktop), "..", "data", "mcp-disabled.json"), "utf8")), {});
+});
+
+test("Claude desktop: a backup can be restored over a config that is not valid JSON", async t => {
+  const { manager, desktop } = setup(t);
+  fs.mkdirSync(path.dirname(desktop), { recursive: true });
+  fs.writeFileSync(desktop, JSON.stringify({ mcpServers: { fs: { command: "npx" } } }, null, 2) + "\n");
+  const fsServer = (await manager.scan()).servers.find(s => s.name === "fs")!;
+  await manager.toggle(undefined, fsServer.id, fsServer.revision, false);
+  fs.writeFileSync(desktop, "{ broken");
+  const file = (await manager.scan()).files.find(f => f.client === "claude-desktop")!;
+  const restored = await manager.restore(undefined, file.path, file.revision, file.backups[0].id);
+  assert.deepEqual(JSON.parse(fs.readFileSync(desktop, "utf8")).mcpServers, { fs: { command: "npx" } });
+  assert.ok(restored.servers.some(s => s.client === "claude-desktop" && s.name === "fs" && s.enabled));
+});
+
 test("broken configs are reported per file without hiding the others", async t => {
   const { write, manager } = setup(t);
   write(".claude.json", "{ not json");

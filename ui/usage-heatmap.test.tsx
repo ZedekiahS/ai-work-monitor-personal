@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { dayColumns, heatLevel } from "./src/usage-heatmap";
+import { dayColumns, heatLevel, recentStart } from "./src/usage-heatmap";
 
 test("热力图按 0–4 级着色，0 只表示没有用量", () => {
   assert.equal(heatLevel(0, 100), 0);
@@ -18,4 +18,13 @@ test("按日热力图的列从周一开始，范围外的格子留空", () => {
   assert.deepEqual(cols[0], [null, null, null, "2026-11-26", "2026-11-27", "2026-11-28", "2026-11-29"]);
   assert.deepEqual(cols[1], ["2026-11-30", "2026-12-01", null, null, null, null, null]);
   assert.deepEqual(dayColumns("2026-12-02", "2026-12-01"), []);
+});
+
+test("近 N 天正好包含 N 个 UTC 日期（含今天）", () => {
+  const now = Date.parse("2026-12-05T03:30:00Z");
+  for (const n of [7, 30, 90]) {
+    const from = recentStart(n, now);
+    assert.equal(dayColumns(from, "2026-12-05").flat().filter(Boolean).length, n);
+  }
+  assert.equal(recentStart(7, now), "2026-11-29");
 });

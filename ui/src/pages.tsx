@@ -55,7 +55,7 @@ import {
 } from "./components";
 import { AgentTree } from "./sessions";
 import { UsageReportView } from "./usage-report";
-import { UsageHeatmap } from "./usage-heatmap";
+import { UsageHeatmap, recentStart } from "./usage-heatmap";
 import { WasteView } from "./waste";
 import { CacheReadShare, cacheShareLabel, sumCacheCoverage, type CacheCoverage } from "./cache-read-share";
 import { PersonalSyncPage, SyncStatus } from "./sync";
@@ -291,7 +291,7 @@ export function OverviewPage({
                   ) : (
                     <div className="compact-empty">
                       {p.platform === "claude-code"
-                        ? "本机暂时读不到 Claude Code 的额度。"
+                        ? "额度来自 Claude 桌面版的用量记录，它只在最近 24 小时内打开过托盘里的用量面板时才更新。打开一次即可恢复。"
                         : p.other.length
                           ? "额度已过期，请刷新。"
                           : "暂无额度数据，请刷新。"}
@@ -499,11 +499,7 @@ export function UsagePage({
     [from, setFrom] = useState(""),
     [to, setTo] = useState(""),
     [platform, setPlatform] = useState("");
-  const start = from
-    ? new Date(from).toISOString()
-    : new Date(new Date().setDate(new Date().getDate() - days))
-        .toISOString()
-        .slice(0, 10);
+  const start = from ? new Date(from).toISOString() : recentStart(days);
   const q = new URLSearchParams({
     from: start,
     ...(to ? { to: new Date(to + "T23:59:59.999Z").toISOString() } : {}),
