@@ -11,6 +11,12 @@ export function heatLevel(value: number, max: number) {
   return Math.min(4, Math.max(1, Math.ceil((value / max) * 4)));
 }
 
+/** First UTC date of "the last n days", today (UTC) included: n dates in all. */
+export function recentStart(days: number, now = Date.now()) {
+  const today = Date.parse(new Date(now).toISOString().slice(0, 10) + "T00:00:00Z");
+  return new Date(today - (days - 1) * dayMs).toISOString().slice(0, 10);
+}
+
 /** Monday-first week columns covering from..to (UTC dates); null cells fall outside the range. */
 export function dayColumns(from: string, to: string) {
   const start = Date.parse(from + "T00:00:00Z"), end = Date.parse(to + "T00:00:00Z");

@@ -167,3 +167,32 @@ test("明细导出按周期、工具、项目和模型逐行输出 CSV 和 JSON"
     ]);
   } finally { await act(async () => view.unmount()); }
 });
+
+test("用量不完整时，导出的 CSV 和 JSON 都注明是最低用量", async t => {
+  const rows = [{ period: "2026-11-26", platform: "codex", projectKey: "a", project: "app", model: "m",
+    input: 10, cached: 0, cacheKnownInput: 0, cacheKnownRead: 0, output: 0, reasoning: 0, total: 10, cost: null }];
+  let uncertain = true;
+  const fetchBlob = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", async () => Response.json({ rows, prices: [], usageUncertain: uncertain }));
+  const link = { href: "", download: "", click() {} };
+  Object.assign(globalThis, { document: { createElement: () => link } });
+  t.after(() => { Reflect.deleteProperty(globalThis, "document"); });
+  let view!: ReactTestRenderer;
+  await act(async () => { view = create(<UsageReportView query={new URLSearchParams()} revision={0} />); });
+  t.after(() => act(async () => view.unmount()));
+  const exported = async (label: string) => {
+    view.root.findAllByType("button").find(b => b.children.includes(label))!.props.onClick();
+    return (await fetchBlob(link.href)).text();
+  };
+  for (const label of ["当前表格（CSV）", "明细（CSV）"]) {
+    const [columns, values] = (await exported(label)).trim().split("\r\n").map(line => line.slice(1, -1).split('","'));
+    assert.match(values[columns.indexOf("用量说明")], /最低用量/, label);
+  }
+  const json = JSON.parse(await exported("明细（JSON）"));
+  assert.equal(json.usageUncertain, true);
+  assert.match(json.note, /最低用量/);
+  uncertain = false;
+  await act(async () => view.update(<UsageReportView query={new URLSearchParams()} revision={1} />));
+  assert.doesNotMatch(await exported("明细（CSV）"), /用量说明/);
+  assert.equal(JSON.parse(await exported("明细（JSON）")).usageUncertain, false);
+});

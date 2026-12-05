@@ -55,7 +55,7 @@ import {
 } from "./components";
 import { AgentTree } from "./sessions";
 import { UsageReportView } from "./usage-report";
-import { UsageHeatmap } from "./usage-heatmap";
+import { UsageHeatmap, recentStart } from "./usage-heatmap";
 import { WasteView } from "./waste";
 import { CacheReadShare, cacheShareLabel, sumCacheCoverage, type CacheCoverage } from "./cache-read-share";
 import { PersonalSyncPage, SyncStatus } from "./sync";
@@ -499,11 +499,7 @@ export function UsagePage({
     [from, setFrom] = useState(""),
     [to, setTo] = useState(""),
     [platform, setPlatform] = useState("");
-  const start = from
-    ? new Date(from).toISOString()
-    : new Date(new Date().setDate(new Date().getDate() - days))
-        .toISOString()
-        .slice(0, 10);
+  const start = from ? new Date(from).toISOString() : recentStart(days);
   const q = new URLSearchParams({
     from: start,
     ...(to ? { to: new Date(to + "T23:59:59.999Z").toISOString() } : {}),
