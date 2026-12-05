@@ -47,3 +47,22 @@ test("MCP page hides secrets until asked and toggles with the revision it showed
   assert.ok(!text().includes("real-secret"), "re-hidden after refresh");
 });
 
+
+test("the enabled filter leaves out servers whose state depends on an unopened project", async t => {
+  const pending = server("ctx", true, { id: JSON.stringify(["claude-code", "user", "ctx"]), client: "claude-code", enabled: null, canToggle: false });
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    if (url.endsWith("/projects")) return Response.json({ folders: [] });
+    if (url.endsWith("/mcp/scan")) return Response.json({ folder: null, files: [file], servers: [server("docs", true), server("web", false), pending] });
+    assert.fail(url);
+  });
+  let view!: ReactTestRenderer;
+  await act(async () => { view = create(<McpPage/>); });
+  t.after(() => act(() => view.unmount()));
+  const listed = () => view.root.findAllByProps({ className: "mcp-row" }).map(row => row.findByType("strong").children[0]);
+  assert.deepEqual(listed(), ["docs", "web", "ctx"]);
+  const status = view.root.findAllByType("select").find(s => s.findAllByType("option").some(o => o.props.value === "on"))!;
+  await act(async () => { status.props.onChange({ target: { value: "on" } }); });
+  assert.deepEqual(listed(), ["docs"]);
+  await act(async () => { status.props.onChange({ target: { value: "off" } }); });
+  assert.deepEqual(listed(), ["web"]);
+});
