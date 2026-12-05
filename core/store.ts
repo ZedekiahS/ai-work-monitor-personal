@@ -270,8 +270,8 @@ export class Store {
     }
     return true;
   }
-  addQuota(q: Quota) {
-    this.db
+  addQuota(q: Quota): boolean {
+    const added = this.db
       .prepare("INSERT OR IGNORE INTO quotas VALUES(?,?,?,?,?,?)")
       .run(
         q.id,
@@ -303,6 +303,7 @@ export class Store {
         "账号额度偏低",
         `${q.pool} / ${q.window} 分钟窗口：剩余 ${q.remainingPercent}%（账号级观察）`,
       );
+    return added.changes > 0;
   }
   notify(id: string, title: string, body: string) {
     const pref = this.getSetting<any>("preferences", {}).notifications;
@@ -383,7 +384,9 @@ export class Store {
           now,
         ),
         freshness:
-          now - Date.parse(q.observedAt) < 120000 &&
+          // The Claude desktop app samples every 5 to 60 minutes, not on demand.
+          now - Date.parse(q.observedAt) <
+            (q.pool === "claude-code" ? 30 * 60_000 : 120000) &&
           (!q.resetsAt || Date.parse(q.resetsAt) > now)
             ? "fresh"
             : "stale",

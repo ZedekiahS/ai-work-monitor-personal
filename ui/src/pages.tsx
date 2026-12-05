@@ -288,7 +288,7 @@ export function OverviewPage({
                   ) : (
                     <div className="compact-empty">
                       {p.platform === "claude-code"
-                        ? "本机暂时读不到 Claude Code 的额度。"
+                        ? "额度来自 Claude 桌面版的用量记录，它只在最近 24 小时内打开过托盘里的用量面板时才更新。打开一次即可恢复。"
                         : p.other.length
                           ? "额度已过期，请刷新。"
                           : "暂无额度数据，请刷新。"}
