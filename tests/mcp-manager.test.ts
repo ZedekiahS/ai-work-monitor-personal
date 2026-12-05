@@ -156,3 +156,24 @@ test("broken configs are reported per file without hiding the others", async t =
   assert.match(inv.files.find(f => f.client === "claude-code")!.issue!, /JSON/);
   assert.equal(inv.servers.filter(s => s.client === "codex").length, 2);
 });
+
+test("Codex: project-level servers can be toggled", async t => {
+  const { write, read, manager, project } = setup(t);
+  write("project/.codex/config.toml", `[mcp_servers.local]\ncommand = "node"\n`);
+  const local = (await manager.scan(project)).servers.find(s => s.scope === "project")!;
+  const off = await manager.toggle(project, local.id, local.revision, false);
+  assert.equal(off.enabled, false);
+  assert.ok(read("project/.codex/config.toml").includes("enabled = false"));
+});
+
+test("Claude desktop: concurrent toggles keep every stashed declaration", async t => {
+  const { manager, desktop } = setup(t);
+  fs.mkdirSync(path.dirname(desktop), { recursive: true });
+  fs.writeFileSync(desktop, JSON.stringify({ mcpServers: { a: { command: "a" }, b: { command: "b" } } }, null, 2));
+  const [a, b] = (await manager.scan()).servers;
+  const results = await Promise.allSettled([manager.toggle(undefined, a.id, a.revision, false), manager.toggle(undefined, b.id, b.revision, false)]);
+  assert.ok(results.every(r => r.status === "fulfilled"));
+  const after = (await manager.scan()).servers;
+  assert.deepEqual(after.map(s => [s.name, s.enabled]), [["a", false], ["b", false]]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(desktop, "utf8")).mcpServers, {});
+});

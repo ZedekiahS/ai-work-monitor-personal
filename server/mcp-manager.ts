@@ -410,7 +410,19 @@ export class McpManager {
     return config;
   }
 
-  async toggle(folderInput: unknown, id: unknown, revision: unknown, enabled: unknown): Promise<McpServer> {
+  // Writes (and the desktop stash, which spans two files) run one at a time.
+  private queue: Promise<unknown> = Promise.resolve();
+  private serial<T>(task: () => Promise<T>): Promise<T> {
+    const run = this.queue.then(task, task);
+    this.queue = run.catch(() => undefined);
+    return run;
+  }
+
+  toggle(folderInput: unknown, id: unknown, revision: unknown, enabled: unknown): Promise<McpServer> {
+    return this.serial(() => this.toggleNow(folderInput, id, revision, enabled));
+  }
+
+  private async toggleNow(folderInput: unknown, id: unknown, revision: unknown, enabled: unknown): Promise<McpServer> {
     if (typeof enabled !== "boolean") throw Error("请选择启用或停用。");
     const { inventory, server } = await this.find(folderInput, id);
     if (server.revision !== revision) throw new McpConflict();
@@ -427,7 +439,7 @@ export class McpManager {
         decl.enabled = enabled;
         if (canonical(expected) !== canonical(after)) throw Error("自动修改会影响其他配置项，已取消。请在 config.toml 中手动设置 enabled。");
         return next;
-      }, server);
+      }, server, folder);
     } else if (server.client === "claude-code") {
       await this.commit(this.claudeUser(), async (text) => {
         const doc = JSON.parse(text);
@@ -543,7 +555,11 @@ export class McpManager {
     }
   }
 
-  async restore(folderInput: unknown, file: unknown, revision: unknown, id: unknown) {
+  restore(folderInput: unknown, file: unknown, revision: unknown, id: unknown) {
+    return this.serial(() => this.restoreNow(folderInput, file, revision, id));
+  }
+
+  private async restoreNow(folderInput: unknown, file: unknown, revision: unknown, id: unknown) {
     if (typeof id !== "string" || !backupId.test(id)) throw Error("请选择备份。");
     const inventory = await this.scan(folderInput);
     const target = inventory.files.find(f => f.path === file);
