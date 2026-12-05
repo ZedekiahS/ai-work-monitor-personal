@@ -67,6 +67,17 @@ test("Codex rollout: unchanged re-reads, edits reset, repeated failures", () => 
   assert.match(r.hints.find((h) => h.code === "repeated_failure")!.detail, /npm test.*3 次/);
 });
 
+test("Codex rollout: different patches are not repeated calls", () => {
+  const a = new TranscriptAnalyzer("codex");
+  for (let i = 0; i < 6; i++) {
+    a.line(JSON.stringify({ type: "response_item", payload: { type: "custom_tool_call", name: "apply_patch", call_id: "p" + i, input: `*** Begin Patch\n*** Update File: src/f${i}.ts\n@@\n*** End Patch` } }));
+    a.line(JSON.stringify({ type: "response_item", payload: { type: "custom_tool_call_output", call_id: "p" + i, output: "Exit code: 1\nOutput:\npatch failed" } }));
+  }
+  const codes = a.result().hints.map((h) => h.code);
+  assert.ok(!codes.includes("identical_calls"));
+  assert.ok(!codes.includes("repeated_failure"));
+});
+
 test("Codex rollout: inherited parent history before the cutoff is ignored", () => {
   const a = new TranscriptAnalyzer("codex", { skipBefore: 6 });
   for (let i = 0; i < 6; i++) a.line(codexCall("old" + i, "cat x"));
@@ -114,6 +125,12 @@ test("ranking orders sessions by tokens in the period and counts events", (t) =>
   for (let i = 0; i < 10; i++) add("b" + i, "big", `2026-12-01T10:0${i}:00Z`, 200_000, 190_000);
   add("s0", "small", "2026-12-01T11:00:00Z", 5_000, 0);
   add("old", "small", "2026-11-01T11:00:00Z", 9_000_000, 0); // outside the period
+  // Checkpoint deltas may span several requests: only the last-request counter shows context size.
+  const snap = (id: string, lastInput?: number) =>
+    point.run(id, "small", "2026-12-01T12:00:00Z", "gpt-x", "p", null, JSON.stringify({ input: 400_000, cached: 0, output: 0, reasoning: 0, total: 400_000 }),
+      JSON.stringify({ provider: "codex", kind: "usage_snapshot", data: lastInput ? { lastUsage: { input: lastInput } } : {} }));
+  snap("snap1");
+  snap("snap2", 90_000);
   const event = store.db.prepare("INSERT INTO events VALUES(?,?,?,?,?,?,?,?,?)");
   const ev = (id: string, s: string, kind: string, data = {}) =>
     event.run(id, s, null, kind, "2026-12-01T10:00:00Z", "src", null, "p", JSON.stringify({ kind, data }));
@@ -123,7 +140,7 @@ test("ranking orders sessions by tokens in the period and counts events", (t) =>
   ev("f2", "big", "tool_finished", { status: "observed" });
   const r = wasteRanking(store.db, new URLSearchParams({ from: "2026-11-30" }));
   assert.equal(r.sessionCount, 2);
-  assert.equal(r.total, 10 * 201_000 + 6_000);
+  assert.equal(r.total, 10 * 201_000 + 6_000 + 800_000);
   assert.deepEqual(r.sessions.map((s) => s.sessionId), ["big", "small"]);
   const big = r.sessions[0];
   assert.equal(big.title, "大任务");
@@ -133,6 +150,11 @@ test("ranking orders sessions by tokens in the period and counts events", (t) =>
   assert.equal(big.toolCalls, 3);
   assert.equal(big.toolErrors, 1);
   assert.deepEqual(big.hints.map((h) => h.code), ["long_context"]);
+  const small = r.sessions[1];
+  assert.equal(small.total, 806_000);
+  assert.equal(small.responses, 2);
+  assert.equal(small.maxInput, 90_000);
+  assert.equal(small.longContextResponses, 0);
 });
 
 test("transcript diagnosis reads the indexed Codex rollout inside its source", async (t) => {

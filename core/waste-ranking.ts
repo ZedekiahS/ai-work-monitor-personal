@@ -10,6 +10,27 @@ export interface WasteRanking {
   sessions: (SessionCost & { hints: Hint[] })[];
 }
 
+/**
+ * Input of one request, when the point shows it. A response record is one
+ * request; a cumulative checkpoint delta can span several, so only the
+ * last-request counter that Codex writes beside it is used.
+ */
+export function requestInput(kind: unknown, usage: Usage, lastInput: unknown): number | null {
+  if (kind === "usage_response") return usage.input;
+  return typeof lastInput === "number" && Number.isFinite(lastInput) ? lastInput : null;
+}
+
+/** Largest single-request input of a session, or 0 when no point shows one. */
+export function maxRequestInput(db: DatabaseSync, sessionId: string) {
+  let max = 0;
+  for (const r of db
+    .prepare(`SELECT usage,json_extract(event_json,'$.kind') kind,json_extract(event_json,'$.data.lastUsage.input') lastInput
+      FROM usage_points WHERE session_id=?`)
+    .all(sessionId) as any[])
+    max = Math.max(max, requestInput(r.kind, JSON.parse(r.usage), r.lastInput) ?? 0);
+  return max;
+}
+
 export function wasteRanking(db: DatabaseSync, params = new URLSearchParams()): WasteRanking {
   const from = params.get("from") ?? "",
     to = params.get("to") ?? "9999",
@@ -18,6 +39,7 @@ export function wasteRanking(db: DatabaseSync, params = new URLSearchParams()): 
   const rows = db
     .prepare(`
       SELECT u.session_id id,u.usage,u.occurred_at at,
+        json_extract(u.event_json,'$.kind') kind,json_extract(u.event_json,'$.data.lastUsage.input') lastInput,
         json_extract(u.event_json,'$.provider') platform,
         json_extract(u.event_json,'$.data.cacheReadKnown') cacheReadKnown,
         ((json_extract(u.event_json,'$.data.usageBasis')='response_record'
@@ -47,11 +69,15 @@ export function wasteRanking(db: DatabaseSync, params = new URLSearchParams()): 
     s.input += u.input;
     s.cached += u.cached;
     s.output += u.output;
-    s.responses++;
-    s.maxInput = Math.max(s.maxInput, u.input);
-    if (u.input >= longContext) {
-      s.longContextResponses++;
-      s.longContextTokens += u.total;
+    const request = requestInput(r.kind, u, r.lastInput);
+    if (request !== null) {
+      s.responses++;
+      s.maxInput = Math.max(s.maxInput, request);
+      if (request >= longContext) {
+        s.longContextResponses++;
+        // A checkpoint delta's tokens all count: its latest request was long.
+        s.longContextTokens += u.total;
+      }
     }
     if (r.cacheReadKnown === 1 || (r.cacheReadKnown === null && r.legacyResponse === 1 && legacyResponseCacheKnown(s.platform, u))) {
       s.cacheKnownInput += u.input;

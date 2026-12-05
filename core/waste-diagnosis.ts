@@ -28,6 +28,7 @@ export interface SessionCost {
   input: number;
   cached: number;
   output: number;
+  /** Points that show a single request's input; 0 means context size is unknown. */
   responses: number;
   /** Largest single request input (cached reads included): the context size. */
   maxInput: number;
@@ -274,8 +275,11 @@ export class TranscriptAnalyzer {
       else if (typeof args?.command === "string") cmd = args.command;
       else if (typeof args?.cmd === "string") cmd = args.cmd;
       if (name === "apply_patch" || /\*\*\* Begin Patch/.test(cmd)) {
-        for (const f of patchFiles(typeof args === "string" ? args : cmd || JSON.stringify(args))) this.edited(f);
-        this.started(p.call_id ?? null, name, null, "apply_patch");
+        const patch = typeof args === "string" ? args : cmd || JSON.stringify(args);
+        const files = patchFiles(patch);
+        for (const f of files) this.edited(f);
+        // Different patches are different calls; only identical text repeats.
+        this.started(p.call_id ?? null, name, patch, files.length ? `apply_patch ${files.map(fileLabel).join(", ")}` : "apply_patch");
         return;
       }
       const path = args?.path ?? args?.file_path;
