@@ -1,0 +1,164 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { budgetAlerts, quotaAlerts, validAlertSettings, type FiredAlert, type QuotaAlertInput } from "../core/quota-alerts.js";
+import { Store } from "../core/store.js";
+
+const now = Date.parse("2026-12-05T06:00:00Z");
+const iso = (ms: number) => new Date(ms).toISOString();
+const quota = (remainingPercent: number, extra: Partial<QuotaAlertInput> = {}): QuotaAlertInput => ({
+  accountId: "codex:a",
+  pool: "codex",
+  window: "300",
+  remainingPercent,
+  resetsAt: iso(now + 3 * 3600_000),
+  observedAt: iso(now - 30_000),
+  ...extra,
+});
+const rules = { quota: true, forecast: true, threshold: 15 };
+
+test("low quota alerts once per reset period, then exhausted once", () => {
+  let fired: FiredAlert[] = [];
+  let r = quotaAlerts([quota(40)], rules, fired, now);
+  assert.equal(r.alerts.length, 0);
+  r = quotaAlerts([quota(12)], rules, r.fired, now);
+  assert.equal(r.alerts.length, 1);
+  assert.match(r.alerts[0].title, /Codex 额度剩余 12%/);
+  assert.match(r.alerts[0].body, /5 小时窗口/);
+  fired = r.fired;
+  r = quotaAlerts([quota(10)], rules, fired, now);
+  assert.equal(r.alerts.length, 0, "same level, same period");
+  r = quotaAlerts([quota(0)], rules, r.fired, now);
+  assert.equal(r.alerts.length, 1);
+  assert.match(r.alerts[0].title, /已用完/);
+  r = quotaAlerts([quota(0)], rules, r.fired, now);
+  assert.equal(r.alerts.length, 0);
+  // After reset a new period alerts again.
+  const later = now + 4 * 3600_000;
+  r = quotaAlerts(
+    [quota(10, { resetsAt: iso(later + 5 * 3600_000), observedAt: iso(later) })],
+    rules,
+    r.fired,
+    later,
+  );
+  assert.equal(r.alerts.length, 1);
+});
+
+test("probe and session-log observations of the same window alert once", () => {
+  const r = quotaAlerts(
+    [
+      quota(10),
+      quota(11, { accountId: "unknown:source:x", resetsAt: iso(now + 3 * 3600_000 + 20_000) }),
+    ],
+    rules,
+    [],
+    now,
+  );
+  assert.equal(r.alerts.length, 1);
+});
+
+test("forecast alerts only above the line and only once", () => {
+  const forecast = { status: "exhausts" as const, perHour: 30, basisMinutes: 60, exhaustsAt: iso(now + 3600_000) };
+  let r = quotaAlerts([quota(40, { forecast })], rules, [], now);
+  assert.equal(r.alerts.length, 1);
+  assert.match(r.alerts[0].title, /可能提前用完/);
+  assert.match(r.alerts[0].body, /估算/);
+  r = quotaAlerts([quota(35, { forecast })], rules, r.fired, now);
+  assert.equal(r.alerts.length, 0);
+  // Low still follows a forecast alert.
+  r = quotaAlerts([quota(14, { forecast })], rules, r.fired, now);
+  assert.equal(r.alerts.length, 1);
+  assert.equal(quotaAlerts([quota(40, { forecast })], { ...rules, forecast: false }, [], now).alerts.length, 0);
+});
+
+test("stale, reset, unknown and disabled quotas do not alert", () => {
+  assert.equal(quotaAlerts([quota(5, { observedAt: iso(now - 31 * 60_000) })], rules, [], now).alerts.length, 0);
+  assert.equal(quotaAlerts([quota(5, { resetsAt: iso(now - 1000) })], rules, [], now).alerts.length, 0);
+  assert.equal(quotaAlerts([quota(5, { remainingPercent: null })], rules, [], now).alerts.length, 0);
+  assert.equal(quotaAlerts([quota(5)], { ...rules, quota: false }, [], now).alerts.length, 0);
+});
+
+test("Claude quotas without reset times re-arm after a clear rise", () => {
+  const claude = (left: number) =>
+    quota(left, { pool: "claude-code", accountId: "claude:x", resetsAt: null, window: "10080" });
+  let r = quotaAlerts([claude(10)], rules, [], now);
+  assert.equal(r.alerts.length, 1);
+  assert.match(r.alerts[0].title, /^Claude 额度剩余 10%/);
+  assert.match(r.alerts[0].body, /7 天窗口/);
+  r = quotaAlerts([claude(9)], rules, r.fired, now);
+  assert.equal(r.alerts.length, 0);
+  r = quotaAlerts([claude(95)], rules, r.fired, now);
+  assert.equal(r.alerts.length, 0);
+  r = quotaAlerts([claude(12)], rules, r.fired, now + 60_000);
+  assert.equal(r.alerts.length, 1);
+});
+
+test("budget alerts at 80% and 100% once per day and month", () => {
+  const settings = { dailyBudgetUsd: 10, monthlyBudgetUsd: 100 };
+  const spent = (dayUsd: number, monthUsd: number, day = "2026-12-05") => ({ day, dayUsd, month: day.slice(0, 7), monthUsd });
+  let r = budgetAlerts(spent(5, 50), settings, []);
+  assert.equal(r.alerts.length, 0);
+  r = budgetAlerts(spent(8.5, 50), settings, r.fired);
+  assert.deepEqual(r.alerts.map((a) => a.title), ["今日估算费用已到预算 80%"]);
+  r = budgetAlerts(spent(9, 50), settings, r.fired);
+  assert.equal(r.alerts.length, 0);
+  r = budgetAlerts(spent(12, 101), settings, r.fired);
+  assert.deepEqual(r.alerts.map((a) => a.title), ["今日估算费用已超预算", "本月估算费用已超预算"]);
+  r = budgetAlerts(spent(9, 101, "2026-12-06"), settings, r.fired);
+  assert.deepEqual(r.alerts.map((a) => a.title), ["今日估算费用已到预算 80%"]);
+  assert.equal(budgetAlerts(spent(99, 999), { dailyBudgetUsd: null, monthlyBudgetUsd: null }, []).alerts.length, 0);
+});
+
+test("alert settings validate and keep unspecified fields", () => {
+  const old = validAlertSettings({});
+  assert.deepEqual(old, { quota: true, forecast: true, dailyBudgetUsd: null, monthlyBudgetUsd: null });
+  assert.deepEqual(validAlertSettings({ dailyBudgetUsd: "12.345" }, { ...old, quota: false }), {
+    ...old,
+    quota: false,
+    dailyBudgetUsd: 12.35,
+  });
+  assert.equal(validAlertSettings({ monthlyBudgetUsd: 0 }).monthlyBudgetUsd, null);
+  assert.throws(() => validAlertSettings({ quota: "yes" }));
+  assert.throws(() => validAlertSettings({ dailyBudgetUsd: -1 }));
+});
+
+test("store turns any stored quota into one system notification", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "aiwm-alerts-"));
+  const store = new Store(dir);
+  t.after(() => {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  // Outside quiet hours whatever the test machine's clock says.
+  store.setSetting("preferences", { notifications: { enabled: false, quietStart: 0, quietEnd: 0, quotaThreshold: 15 } });
+  const at = Date.now();
+  store.addQuota({
+    id: "q1",
+    accountId: "codex:a",
+    pool: "codex",
+    window: "300",
+    remainingPercent: 8,
+    resetsAt: iso(at + 3600_000),
+    observedAt: iso(at - 1000),
+    freshness: "fresh",
+    sourceId: "probe",
+  });
+  assert.equal(store.checkAlerts(at).length, 1);
+  assert.equal(store.checkAlerts(at + 60_000).length, 0);
+  const rows = store.db.prepare("SELECT json FROM notifications WHERE acked=0").all() as any[];
+  assert.equal(rows.length, 1);
+  assert.match(JSON.parse(rows[0].json).title, /Codex 额度剩余 8%/);
+  // Quiet hours hold the alert back without marking it announced.
+  const hour = new Date(at).getHours();
+  store.setSetting("alerts", { quota: true, forecast: true, dailyBudgetUsd: null, monthlyBudgetUsd: null });
+  store.setSetting("quotaAlertsFired", []);
+  store.setSetting("preferences", { notifications: { quietStart: hour, quietEnd: (hour + 1) % 24, quotaThreshold: 15 } });
+  assert.equal(store.checkAlerts(at).length, 0);
+  assert.deepEqual(store.getSetting("quotaAlertsFired", []), []);
+  // Budgets run against the usage report; no usage means no alert.
+  store.setSetting("preferences", { notifications: { quietStart: 0, quietEnd: 0, quotaThreshold: 15 } });
+  store.setSetting("alerts", { quota: false, forecast: false, dailyBudgetUsd: 1, monthlyBudgetUsd: 5 });
+  assert.equal(store.checkAlerts(at).length, 0);
+});
