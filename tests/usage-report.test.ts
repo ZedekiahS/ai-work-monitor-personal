@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { estimateCost, periodOf, validPrices } from "../core/usage-report.js";
-import { Store } from "../core/store.js";
+import { Store, localOffset } from "../core/store.js";
 
 test("periods use UTC dates, weeks start on Monday", () => {
   assert.equal(periodOf("2026-11-28", "day"), "2026-11-28");
@@ -205,4 +205,16 @@ test("usage hours bucket by weekday and hour in the caller's time zone", (t) => 
   assert.equal(east8[1][18], 5);
   assert.equal(east8[4][4], 7);
   assert.equal(east8.flat().reduce((n, v) => n + v, 0), 12);
+  const shanghai = store.usage(new URLSearchParams({ tz: "Asia/Shanghai" })).hours;
+  assert.deepEqual(shanghai, east8);
+});
+
+test("named time zones use the offset in force at each event, across DST", () => {
+  const ny = localOffset("America/New_York");
+  assert.equal(ny(Date.parse("2026-10-05T04:30:00Z")), -240); // EDT: Monday 00:30
+  assert.equal(ny(Date.parse("2026-12-05T04:30:00Z")), -300); // EST
+  assert.equal(localOffset("Asia/Kolkata")(Date.parse("2026-12-05T00:00:00Z")), 330);
+  assert.equal(localOffset("480")(0), 480);
+  assert.equal(localOffset("Not/AZone")(0), 0);
+  assert.equal(localOffset(null)(0), 0);
 });

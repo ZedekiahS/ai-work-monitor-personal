@@ -506,7 +506,7 @@ export function UsagePage({
     ...(platform ? { platform } : {}),
   });
   const trendQuery = new URLSearchParams(q);
-  trendQuery.set("tz", String(-new Date().getTimezoneOffset()));
+  trendQuery.set("tz", Intl.DateTimeFormat().resolvedOptions().timeZone || String(-new Date().getTimezoneOffset()));
   const r = useResource<UsageReport>(view === "trend" ? `/api/usage?${trendQuery}` : null, revision),
     d = r.data;
   const official = d?.officialUsage
