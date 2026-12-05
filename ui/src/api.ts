@@ -234,7 +234,14 @@ export type Detail = {
   notes: string;
   pinned: boolean;
 };
+export type AlertSettings = {
+  quota: boolean;
+  forecast: boolean;
+  dailyBudgetUsd: number | null;
+  monthlyBudgetUsd: number | null;
+};
 export type Settings = {
+  alerts?: AlertSettings;
   backups: string[];
   pollMs: number;
   staleMs: number;
