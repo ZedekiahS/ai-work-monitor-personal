@@ -12,6 +12,8 @@ import { DatabaseSync, backup } from "node:sqlite";
 import { Store } from "../core/store.js";
 import { validPrices } from "../core/usage-report.js";
 import { claudeTranscriptEvents, renderSessionHtml } from "../core/session-export.js";
+import { wasteRanking } from "../core/waste-ranking.js";
+import { diagnoseTranscript } from "../collector/waste-transcript.js";
 import { receiveDesktopKey } from "../core/credentials.js";
 import { ExportSnapshots } from "../core/pagination.js";
 import { Collector } from "../collector/collector.js";
@@ -502,6 +504,25 @@ const server = http.createServer(async (req, res) => {
       }
       if (p === "/api/usage") {
         json(res, 200, store.usage(url.searchParams));
+        return;
+      }
+      if (p === "/api/usage/waste") {
+        json(res, 200, wasteRanking(store.db, url.searchParams));
+        return;
+      }
+      const waste = p.match(/^\/api\/usage\/waste\/([^/]+)$/);
+      if (waste) {
+        const id = decodeURIComponent(waste[1]);
+        const row = store.db.prepare("SELECT id,source_id FROM sessions WHERE id=?").get(id) as any;
+        if (!row) {
+          json(res, 404, { error: "未找到会话" });
+          return;
+        }
+        const maxInput = (store.db
+          .prepare("SELECT max(json_extract(usage,'$.input')) n FROM usage_points WHERE session_id=?")
+          .get(id) as any)?.n ?? 0;
+        json(res, 200, await diagnoseTranscript(store.db, collector.configs(), { id, sourceId: row.source_id }, maxInput,
+          (sid, source) => collector.indexedClaudeTranscript(sid, source)));
         return;
       }
       if (p === "/api/usage/report") {
