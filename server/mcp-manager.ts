@@ -583,11 +583,15 @@ export class McpManager {
    * the restored file brings back leave the stash.
    */
   private async restoreDesktop(file: string, current: Buffer | null, next: Buffer) {
+    // An unreadable file (e.g. the broken config a backup is meant to fix) has
+    // no servers to reconcile; it must not block the restore itself.
     const servers = (bytes: Buffer | null): Json => {
       if (!bytes) return {};
-      const text = decode(bytes);
-      const doc = text.trim() ? JSON.parse(text) : {};
-      return map(doc) && map(doc.mcpServers) ? doc.mcpServers : {};
+      try {
+        const text = decode(bytes);
+        const doc = text.trim() ? JSON.parse(text) : {};
+        return map(doc) && map(doc.mcpServers) ? doc.mcpServers : {};
+      } catch { return {}; }
     };
     const now = servers(current), restored = servers(next);
     const key = path.resolve(file);
