@@ -181,3 +181,28 @@ test("the saved Haiku default stays unpriced until explicitly confirmed; custom 
   assert.equal(store.usageReport().rows[0].cost, 0.1);
   assert.equal(store.usageReport().haikuPriceNeedsReview, false);
 });
+
+test("usage hours bucket by weekday and hour in the caller's time zone", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "aiwm-hours-"));
+  const store = new Store(dir);
+  t.after(() => {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  store.db.prepare(
+    "INSERT INTO sessions(id,title,project,project_id,model,source_id,started_at,updated_at,state,evidence,usage) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+  ).run("s1", "t", "alpha", "p1", "gpt-x", "src", "2026-11-23T00:00:00Z", "2026-11-28T00:00:00Z", "completed", "confirmed", "{}");
+  const point = store.db.prepare("INSERT INTO usage_points VALUES(?,?,?,?,?,?,?,?)");
+  const add = (id: string, at: string, total: number) =>
+    point.run(id, "s1", at, "gpt-x", "p", null, JSON.stringify({ input: total, cached: 0, output: 0, reasoning: 0, total }), JSON.stringify({ provider: "codex" }));
+  add("a", "2026-11-24T10:00:00Z", 5); // Tuesday
+  add("b", "2026-11-26T20:30:00Z", 7); // Thursday UTC, Friday 04:30 at UTC+8
+  const utc = store.usage().hours;
+  assert.equal(utc.length, 7);
+  assert.equal(utc[1][10], 5);
+  assert.equal(utc[3][20], 7);
+  const east8 = store.usage(new URLSearchParams({ tz: "480" })).hours;
+  assert.equal(east8[1][18], 5);
+  assert.equal(east8[4][4], 7);
+  assert.equal(east8.flat().reduce((n, v) => n + v, 0), 12);
+});

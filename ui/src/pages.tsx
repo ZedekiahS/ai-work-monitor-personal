@@ -54,6 +54,7 @@ import {
 } from "./components";
 import { AgentTree } from "./sessions";
 import { UsageReportView } from "./usage-report";
+import { UsageHeatmap } from "./usage-heatmap";
 import { CacheReadShare, cacheShareLabel, sumCacheCoverage, type CacheCoverage } from "./cache-read-share";
 import { PersonalSyncPage, SyncStatus } from "./sync";
 import { desktopBridge } from "./desktop";
@@ -467,6 +468,7 @@ type UsageReport = {
   models: { model: string; total: number }[];
   platforms?: { platform: string; total: number }[];
   projects: { project: string; total: number }[];
+  hours?: number[][];
   quotas: Quota[];
   quotaHistory?: Quota[];
   officialUsage?: {
@@ -503,7 +505,9 @@ export function UsagePage({
     ...(to ? { to: new Date(to + "T23:59:59.999Z").toISOString() } : {}),
     ...(platform ? { platform } : {}),
   });
-  const r = useResource<UsageReport>(view === "trend" ? `/api/usage?${q}` : null, revision),
+  const trendQuery = new URLSearchParams(q);
+  trendQuery.set("tz", String(-new Date().getTimezoneOffset()));
+  const r = useResource<UsageReport>(view === "trend" ? `/api/usage?${trendQuery}` : null, revision),
     d = r.data;
   const official = d?.officialUsage
     ?.slice()
@@ -665,6 +669,8 @@ export function UsagePage({
               />
             )}
           </Panel>
+          <UsageHeatmap days={d.days} hours={d.hours} from={start.slice(0, 10)}
+            to={to || new Date().toISOString().slice(0, 10)} />
           {!!d.platforms?.length && <Panel title="按平台" subtitle={d.platforms.some(p => p.platform === "claude-code")
             ? "Claude Code 按日志中的回复计量。输入包含缓存写入和读取，输出包含已报告的推理用量。" : undefined}>
             <RankList rows={platformRows(d.platforms)} />

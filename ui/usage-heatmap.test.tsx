@@ -1,0 +1,21 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { dayColumns, heatLevel } from "./src/usage-heatmap";
+
+test("热力图按 0–4 级着色，0 只表示没有用量", () => {
+  assert.equal(heatLevel(0, 100), 0);
+  assert.equal(heatLevel(1, 100), 1);
+  assert.equal(heatLevel(50, 100), 2);
+  assert.equal(heatLevel(51, 100), 3);
+  assert.equal(heatLevel(100, 100), 4);
+  assert.equal(heatLevel(5, 0), 0);
+});
+
+test("按日热力图的列从周一开始，范围外的格子留空", () => {
+  // 2026-11-26 is a Thursday, 2026-12-01 a Tuesday.
+  const cols = dayColumns("2026-11-26", "2026-12-01");
+  assert.equal(cols.length, 2);
+  assert.deepEqual(cols[0], [null, null, null, "2026-11-26", "2026-11-27", "2026-11-28", "2026-11-29"]);
+  assert.deepEqual(cols[1], ["2026-11-30", "2026-12-01", null, null, null, null, null]);
+  assert.deepEqual(dayColumns("2026-12-02", "2026-12-01"), []);
+});
