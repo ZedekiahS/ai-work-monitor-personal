@@ -14,6 +14,7 @@ import { EmployeeConnector } from "./sync";
 import { EnvironmentPage } from "./environment";
 import { ProjectInstructionsPage } from "./project-instructions";
 import { SkillsPage } from "./skills";
+import { McpPage } from "./mcp";
 import { SessionReferencesPage } from "./session-references";
 import { EnvironmentMigrationPage } from "./environment-migration";
 import { UsageWidget } from "./widget";
@@ -53,6 +54,12 @@ const toolLinks = [
     description: "按项目查看各 Agent 的本地 Skills，预览文件并导入。",
   },
   {
+    id: "mcp",
+    title: "MCP 管理",
+    icon: "mcp",
+    description: "集中查看 Codex 和 Claude 的 MCP 服务，一键启用或停用，密钥默认隐藏。",
+  },
+  {
     id: "references",
     title: "只读会话引用",
     icon: "references",
@@ -72,7 +79,7 @@ function readRoute(previousMonitor = "", visitedInstructions = false) {
   const id = hash.split("?")[0];
   if (isMonitor(id)) return { tool: "monitor", monitor: hash, hash, visitedInstructions };
   return {
-    tool: id === "environment" || id === "instructions" || id === "skills" || id === "references" || id === "migration" ? id : "home",
+    tool: id === "environment" || id === "instructions" || id === "skills" || id === "mcp" || id === "references" || id === "migration" ? id : "home",
     monitor: previousMonitor,
     visitedInstructions: visitedInstructions || id === "instructions",
     hash,
@@ -207,6 +214,11 @@ function Platform() {
       {route.tool === "skills" && (
         <div className="platform-content">
           <main id="main" tabIndex={-1}><SkillsPage /></main>
+        </div>
+      )}
+      {route.tool === "mcp" && (
+        <div className="platform-content">
+          <main id="main" tabIndex={-1}><McpPage /></main>
         </div>
       )}
       {route.tool === "migration" && (

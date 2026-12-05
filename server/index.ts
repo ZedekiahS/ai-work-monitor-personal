@@ -38,6 +38,7 @@ import { migrationLimits, type MigrationBundle } from "../core/environment-migra
 import { MigrationInventory } from "./migration-inventory.js";
 import { MigrationRestore, MigrationConflict } from "./migration-restore.js";
 import { scanMigrationMcp, selectMcp, validateMcp, compareMcp } from "./migration-mcp.js";
+import { McpConflict, McpManager } from "./mcp-manager.js";
 // The macOS package runs this server with Electron's Node runtime. Keep that
 // setting local to our own Node processes; an external desktop app may use Electron too.
 const bundledElectronNode = process.platform === "darwin" && !!process.versions.electron;
@@ -74,6 +75,7 @@ if (fs.existsSync(existingFile)) {
 await receiveDesktopKey();
 const store = new Store(dataDir);
 const projectInstructions = new ProjectInstructions(dataDir);
+const mcpManager = new McpManager(dataDir);
 const skillInventory = new SkillInventory();
 const skillImporter = new SkillImporter();
 const migrationInventory = new MigrationInventory();
@@ -701,6 +703,22 @@ const server = http.createServer(async (req, res) => {
         json(res, 200, sessionReferenceConfig(v?.folder, root, store.file));
         return;
       }
+      if (p === "/api/mcp/scan") {
+        json(res, 200, await mcpManager.scan(v?.folder));
+        return;
+      }
+      if (p === "/api/mcp/reveal") {
+        json(res, 200, await mcpManager.reveal(v?.folder, v?.id));
+        return;
+      }
+      if (p === "/api/mcp/toggle") {
+        json(res, 200, await mcpManager.toggle(v?.folder, v?.id, v?.revision, v?.enabled));
+        return;
+      }
+      if (p === "/api/mcp/restore") {
+        json(res, 200, await mcpManager.restore(v?.folder, v?.file, v?.revision, v?.backupId));
+        return;
+      }
       if (p === "/api/skills/scan") {
         const result = await skillInventory.scan(v?.folder);
         const clients = instructionProfiles.map(({ id, label }) => ({ id, label }));
@@ -1244,7 +1262,8 @@ const server = http.createServer(async (req, res) => {
       resumeMonitorWrites();
     }
     const status = e instanceof SkillError ? e.status :
-      e instanceof InstructionConflict || e instanceof SkillImportConflict || e instanceof MigrationConflict ? 409 : 400;
+      e instanceof InstructionConflict || e instanceof SkillImportConflict || e instanceof MigrationConflict ||
+      e instanceof McpConflict ? 409 : 400;
     json(res, status, {
       error: e instanceof Error ? e.message.slice(0, 180) : "操作失败",
     });
