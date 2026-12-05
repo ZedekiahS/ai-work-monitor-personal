@@ -3082,3 +3082,116 @@ summary {
 .chart-total .cache-share {
   margin-top: 6px;
 }
+
+/* Activity heatmap */
+.heatmap-scroll {
+  overflow-x: auto;
+  margin: 0 24px;
+  padding-bottom: 4px;
+}
+.heatmap {
+  --cell: 14px;
+  gap: 3px;
+  width: max-content;
+}
+.heatmap-days {
+  display: flex;
+}
+.heatmap-days .heat-labels,
+.heatmap-days .heat-column {
+  display: grid;
+  grid-template-rows: repeat(7, var(--cell));
+  gap: 3px;
+}
+.heatmap-days .heat-labels {
+  width: 18px;
+  margin-right: 4px;
+}
+.heat-labels span,
+.heat-hour,
+.heat-weekday {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: var(--cell);
+}
+.heatmap-hours {
+  --cell: 18px;
+  display: grid;
+  grid-template-columns: 34px repeat(24, var(--cell));
+  grid-auto-rows: var(--cell);
+}
+.heat-hour {
+  text-align: left;
+}
+.heat-cell {
+  display: block;
+  width: var(--cell, 12px);
+  height: var(--cell, 12px);
+  border-radius: 3px;
+  background: var(--panel2);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.heat-cell.outside {
+  background: transparent;
+  box-shadow: none;
+}
+.heat-cell.level-1 { background: rgba(164, 221, 197, 0.22); box-shadow: none; }
+.heat-cell.level-2 { background: rgba(164, 221, 197, 0.45); box-shadow: none; }
+.heat-cell.level-3 { background: rgba(164, 221, 197, 0.7); box-shadow: none; }
+.heat-cell.level-4 { background: var(--mint); box-shadow: none; }
+.heat-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin: 12px 24px 20px;
+}
+.heat-legend {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.heat-legend .heat-cell {
+  --cell: 11px;
+}
+.export-menu {
+  position: relative;
+}
+.export-menu > summary {
+  list-style: none;
+}
+.export-menu > summary::-webkit-details-marker {
+  display: none;
+}
+.export-menu-items {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 20;
+  display: grid;
+  min-width: 220px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
+}
+.export-menu-items button {
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.export-menu-items button:hover,
+.export-menu-items button:focus-visible {
+  background: var(--panel2);
+}
+.export-menu-items small {
+  display: block;
+  color: var(--muted);
+}

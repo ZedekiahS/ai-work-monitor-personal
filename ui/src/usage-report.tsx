@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type MouseEvent } from "react";
 import { compact, download, mutate, number, useResource } from "./api";
 import { Button, Empty, ErrorBox, Icon, Loading, Panel } from "./components";
 import { exportCsv } from "./exports";
@@ -139,6 +139,59 @@ export function UsageReportView({
       ),
       "text/csv;charset=utf-8",
     );
+  const periodColumn = period === "week" ? "周开始日期(UTC)" : period === "month" ? "月份(UTC)" : "日期(UTC)";
+  const detail = filtered.map((row) => ({
+    period: row.period,
+    platform: row.platform,
+    tool: platformName(row.platform),
+    project: row.project || "项目未识别",
+    projectFolder: row.projectKey?.startsWith("folder:") ? row.projectKey.slice(7) : null,
+    model: modelLabel(row),
+    input: row.input,
+    cachedInput: row.cached,
+    output: row.output,
+    reasoning: row.reasoning,
+    total: row.total,
+    estimatedCostUsd: row.cost === null ? null : Number(row.cost.toFixed(6)),
+  }));
+  const exportDetailCsv = () =>
+    download(
+      `ai-usage-detail-${period}.csv`,
+      exportCsv(detail.map((x) => ({
+        [periodColumn]: x.period,
+        工具: x.tool,
+        项目: x.project,
+        项目文件夹: x.projectFolder ?? "",
+        模型: x.model,
+        输入Token: x.input,
+        其中缓存读取: x.cachedInput,
+        输出Token: x.output,
+        其中推理: x.reasoning,
+        合计Token: x.total,
+        "估算费用USD(非账单)": x.estimatedCostUsd ?? "",
+      }))),
+      "text/csv;charset=utf-8",
+    );
+  const exportDetailJson = () =>
+    download(
+      `ai-usage-detail-${period}.json`,
+      JSON.stringify({
+        exportedAt: new Date().toISOString(),
+        period,
+        from: query.get("from"),
+        to: query.get("to"),
+        platform: query.get("platform"),
+        project: selectedProject ? projects.get(selectedProject) : null,
+        model: selectedModel || null,
+        note: "Token 按 UTC 日期归入周期；input 含缓存读取，output 含推理。estimatedCostUsd 按本机价格表估算，不是账单，null 表示未定价。",
+        rows: detail,
+      }, null, 2),
+      "application/json;charset=utf-8",
+    );
+  const exportWith = (run: () => void) => (e?: MouseEvent<HTMLButtonElement>) => {
+    e?.currentTarget.closest("details")?.removeAttribute("open");
+    run();
+  };
   return (
     <>
       <div className="filter-line">
@@ -165,9 +218,18 @@ export function UsageReportView({
             按工具
           </button>
         </div>
-        <Button icon="download" disabled={!groups.length} onClick={exportReport}>
-          导出 CSV
-        </Button>
+        {groups.length ? (
+          <details className="export-menu">
+            <summary className="button"><Icon name="download" size={16} /> 导出</summary>
+            <div className="export-menu-items">
+              <button onClick={exportWith(exportReport)}>当前表格（CSV）<small>和上表一致，按{by === "platform" ? "工具" : "项目"}汇总</small></button>
+              <button onClick={exportWith(exportDetailCsv)}>明细（CSV）<small>每行一个周期 × 工具 × 项目 × 模型</small></button>
+              <button onClick={exportWith(exportDetailJson)}>明细（JSON）<small>同上，附筛选条件，便于程序读取</small></button>
+            </div>
+          </details>
+        ) : (
+          <Button icon="download" disabled>导出</Button>
+        )}
       </div>
       {r.error && <ErrorBox message={r.error} onRetry={r.refresh} />}
       {!d ? (

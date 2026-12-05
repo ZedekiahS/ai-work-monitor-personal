@@ -23,10 +23,40 @@ import {
 } from "./model.js";
 export const derivedProjectionVersion = 7;
 type ReportPoint = {
-  usage: string; platform: string; day: string; model: string; project: string; project_id: string;
+  usage: string; platform: string; day: string; at: string; model: string; project: string; project_id: string;
   cacheReadKnown: number | null; legacyResponse: number | null;
 };
 const emptyReportUsage = (): ReportUsage => ({ ...zeroUsage(), cacheKnownInput: 0, cacheKnownRead: 0 });
+
+/** Minutes east of UTC at a moment, for an IANA zone name or a fixed offset. */
+export function localOffset(tz: string | null): (t: number) => number {
+  if (tz && !/^[-+]?\d+$/.test(tz)) {
+    let format: Intl.DateTimeFormat | null = null;
+    try {
+      format = new Intl.DateTimeFormat("en-US", {
+        timeZone: tz, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric",
+        hour: "numeric", minute: "numeric",
+      });
+    } catch { /* unknown zone: fall back to UTC */ }
+    if (!format) return () => 0;
+    const cache = new Map<number, number>();
+    return (t) => {
+      // Offsets only change on whole quarter hours; cache per UTC quarter hour.
+      const slot = Math.floor(t / 900_000);
+      let offset = cache.get(slot);
+      if (offset === undefined) {
+        const at = slot * 900_000;
+        const p = Object.fromEntries(format!.formatToParts(at).map((x) => [x.type, x.value]));
+        offset = Number.isNaN(at) ? 0 :
+          Math.round((Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute) - at) / 60_000);
+        cache.set(slot, offset);
+      }
+      return offset;
+    };
+  }
+  const fixed = Math.max(-840, Math.min(840, Math.trunc(Number(tz)) || 0));
+  return () => fixed;
+}
 
 function addReportPoint(sum: ReportUsage, point: ReportPoint) {
   const usage = JSON.parse(point.usage) as Usage;
@@ -772,7 +802,7 @@ export class Store {
   }
   private reportPoints(from: string, to: string, platform: string | null) {
     return this.db.prepare(`
-      SELECT u.usage,u.model,s.project,s.project_id,substr(u.occurred_at,1,10) day,
+      SELECT u.usage,u.model,s.project,s.project_id,substr(u.occurred_at,1,10) day,u.occurred_at at,
         json_extract(u.event_json,'$.provider') platform,
         json_extract(u.event_json,'$.data.cacheReadKnown') cacheReadKnown,
         ((json_extract(u.event_json,'$.data.usageBasis')='response_record'
@@ -790,12 +820,19 @@ export class Store {
       platforms = new Map<string, number>(),
       projects = new Map<string, number>();
     const only = params.get("platform") || null;
+    // Weekday x hour totals in the caller's time zone: an IANA name (offset
+    // resolved at each event, so DST changes land right) or minutes east of UTC.
+    const offsetAt = localOffset(params.get("tz"));
+    const hours = Array.from({ length: 7 }, () => Array<number>(24).fill(0));
     const uncertain = !!this.db.prepare(
       "SELECT 1 FROM usage_uncertainty WHERE occurred_at>=? AND occurred_at<=? AND (? IS NULL OR provider=?) LIMIT 1",
     ).get(from, to, only, only);
     for (const r of this.reportPoints(from, to, only)) {
       const day = days.get(r.day) ?? emptyReportUsage();
       const total = addReportPoint(day, r);
+      const t = Date.parse(r.at);
+      const local = new Date(t + offsetAt(t) * 60_000);
+      if (!Number.isNaN(local.getTime())) hours[(local.getUTCDay() + 6) % 7][local.getUTCHours()] += total;
       days.set(r.day, day);
       models.set(r.model, (models.get(r.model) ?? 0) + total);
       platforms.set(r.platform, (platforms.get(r.platform) ?? 0) + total);
@@ -808,6 +845,8 @@ export class Store {
       models: [...models].map(([model, total]) => ({ model, total })),
       platforms: [...platforms].map(([platform, total]) => ({ platform, total })),
       projects: [...projects].map(([project, total]) => ({ project, total })),
+      /** Rows Monday..Sunday, columns hour 0..23, in the `tz` offset. */
+      hours,
       quotas: this.quotas(),
       quotaHistory: (
         this.db
