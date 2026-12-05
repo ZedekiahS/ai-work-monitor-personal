@@ -471,7 +471,7 @@ function Monitor({ route, visible }: { route: string; visible: boolean }) {
             </div>
           )}{" "}
           {page === "usage" && (
-            <UsagePage revision={revision} accounts={account.data} notify={notify} />
+            <UsagePage revision={revision} accounts={account.data} notify={notify} onOpenSession={openSession} />
           )}{" "}
           {page === "accounts" &&
             account.data &&

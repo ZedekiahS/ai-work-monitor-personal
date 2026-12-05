@@ -11,7 +11,10 @@ import { isDeepStrictEqual } from "node:util";
 import { DatabaseSync, backup } from "node:sqlite";
 import { Store } from "../core/store.js";
 import { validPrices } from "../core/usage-report.js";
+import { validAlertSettings } from "../core/quota-alerts.js";
 import { claudeTranscriptEvents, renderSessionHtml } from "../core/session-export.js";
+import { maxRequestInput, wasteRanking } from "../core/waste-ranking.js";
+import { diagnoseTranscript } from "../collector/waste-transcript.js";
 import { receiveDesktopKey } from "../core/credentials.js";
 import { ExportSnapshots } from "../core/pagination.js";
 import { Collector } from "../collector/collector.js";
@@ -141,8 +144,20 @@ function collectionSources() {
 }
 const sync = new SyncClient(store);
 const connections = new Connections(store, sync);
+// Quota and budget alerts for every quota source, checked on one timer.
+function checkAlerts() {
+  if (maintenance || shuttingDown) return;
+  try {
+    if (store.checkAlerts().length) revision++;
+  } catch {
+    /* An alert check must never stop collection; retry on the next tick. */
+  }
+}
+const alertTimer = setInterval(checkAlerts, 60_000);
+alertTimer.unref();
 const quotaScheduler = new QuotaScheduler(store, () => {
   revision++;
+  checkAlerts();
   void sync.once();
 });
 async function pauseMonitorWrites() {
@@ -233,6 +248,7 @@ async function body(req: http.IncomingMessage, byteLimit = 1024 * 1024) {
 const settings = () => ({
   ...defaults,
   ...store.getSetting("preferences", {}),
+  alerts: store.alertSettings(),
   hubUrl: sync.pairInfo()?.url ?? "",
   hubStatus: sync.status,
   hooks: hookPreview(
@@ -504,6 +520,23 @@ const server = http.createServer(async (req, res) => {
       }
       if (p === "/api/usage") {
         json(res, 200, store.usage(url.searchParams));
+        return;
+      }
+      if (p === "/api/usage/waste") {
+        json(res, 200, wasteRanking(store.db, url.searchParams));
+        return;
+      }
+      const waste = p.match(/^\/api\/usage\/waste\/([^/]+)$/);
+      if (waste) {
+        const id = decodeURIComponent(waste[1]);
+        const row = store.db.prepare("SELECT id,source_id FROM sessions WHERE id=?").get(id) as any;
+        if (!row) {
+          json(res, 404, { error: "未找到会话" });
+          return;
+        }
+        const maxInput = maxRequestInput(store.db, id);
+        json(res, 200, await diagnoseTranscript(store.db, collector.configs(), { id, sourceId: row.source_id }, maxInput,
+          (sid, source) => collector.indexedClaudeTranscript(sid, source)));
         return;
       }
       if (p === "/api/usage/report") {
@@ -918,7 +951,7 @@ const server = http.createServer(async (req, res) => {
           ...store.getSetting<any>("preferences", {}),
         };
         if (v.expected !== undefined) {
-          const groups = ["pollMs", "staleMs", "notifications"].filter((key) =>
+          const groups = ["pollMs", "staleMs", "notifications", "alerts"].filter((key) =>
             Object.hasOwn(v, key),
           );
           if (
@@ -928,7 +961,8 @@ const server = http.createServer(async (req, res) => {
           )
             throw Error("需要提供所改设置的原值。");
           // Keep this check and the settings write synchronous within the request.
-          if (groups.some((key) => !isDeepStrictEqual(old[key], v.expected[key]))) {
+          const current = { ...old, alerts: store.alertSettings() };
+          if (groups.some((key) => !isDeepStrictEqual(current[key], v.expected[key]))) {
             json(res, 409, { error: "设置已在其他窗口更改，请重新核对。" });
             return;
           }
@@ -988,6 +1022,11 @@ const server = http.createServer(async (req, res) => {
           );
           store.setSetting("lastHookObservedAt", null);
           store.audit("hooks-opt-in", String(next.hooksEnabled));
+        }
+        if (v.alerts !== undefined) {
+          const alerts = validAlertSettings(v.alerts, store.alertSettings());
+          store.setSetting("alerts", alerts);
+          store.audit("alerts-settings", JSON.stringify(alerts));
         }
         store.setSetting("preferences", next);
         json(res, 200, settings());
@@ -1298,6 +1337,7 @@ let shuttingDown = false;
 const shutdown = async () => {
   if (shuttingDown) return;
   shuttingDown = true;
+  clearInterval(alertTimer);
   // Let a transaction-backed recovery finish; do not close its live connection
   // halfway through preparing a consistent backup or applying the transaction.
   while (historyRecovery.busy) await new Promise((resolve) => setTimeout(resolve, 20));

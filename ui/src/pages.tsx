@@ -16,6 +16,7 @@ import {
 } from "./observation";
 import { useEffect, useRef, useState } from "react";
 import { PreferenceControls } from "./preference-controls";
+import { AlertSettingsPanel } from "./alert-settings";
 import { changedPreferences, guardPreferencePatch, preferencePatch, preferencesOf, previewPreferences } from "./preferences";
 import {
   api,
@@ -54,6 +55,7 @@ import {
 } from "./components";
 import { AgentTree } from "./sessions";
 import { UsageReportView } from "./usage-report";
+import { WasteView } from "./waste";
 import { CacheReadShare, cacheShareLabel, sumCacheCoverage, type CacheCoverage } from "./cache-read-share";
 import { PersonalSyncPage, SyncStatus } from "./sync";
 import { desktopBridge } from "./desktop";
@@ -483,12 +485,14 @@ export function UsagePage({
   revision,
   accounts,
   notify,
+  onOpenSession,
 }: {
   revision: number;
   accounts: Accounts | null;
   notify?: (text: string, error?: boolean) => void;
+  onOpenSession?: (id: string) => void;
 }) {
-  const [view, setView] = useState<"trend" | "report">("trend"),
+  const [view, setView] = useState<"trend" | "report" | "waste">("trend"),
     [days, setDays] = useState(30),
     [from, setFrom] = useState(""),
     [to, setTo] = useState(""),
@@ -522,6 +526,9 @@ export function UsagePage({
           </button>
           <button className={view === "report" ? "active" : ""} onClick={() => setView("report")}>
             报表
+          </button>
+          <button className={view === "waste" ? "active" : ""} onClick={() => setView("waste")}>
+            耗额度排行
           </button>
         </div>
         <div className="segmented">
@@ -571,8 +578,9 @@ export function UsagePage({
       {view === "report" && (
         <UsageReportView query={q} revision={revision} notify={notify} />
       )}
+      {view === "waste" && <WasteView query={q} revision={revision} onOpenSession={onOpenSession} />}
       {view === "trend" && r.error && <ErrorBox message={r.error} onRetry={r.refresh} />}{" "}
-      {view === "report" ? null : !d ? (
+      {view !== "trend" ? null : !d ? (
         <Loading />
       ) : (
         <>
@@ -1490,7 +1498,7 @@ export function SettingsPage({
           <div>
             <Panel
               title="通知与安静时段"
-              subtitle="任务完成、失败或需要操作时提醒。"
+              subtitle="任务完成、失败或需要操作时提醒。免打扰时段也适用于额度与预算提醒。"
             >
               <form onSubmit={save} className="settings-form">
                 <label className="check">
@@ -1510,9 +1518,7 @@ export function SettingsPage({
                   />
                   启用任务通知
                 </label>
-                {draft.notifications?.enabled && (
-                  <>
-                    <div className="two-fields">
+                <div className="two-fields">
                       <FormField label="免打扰开始（本地时间）">
                         <input
                           type="time"
@@ -1551,28 +1557,7 @@ export function SettingsPage({
                           }
                         />
                       </FormField>
-                    </div>
-                    <FormField label="低额度提醒阈值（剩余 %）">
-                      <input
-                        type="number"
-                        min={1}
-                        max={99}
-                        required
-                        disabled={!!busy}
-                        value={draft.notifications?.quotaThreshold ?? 15}
-                        onChange={(e) =>
-                          setDraft({
-                            ...draft,
-                            notifications: {
-                              ...draft.notifications,
-                              quotaThreshold: Number(e.target.value),
-                            },
-                          })
-                        }
-                      />
-                    </FormField>
-                  </>
-                )}
+                </div>
                 <details>
                   <summary>采集频率与状态更新</summary>{" "}
                   <FormField label="刷新间隔（秒）">
@@ -1623,6 +1608,18 @@ export function SettingsPage({
                 </Button>
               </form>
             </Panel>
+            {r.data && (
+              <AlertSettingsPanel
+                settings={r.data}
+                busy={!!busy}
+                setBusy={setBusy}
+                notify={notify}
+                onSaved={() => {
+                  r.refresh();
+                  onChanged();
+                }}
+              />
+            )}
             <PreferenceControls
               busy={!!busy}
               setBusy={setBusy}
