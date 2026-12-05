@@ -130,6 +130,8 @@ export interface Scan {
   finishedAt: string | null;
 }
 export interface Quota {
+  /** Which tool's quota this is: "codex" (default when absent) or "claude-code". */
+  provider?: string;
   identityEvidence?: "unconfirmed" | "manual" | "confirmed";
   id: string;
   accountId: string | null;
