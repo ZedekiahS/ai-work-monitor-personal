@@ -32,12 +32,15 @@ export function AlertSettingsPanel({
   notify: (text: string, error?: boolean) => void;
   onSaved: () => void;
 }) {
+  // The settings this edit started from; also the expected values on save.
+  const [baseline, setBaseline] = useState(settings);
   const [draft, setDraft] = useState(() => draftOf(settings));
-  const base = draftOf(settings);
-  const dirty = JSON.stringify(base) !== JSON.stringify(draft);
+  const dirty = JSON.stringify(draftOf(baseline)) !== JSON.stringify(draft);
   useEffect(() => {
-    if (!dirty) setDraft(draftOf(settings));
-    // Pick up changes made in another window while nothing is being edited.
+    // Pick up changes made elsewhere while nothing is being edited.
+    if (dirty) return;
+    setBaseline(settings);
+    setDraft(draftOf(settings));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings]);
   const save = async (e: React.FormEvent) => {
@@ -58,15 +61,20 @@ export function AlertSettingsPanel({
     try {
       await mutate("/api/settings", {
         alerts,
-        notifications: { ...settings.notifications, quotaThreshold: threshold },
-        expected: { alerts: settings.alerts, notifications: settings.notifications },
+        notifications: { ...baseline.notifications, quotaThreshold: threshold },
+        expected: { alerts: baseline.alerts, notifications: baseline.notifications },
+      });
+      setBaseline({
+        ...baseline,
+        alerts,
+        notifications: { ...baseline.notifications, quotaThreshold: threshold },
       });
       notify("提醒设置已保存");
       onSaved();
     } catch (error) {
       notify(
         error instanceof ApiError && error.status === 409
-          ? "设置已在其他窗口更改，已重新载入，请再保存一次。"
+          ? "设置已在其他窗口更改，请刷新页面核对后再保存。"
           : (error as Error).message,
         true,
       );

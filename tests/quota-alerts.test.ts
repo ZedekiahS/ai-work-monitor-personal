@@ -59,6 +59,14 @@ test("probe and session-log observations of the same window alert once", () => {
   assert.equal(r.alerts.length, 1);
 });
 
+test("different confirmed accounts alert separately", () => {
+  const r = quotaAlerts([quota(10), quota(10, { accountId: "codex:b" })], rules, [], now);
+  assert.equal(r.alerts.length, 2);
+  assert.notEqual(r.alerts[0].id, r.alerts[1].id);
+  const claude = (accountId: string) => quota(10, { pool: "claude-code", accountId, resetsAt: null });
+  assert.equal(quotaAlerts([claude("claude:x"), claude("claude:y")], rules, [], now).alerts.length, 2);
+});
+
 test("forecast alerts only above the line and only once", () => {
   const forecast = { status: "exhausts" as const, perHour: 30, basisMinutes: 60, exhaustsAt: iso(now + 3600_000) };
   let r = quotaAlerts([quota(40, { forecast })], rules, [], now);

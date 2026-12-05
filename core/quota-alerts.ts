@@ -77,6 +77,8 @@ export interface QuotaAlertInput {
 /** One fired alert, kept until its quota period has reset. */
 export interface FiredAlert {
   provider: string;
+  /** Confirmed account, or null when the observation could not name one. */
+  accountId?: string | null;
   pool: string;
   window: string;
   resetsAt: string | null;
@@ -91,8 +93,17 @@ export interface Alert {
 
 const minute = 60_000;
 // The same reset can be reported a few seconds apart by the probe and by logs.
+const confirmed = (id: string | null | undefined) => (id && !id.startsWith("unknown:") ? id : null);
+// Known accounts never silence each other. An unconfirmed observation (e.g. a
+// session log) matches any account, since it is usually the probed one.
+const sameAccount = (a: FiredAlert, q: QuotaAlertInput) => {
+  const x = confirmed(a.accountId),
+    y = confirmed(q.accountId);
+  return !x || !y || x === y;
+};
 const samePeriod = (a: FiredAlert, q: QuotaAlertInput, provider: string) =>
   a.provider === provider &&
+  sameAccount(a, q) &&
   a.pool === q.pool &&
   a.window === q.window &&
   (a.resetsAt === q.resetsAt ||
@@ -153,9 +164,9 @@ export function quotaAlerts(
       body = `${name}剩余 ${left}%，按最近用量预计 ${clock(q.forecast.exhaustsAt, now)} 用完${reset}（估算）。`;
     }
     if (!level) continue;
-    const entry: FiredAlert = { provider, pool: q.pool, window: q.window, resetsAt: q.resetsAt, level, at: new Date(now).toISOString() };
+    const entry: FiredAlert = { provider, accountId: confirmed(q.accountId), pool: q.pool, window: q.window, resetsAt: q.resetsAt, level, at: new Date(now).toISOString() };
     alerts.push({
-      id: `quota-alert:${provider}:${q.pool}:${q.window}:${q.resetsAt ?? entry.at}:${level}`,
+      id: `quota-alert:${provider}:${confirmed(q.accountId) ?? "unconfirmed"}:${q.pool}:${q.window}:${q.resetsAt ?? entry.at}:${level}`,
       title,
       body,
     });
