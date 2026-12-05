@@ -163,6 +163,7 @@ const quotaScheduler = new QuotaScheduler(store, () => {
 });
 const claudeQuota = new ClaudeQuotaImporter(store, () => {
   revision++;
+  checkAlerts();
   void sync.once();
 });
 async function pauseMonitorWrites() {

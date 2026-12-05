@@ -67,6 +67,28 @@ test("different confirmed accounts alert separately", () => {
   assert.equal(quotaAlerts([claude("claude:x"), claude("claude:y")], rules, [], now).alerts.length, 2);
 });
 
+test("an unconfirmed alert does not silence several confirmed accounts", () => {
+  // The session log alerted first; then the probe confirmed two accounts.
+  let r = quotaAlerts([quota(12, { accountId: "unknown:source:x" })], rules, [], now);
+  assert.equal(r.alerts.length, 1);
+  r = quotaAlerts([quota(10), quota(10, { accountId: "codex:b" })], rules, r.fired, now + 60_000);
+  assert.equal(r.alerts.length, 2);
+  // With only one confirmed account it is the same alert and stays silent.
+  r = quotaAlerts([quota(12, { accountId: "unknown:source:x" })], rules, [], now);
+  r = quotaAlerts([quota(10)], rules, r.fired, now + 60_000);
+  assert.equal(r.alerts.length, 0);
+});
+
+test("a fraction of a percent is low, not exhausted; exhausted fires at 0%", () => {
+  let r = quotaAlerts([quota(0.4)], rules, [], now);
+  assert.equal(r.alerts.length, 1);
+  assert.match(r.alerts[0].title, /剩余 不到 1%/);
+  assert.doesNotMatch(r.alerts[0].title, /已用完/);
+  r = quotaAlerts([quota(0)], rules, r.fired, now + 60_000);
+  assert.equal(r.alerts.length, 1);
+  assert.match(r.alerts[0].title, /已用完/);
+});
+
 test("forecast alerts only above the line and only once", () => {
   const forecast = { status: "exhausts" as const, perHour: 30, basisMinutes: 60, exhaustsAt: iso(now + 3600_000) };
   let r = quotaAlerts([quota(40, { forecast })], rules, [], now);
