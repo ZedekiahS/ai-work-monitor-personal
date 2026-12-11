@@ -1,5 +1,5 @@
 import { useEffect, useState, type MouseEvent } from "react";
-import { compact, download, mutate, number, useResource } from "./api";
+import { compact, download, mutate, number, relativeTime, useResource } from "./api";
 import { Button, Empty, ErrorBox, Icon, Loading, Panel } from "./components";
 import { exportCsv } from "./exports";
 import { platformName } from "./observation";
@@ -18,7 +18,14 @@ type Row = CacheCoverage & {
   total: number;
   cost: number | null;
 };
-type Report = { period: string; rows: Row[]; prices: Price[]; haikuPriceNeedsReview?: boolean; usageUncertain: boolean };
+type CatalogStatus = {
+  enabled: boolean; source: string | null; fetchedAt: string | null; count: number;
+  lastAttemptAt: string | null; lastError: string | null;
+};
+type Report = {
+  period: string; rows: Row[]; prices: Price[]; haikuPriceNeedsReview?: boolean; usageUncertain: boolean;
+  autoPrices?: Price[]; catalog?: CatalogStatus;
+};
 type Group = Omit<Row, "model" | "platform" | "project" | "cost"> & {
   key: string;
   label: string;
@@ -122,7 +129,7 @@ export function UsageReportView({
         groups.map((g) => {
           const share = cacheShare(g);
           return {
-            [period === "week" ? "周开始日期(UTC)" : period === "month" ? "月份(UTC)" : "日期(UTC)"]: g.period,
+            [period === "week" ? "周开始日期" : period === "month" ? "月份" : "日期"]: g.period,
             [by === "platform" ? "工具" : "项目"]: g.label,
             输入Token: g.input,
             其中缓存读取: g.cached,
@@ -143,7 +150,7 @@ export function UsageReportView({
       ),
       "text/csv;charset=utf-8",
     );
-  const periodColumn = period === "week" ? "周开始日期(UTC)" : period === "month" ? "月份(UTC)" : "日期(UTC)";
+  const periodColumn = period === "week" ? "周开始日期" : period === "month" ? "月份" : "日期";
   const detail = filtered.map((row) => ({
     period: row.period,
     platform: row.platform,
@@ -189,7 +196,7 @@ export function UsageReportView({
         project: selectedProject ? projects.get(selectedProject) : null,
         model: selectedModel || null,
         usageUncertain: !!lowerBound,
-        note: "Token 按 UTC 日期归入周期；input 含缓存读取，output 含推理。estimatedCostUsd 按本机价格表估算，不是账单，null 表示未定价。" +
+        note: "Token 按本机时区（" + (query.get("tz") || "UTC") + "）的日期归入周期；input 含缓存读取，output 含推理。estimatedCostUsd 按本机价格表估算，不是账单，null 表示未定价。" +
           (lowerBound ? lowerBound + "。" : ""),
         rows: detail,
       }, null, 2),
@@ -251,7 +258,7 @@ export function UsageReportView({
           )}
           <Panel
             title="用量报表"
-            subtitle={`按 UTC 日期归入周期${period === "day" ? "" : "，首尾的周或月只含所选时间范围内的部分"}。估算费用按下方本机价格表计算，只作参考，不是账单；订阅计划的实际扣费方式不同。`}
+            subtitle={`按本机时区的日期归入周期${period === "day" ? "" : "，首尾的周或月只含所选时间范围内的部分"}。估算费用按下方本机价格表计算，只作参考，不是账单；订阅计划的实际扣费方式不同。`}
             action={
               <div className="chart-total">
                 <strong>{compact(total.total)}</strong>
@@ -309,6 +316,12 @@ export function UsageReportView({
           )}
           <PriceTable
             prices={d.prices}
+            autoPrices={d.autoPrices ?? []}
+            catalog={d.catalog}
+            onCatalog={(text, error) => {
+              setSaved((v) => v + 1);
+              notify?.(text, error);
+            }}
             models={[...new Set(d.rows.map((x) => x.model).filter(Boolean))]}
             onSaved={() => {
               setSaved((v) => v + 1);
@@ -339,13 +352,20 @@ function draftPrice(r: Draft): Price {
     ...(r.confirmedLegacyRate ? { confirmedLegacyRate: true } : {}),
   };
 }
+const rate = (v: number | null) => (v === null ? "" : String(v));
 function PriceTable({
   prices,
+  autoPrices,
+  catalog,
+  onCatalog,
   models,
   onSaved,
   onError,
 }: {
   prices: Price[];
+  autoPrices: Price[];
+  catalog?: CatalogStatus;
+  onCatalog: (text: string, error?: boolean) => void;
   models: string[];
   onSaved: () => void;
   onError: (text: string) => void;
@@ -357,7 +377,27 @@ function PriceTable({
       .map((model) => ({ model, input: "", cachedInput: "", output: "" })),
   ];
   const [rows, setRows] = useState<Draft[]>(initial);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(false), [updating, setUpdating] = useState(false);
+  const auto = new Map(autoPrices.map((p) => [p.model, p]));
+  const refresh = async () => {
+    setUpdating(true);
+    try {
+      const s = await mutate<CatalogStatus>("/api/prices/refresh");
+      onCatalog(`价格列表已更新，共 ${s.count} 个模型`);
+    } catch (e) {
+      onCatalog((e as Error).message, true);
+    } finally {
+      setUpdating(false);
+    }
+  };
+  const toggle = async (enabled: boolean) => {
+    try {
+      await mutate("/api/prices/auto", { enabled });
+      onCatalog(enabled ? "已开启自动价格" : "已关闭自动价格，只用手填单价");
+    } catch (e) {
+      onCatalog((e as Error).message, true);
+    }
+  };
   const key = JSON.stringify([prices, models]);
   useEffect(() => setRows(initial()), [key]);
   const set = (i: number, field: keyof Draft, value: string) =>
@@ -387,13 +427,33 @@ function PriceTable({
       <summary>价格表（美元 / 百万 Token，只存在本机）</summary>
       <Panel
         title="价格表"
-        subtitle="预填的是 Claude Opus 5.5 和 Sonnet 5.5 的 API 公开单价（2026-11）；Haiku 5.5 超过 10 万 Token 的长提示词会涨价，一行单价表达不了，所以没有预填。Claude 的缓存写入按输入单价计，实际会略高。缓存读取留空时按输入单价计。不填单价的模型显示为未定价。"
+        subtitle="手填的单价优先。没手填的模型按自动价格估算（灰色提示），自动价格来自 LiteLLM 公开价格表，每天联网更新一次，长提示词的阶梯价按每次回复分别计算。Claude 的缓存写入按输入单价计，实际会略高。缓存读取留空时按输入单价计。"
         action={
           <Button disabled={busy} onClick={save}>
             {busy ? "保存中…" : "保存价格表"}
           </Button>
         }
       >
+        {catalog && (
+          <div className="filter-line price-catalog">
+            <label className="check">
+              <input type="checkbox" checked={catalog.enabled} onChange={(e) => toggle(e.target.checked)} />
+              自动价格（需联网）
+            </label>
+            <span className="muted small">
+              {catalog.fetchedAt
+                ? `已有 ${catalog.count} 个模型的价格，${relativeTime(catalog.fetchedAt)}更新`
+                : catalog.enabled ? "还没有下载价格列表" : "已关闭"}
+              {catalog.lastError && catalog.lastAttemptAt && catalog.lastAttemptAt > (catalog.fetchedAt ?? "")
+                ? `；最近一次更新失败：${catalog.lastError}` : ""}
+            </span>
+            {catalog.enabled && (
+              <button className="text-button" disabled={updating} onClick={refresh}>
+                {updating ? "更新中…" : "立即更新"}
+              </button>
+            )}
+          </div>
+        )}
         <div className="table-wrap">
           <table className="price-table">
             <thead>
@@ -425,7 +485,9 @@ function PriceTable({
                       <input
                         aria-label={`${r.model} ${f === "input" ? "输入" : f === "output" ? "输出" : "缓存读取"}单价`}
                         inputMode="decimal"
-                        placeholder={f === "cachedInput" ? "同输入" : "未定价"}
+                        placeholder={auto.has(r.model) && !r.input.trim() && !r.output.trim()
+                          ? `自动 ${rate(auto.get(r.model)![f]) || "同输入"}`
+                          : f === "cachedInput" ? "同输入" : "未定价"}
                         value={r[f]}
                         onChange={(e) => set(i, f, e.target.value)}
                       />

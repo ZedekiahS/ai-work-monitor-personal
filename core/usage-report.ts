@@ -6,8 +6,17 @@
 import type { Usage } from "./model.js";
 
 export type Period = "day" | "week" | "month";
+/** Higher rates for a response whose prompt (input incl. cached) exceeds `aboveTokens`. */
+export interface PriceTier {
+  aboveTokens: number;
+  input: number;
+  cachedInput: number | null;
+  output: number;
+}
 export interface ModelPrice {
   model: string;
+  /** Only on automatic prices; rows typed by the user are one flat rate. */
+  above?: PriceTier;
   /** USD per million tokens. */
   input: number;
   cachedInput: number | null;
@@ -78,14 +87,19 @@ export function validPrices(value: unknown): ModelPrice[] {
   });
 }
 
+/** A typed price that must not be used yet (the old prefilled Haiku row). */
+export const pendingReview = (price: ModelPrice) => isLegacyHaikuRate(price) && !price.confirmedLegacyRate;
+
 /** Estimated USD, or null when the model has no price. Not a bill. */
 export function estimateCost(u: Usage, price: ModelPrice | undefined) {
-  if (!price || (isLegacyHaikuRate(price) && !price.confirmedLegacyRate)) return null;
-  const cached = price.cachedInput ?? price.input;
+  if (!price || pendingReview(price)) return null;
+  // A tier is per response, so it applies only to a single response's usage.
+  const rate = price.above && u.input > price.above.aboveTokens ? price.above : price;
+  const cached = rate.cachedInput ?? rate.input;
   return (
-    ((u.input - u.cached) * price.input +
+    ((u.input - u.cached) * rate.input +
       u.cached * cached +
-      u.output * price.output) /
+      u.output * rate.output) /
     1_000_000
   );
 }

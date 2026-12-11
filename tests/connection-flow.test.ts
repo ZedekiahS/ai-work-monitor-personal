@@ -635,7 +635,7 @@ test(
           ...process.env,
           AIWM_DATA_DIR: path.join(dir, "monitor"),
           CODEX_HOME: source,
-          AIWM_QUOTA_DISABLED: "1",
+          AIWM_QUOTA_DISABLED: "1", AIWM_PRICES_DISABLED: "1",
           AIWM_PORT: String(port),
           AIWM_LAUNCH_TOKEN: token,
         },

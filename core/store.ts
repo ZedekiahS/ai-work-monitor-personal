@@ -6,7 +6,8 @@ import { encodeCursor, decodeCursor } from "./pagination.js";
 import { Credentials, protectedSettings } from "./credentials.js";
 import { lookbackMinutes, quotaForecast } from "./quota-forecast.js";
 import { budgetAlerts, defaultAlertSettings, quotaAlerts, type Alert, type AlertSettings, type FiredAlert } from "./quota-alerts.js";
-import { defaultPrices, estimateCost, isLegacyHaikuRate, periodOf, type ModelPrice, type ReportRow, type ReportUsage } from "./usage-report.js";
+import { defaultPrices, estimateCost, isLegacyHaikuRate, pendingReview, periodOf, type ModelPrice, type ReportRow, type ReportUsage } from "./usage-report.js";
+import { catalogLookup, type PriceCatalog, type PriceCatalogStatus } from "./price-catalog.js";
 import { legacyResponseCacheKnown } from "./usage.js";
 import {
   Event,
@@ -58,6 +59,28 @@ export function localOffset(tz: string | null): (t: number) => number {
   return () => fixed;
 }
 
+/** The machine's own IANA zone; the server and its UI run on the same computer. */
+export const systemZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || String(-new Date().getTimezoneOffset());
+
+/** Local calendar date (YYYY-MM-DD) of an ISO time; the UTC date if it does not parse. */
+export function localDay(at: string, offsetAt: (t: number) => number) {
+  const t = Date.parse(at);
+  if (Number.isNaN(t)) return at.slice(0, 10);
+  return new Date(t + offsetAt(t) * 60_000).toISOString().slice(0, 10);
+}
+
+/** UTC bounds of the local day that contains `now`, for a time zone as `localOffset` takes it. */
+export function localDayBounds(tz: string | null, now = Date.now()) {
+  const offsetAt = localOffset(tz);
+  const day = localDay(new Date(now).toISOString(), offsetAt);
+  const midnight = Date.parse(day + "T00:00:00Z");
+  // The offset at local midnight, which differs from now's only on a DST change day.
+  const start = midnight - offsetAt(midnight - offsetAt(now) * 60_000) * 60_000;
+  const next = Date.parse(day + "T00:00:00Z") + 86_400_000;
+  const end = next - offsetAt(next - offsetAt(now) * 60_000) * 60_000;
+  return { day, from: new Date(start).toISOString(), to: new Date(end - 1).toISOString() };
+}
+
 function addReportPoint(sum: ReportUsage, point: ReportPoint) {
   const usage = JSON.parse(point.usage) as Usage;
   for (const key of Object.keys(usage) as (keyof Usage)[]) sum[key] += usage[key];
@@ -66,7 +89,7 @@ function addReportPoint(sum: ReportUsage, point: ReportPoint) {
     sum.cacheKnownInput += usage.input;
     sum.cacheKnownRead += usage.cached;
   }
-  return usage.total;
+  return usage;
 }
 
 export const resolvedBindingsSql = `SELECT b.id,b.account_id,b.source_id,b.from_at,b.to_at,b.evidence,
@@ -823,20 +846,22 @@ export class Store {
       platforms = new Map<string, number>(),
       projects = new Map<string, number>();
     const only = params.get("platform") || null;
-    // Weekday x hour totals in the caller's time zone: an IANA name (offset
-    // resolved at each event, so DST changes land right) or minutes east of UTC.
+    // Days and weekday x hour totals in the caller's time zone: an IANA name
+    // (offset resolved at each event, so DST changes land right) or minutes
+    // east of UTC. Without one, days stay UTC dates.
     const offsetAt = localOffset(params.get("tz"));
     const hours = Array.from({ length: 7 }, () => Array<number>(24).fill(0));
     const uncertain = !!this.db.prepare(
       "SELECT 1 FROM usage_uncertainty WHERE occurred_at>=? AND occurred_at<=? AND (? IS NULL OR provider=?) LIMIT 1",
     ).get(from, to, only, only);
     for (const r of this.reportPoints(from, to, only)) {
-      const day = days.get(r.day) ?? emptyReportUsage();
-      const total = addReportPoint(day, r);
+      const date = localDay(r.at, offsetAt);
+      const day = days.get(date) ?? emptyReportUsage();
+      const total = addReportPoint(day, r).total;
       const t = Date.parse(r.at);
       const local = new Date(t + offsetAt(t) * 60_000);
       if (!Number.isNaN(local.getTime())) hours[(local.getUTCDay() + 6) % 7][local.getUTCHours()] += total;
-      days.set(r.day, day);
+      days.set(date, day);
       models.set(r.model, (models.get(r.model) ?? 0) + total);
       platforms.set(r.platform, (platforms.get(r.platform) ?? 0) + total);
       projects.set(r.project, (projects.get(r.project) ?? 0) + total);
@@ -866,7 +891,7 @@ export class Store {
           .all() as any[]
       ).map((r) => JSON.parse(r.value)),
       attribution:
-        "UTC response event date; input includes cached and output includes reasoning",
+        (params.get("tz") ? "Local" : "UTC") + " response event date; input includes cached and output includes reasoning",
       usageUncertain: uncertain,
     };
   }
@@ -886,14 +911,48 @@ export class Store {
     }
     return folders;
   }
+  /** The cached automatic price list, or null when off or never downloaded. */
+  priceCatalog(): PriceCatalog | null {
+    if (this.getSetting<boolean>("autoPrices", true) === false) return null;
+    return this.getSetting<PriceCatalog | null>("priceCatalog", null);
+  }
+  priceCatalogStatus(): PriceCatalogStatus {
+    const catalog = this.getSetting<PriceCatalog | null>("priceCatalog", null);
+    const attempt = this.getSetting<{ at: string; error: string | null } | null>("priceCatalogAttempt", null);
+    return {
+      enabled: this.getSetting<boolean>("autoPrices", true) !== false,
+      source: catalog?.source ?? null,
+      fetchedAt: catalog?.fetchedAt ?? null,
+      count: catalog?.prices.length ?? 0,
+      lastAttemptAt: attempt?.at ?? null,
+      lastError: attempt?.error ?? null,
+    };
+  }
+  /** Typed prices win; a model without one (or with the unconfirmed old Haiku row) uses the automatic list. */
+  priceLookup(prices = this.getSetting<ModelPrice[]>("priceTable", defaultPrices)) {
+    const typed = new Map(prices.map((p) => [p.model, p]));
+    const catalog = this.priceCatalog();
+    const auto = catalog ? catalogLookup(catalog.prices) : () => undefined;
+    const cache = new Map<string, { price: ModelPrice; source: "manual" | "auto" } | undefined>();
+    return (model: string) => {
+      if (cache.has(model)) return cache.get(model);
+      const own = typed.get(model);
+      const found: { price: ModelPrice; source: "manual" | "auto" } | undefined =
+        own && !pendingReview(own) ? { price: own, source: "manual" } :
+        (() => { const p = auto(model); return p ? { price: p, source: "auto" as const } : undefined; })();
+      cache.set(model, found);
+      return found;
+    };
+  }
   /** Report rows by period, platform, project and model with an estimated cost. */
   usageReport(params = new URLSearchParams(), folders = this.projectFolders()) {
     const from = params.get("from") ?? "", to = params.get("to") ?? "9999";
     const period = (["day", "week", "month"] as const).find((p) => p === params.get("period")) ?? "day";
     const only = params.get("platform") || null;
+    const offsetAt = localOffset(params.get("tz"));
     const prices = this.getSetting<ModelPrice[]>("priceTable", defaultPrices);
-    const byModel = new Map(prices.map((p) => [p.model, p]));
-    const groups = new Map<string, ReportRow>();
+    const priceOf = this.priceLookup(prices);
+    const groups = new Map<string, ReportRow & { cost: number | null; priceSource: "manual" | "auto" | null }>();
     // A project is its folder when known (the same folder has a different id in
     // each tool), else its id. Folders that share a name stay separate.
     const projectKey = (id: string) => {
@@ -906,10 +965,13 @@ export class Store {
       const pkey = projectKey(r.project_id);
       labels.set(r.project, (labels.get(r.project) ?? new Set<string>()).add(pkey));
       if (folders.has(r.project_id)) folderOf.set(pkey, folders.get(r.project_id)!);
-      const row = { period: periodOf(r.day, period), platform: r.platform, projectKey: pkey, project: r.project, model: r.model };
+      const row = { period: periodOf(localDay(r.at, offsetAt), period), platform: r.platform, projectKey: pkey, project: r.project, model: r.model };
       const key = JSON.stringify(row);
-      const sum = groups.get(key) ?? { ...row, ...emptyReportUsage() };
-      addReportPoint(sum, r);
+      const found = priceOf(r.model);
+      const sum = groups.get(key) ?? { ...row, ...emptyReportUsage(), cost: found ? 0 : null, priceSource: found?.source ?? null };
+      // Cost per response, so a long-prompt tier applies to the responses that crossed it.
+      const cost = estimateCost(addReportPoint(sum, r), found?.price);
+      if (sum.cost !== null) sum.cost = cost === null ? null : sum.cost + cost;
       groups.set(key, sum);
     }
     const displayNames = new Map<string, string>();
@@ -940,17 +1002,20 @@ export class Store {
         .map((r) => ({
           ...r,
           project: displayNames.get(r.projectKey) ?? r.project,
-          cost: estimateCost(r, byModel.get(r.model)),
         }))
         .sort((a, b) => b.period.localeCompare(a.period) || b.total - a.total),
       prices,
+      /** Automatic prices for the models in this report that have no typed price. */
+      autoPrices: [...new Set([...groups.values()].filter((r) => r.priceSource === "auto").map((r) => r.model))]
+        .map((model) => priceOf(model)!.price),
+      catalog: this.priceCatalogStatus(),
       haikuPriceNeedsReview: prices.some((p) => isLegacyHaikuRate(p) && !p.confirmedLegacyRate),
       usageUncertain: !!this.db.prepare(
         "SELECT 1 FROM usage_uncertainty WHERE occurred_at>=? AND occurred_at<=? AND (? IS NULL OR provider=?) LIMIT 1",
       ).get(from, to, only, only),
     };
   }
-  overview() {
+  overview(tz: string | null = systemZone(), now = Date.now()) {
     const rows = this.db.prepare("SELECT * FROM sessions").all() as any[];
     const usage = zeroUsage(),
       states: Record<string, number> = {};
@@ -961,7 +1026,8 @@ export class Store {
       states[s.state] = (states[s.state] ?? 0) + 1;
     }
     const sessions = rows.map((r) => this.session(r));
-    const day = new Date().toISOString().slice(0, 10);
+    const bounds = localDayBounds(tz, now);
+    const day = bounds.from;
     const active = sessions.filter(
       (s) =>
         ["running", "waiting_user", "waiting_approval"].includes(s.state) ||
@@ -994,10 +1060,7 @@ export class Store {
       truncated: selected.size > 1000,
     };
     const today = this.usage(
-      new URLSearchParams({
-        from: day + "T00:00:00.000Z",
-        to: day + "T23:59:59.999Z",
-      }),
+      new URLSearchParams({ from: bounds.from, to: bounds.to, ...(tz ? { tz } : {}) }),
     );
     const { cacheKnownInput: _input, cacheKnownRead: _read, ...todayUsage } = today.days[0] ?? emptyReportUsage();
     return {

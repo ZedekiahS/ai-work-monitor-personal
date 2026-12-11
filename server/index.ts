@@ -12,6 +12,7 @@ import { isDeepStrictEqual } from "node:util";
 import { DatabaseSync, backup } from "node:sqlite";
 import { Store } from "../core/store.js";
 import { validPrices } from "../core/usage-report.js";
+import { PriceUpdater } from "../collector/price-updater.js";
 import { validAlertSettings } from "../core/quota-alerts.js";
 import { claudeTranscriptEvents, renderSessionHtml } from "../core/session-export.js";
 import { maxRequestInput, wasteRanking } from "../core/waste-ranking.js";
@@ -156,6 +157,8 @@ function checkAlerts() {
 }
 const alertTimer = setInterval(checkAlerts, 60_000);
 alertTimer.unref();
+// Automatic model prices (network). Off with AIWM_PRICES_DISABLED=1 or the report's switch.
+const priceUpdater = new PriceUpdater(store, () => revision++);
 const quotaScheduler = new QuotaScheduler(store, () => {
   revision++;
   checkAlerts();
@@ -860,6 +863,20 @@ const server = http.createServer(async (req, res) => {
         json(res, 200, { ok: true });
         return;
       }
+      if (p === "/api/prices/auto") {
+        if (typeof v.enabled !== "boolean") throw Error("自动价格开关必须为布尔值");
+        store.setSetting("autoPrices", v.enabled);
+        revision++;
+        if (v.enabled && process.env.AIWM_PRICES_DISABLED !== "1") void priceUpdater.refreshIfStale();
+        json(res, 200, store.priceCatalogStatus());
+        return;
+      }
+      if (p === "/api/prices/refresh") {
+        if (process.env.AIWM_PRICES_DISABLED === "1") throw Error("自动价格已被 AIWM_PRICES_DISABLED 关闭");
+        await priceUpdater.refresh();
+        json(res, 200, store.priceCatalogStatus());
+        return;
+      }
       if (p === "/api/diagnose") {
         runDiagnostics();
         json(res, 202, { ok: true, running: true });
@@ -1332,6 +1349,7 @@ server.once("listening", () => {
     quotaScheduler.start();
     claudeQuota.start();
   }
+  if (process.env.AIWM_PRICES_DISABLED !== "1") priceUpdater.start();
   if (!fs.existsSync(path.join(dataDir, "diagnostics.json"))) runDiagnostics();
 });
 // The desktop already owns the single-instance lock. Keep the standalone
@@ -1351,6 +1369,7 @@ const shutdown = async () => {
   if (shuttingDown) return;
   shuttingDown = true;
   clearInterval(alertTimer);
+  priceUpdater.stop();
   // Let a transaction-backed recovery finish; do not close its live connection
   // halfway through preparing a consistent backup or applying the transaction.
   while (historyRecovery.busy) await new Promise((resolve) => setTimeout(resolve, 20));
