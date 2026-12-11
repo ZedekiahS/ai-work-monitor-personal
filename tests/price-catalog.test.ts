@@ -83,11 +83,13 @@ test("report: typed prices win, other models use automatic prices, tiers per res
   store.db.prepare("INSERT INTO sessions(id,title,project,project_id,model,source_id,started_at,updated_at,state,evidence,usage) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
     .run("s", "t", "p", "p", "gpt-5.5", "src", at, at, "completed", "confirmed", "{}");
   const point = store.db.prepare("INSERT INTO usage_points VALUES(?,?,?,?,?,?,?,?)");
-  const add = (id: string, model: string, input: number) => point.run(id, "s", at, model, "p", null,
-    JSON.stringify({ input, cached: 0, output: 0, reasoning: 0, total: input }), JSON.stringify({ provider: "codex" }));
+  const add = (id: string, model: string, input: number, kind = "usage_response") => point.run(id, "s", at, model, "p", null,
+    JSON.stringify({ input, cached: 0, output: 0, reasoning: 0, total: input }), JSON.stringify({ provider: "codex", kind }));
   add("a", "gpt-5.5", 100_000); // 0.5
   add("b", "gpt-5.5", 300_000); // above 272k: 3
   add("c", "mystery", 1_000);
+  // A checkpoint delta may sum several prompts, so no tier: 300K at the base rate is 1.5.
+  add("d", "gpt-5.5", 300_000, "usage_snapshot");
   const cost = () => Object.fromEntries(store.usageReport().rows.map((r: any) => [r.model, [r.cost, r.priceSource]]));
   assert.deepEqual(cost(), { "gpt-5.5": [null, null], mystery: [null, null] });
 
@@ -97,12 +99,12 @@ test("report: typed prices win, other models use automatic prices, tiers per res
   await updater.refresh();
   assert.equal(calls, 1);
   assert.equal(updater.stale(), false);
-  assert.deepEqual(cost(), { "gpt-5.5": [3.5, "auto"], mystery: [null, null] });
+  assert.deepEqual(cost(), { "gpt-5.5": [5, "auto"], mystery: [null, null] });
   assert.deepEqual(store.usageReport().autoPrices.map((p) => p.model), ["gpt-5.5"]);
   assert.equal(store.usageReport().catalog.count, 2);
 
   store.setSetting("priceTable", validPrices([{ model: "gpt-5.5", input: 1, cachedInput: null, output: 1 }]));
-  assert.deepEqual(cost()["gpt-5.5"], [0.4, "manual"]);
+  assert.deepEqual(cost()["gpt-5.5"], [0.7, "manual"]);
 
   store.setSetting("priceTable", []);
   store.setSetting("autoPrices", false);
@@ -118,5 +120,5 @@ test("report: typed prices win, other models use automatic prices, tiers per res
   assert.equal(store.priceCatalogStatus().count, 2);
   assert.match(store.priceCatalogStatus().lastError!, /offline/);
   assert.equal(broken.stale(), false);
-  assert.deepEqual(cost()["gpt-5.5"], [3.5, "auto"]);
+  assert.deepEqual(cost()["gpt-5.5"], [5, "auto"]);
 });

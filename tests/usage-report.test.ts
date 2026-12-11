@@ -239,6 +239,11 @@ test("days, report periods and today follow the caller's time zone", (t) => {
   assert.deepEqual(store.usageReport(new URLSearchParams({ period: "month" })).rows.map((r) => r.period).sort(), ["2026-11", "2026-12"]);
   const bounds = localDayBounds("Asia/Shanghai", Date.parse("2026-12-01T10:00:00Z"));
   assert.deepEqual(bounds, { day: "2026-12-01", from: "2026-11-30T16:00:00.000Z", to: "2026-12-01T15:59:59.999Z" });
+  // Santiago skips 00:00–01:00 on 2026-09-06; the day before ends when the clock jumps.
+  assert.deepEqual(localDayBounds("America/Santiago", Date.parse("2026-09-05T16:00:00Z")),
+    { day: "2026-09-05", from: "2026-09-05T04:00:00.000Z", to: "2026-09-06T03:59:59.999Z" });
+  assert.deepEqual(localDayBounds("America/Santiago", Date.parse("2026-09-06T12:00:00Z")),
+    { day: "2026-09-06", from: "2026-09-06T04:00:00.000Z", to: "2026-09-07T02:59:59.999Z" });
   const today = store.overview("Asia/Shanghai", Date.parse("2026-12-01T10:00:00Z"));
   assert.equal(today.todayUsage.total, 7);
   assert.equal(store.overview("0", Date.parse("2026-12-01T10:00:00Z")).todayUsage.total, 4);

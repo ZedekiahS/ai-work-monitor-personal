@@ -25,6 +25,8 @@ import {
 export const derivedProjectionVersion = 7;
 type ReportPoint = {
   usage: string; platform: string; day: string; at: string; model: string; project: string; project_id: string;
+  /** usage_response is one response; a checkpoint delta can span several. */
+  kind: string | null;
   cacheReadKnown: number | null; legacyResponse: number | null;
 };
 const emptyReportUsage = (): ReportUsage => ({ ...zeroUsage(), cacheKnownInput: 0, cacheKnownRead: 0 });
@@ -69,15 +71,21 @@ export function localDay(at: string, offsetAt: (t: number) => number) {
   return new Date(t + offsetAt(t) * 60_000).toISOString().slice(0, 10);
 }
 
-/** UTC bounds of the local day that contains `now`, for a time zone as `localOffset` takes it. */
+/**
+ * UTC bounds of the local day that contains `now`, for a time zone as
+ * `localOffset` takes it. Offsets only change on UTC quarter hours, so the day
+ * starts at the first quarter hour that falls on it and ends before the first
+ * that falls after it. That also covers zones whose clocks skip or repeat midnight.
+ */
 export function localDayBounds(tz: string | null, now = Date.now()) {
   const offsetAt = localOffset(tz);
-  const day = localDay(new Date(now).toISOString(), offsetAt);
-  const midnight = Date.parse(day + "T00:00:00Z");
-  // The offset at local midnight, which differs from now's only on a DST change day.
-  const start = midnight - offsetAt(midnight - offsetAt(now) * 60_000) * 60_000;
-  const next = Date.parse(day + "T00:00:00Z") + 86_400_000;
-  const end = next - offsetAt(next - offsetAt(now) * 60_000) * 60_000;
+  const dayOf = (t: number) => new Date(t + offsetAt(t) * 60_000).toISOString().slice(0, 10);
+  const day = dayOf(now);
+  const quarter = 900_000, midnight = Date.parse(day + "T00:00:00Z");
+  let start = midnight - 15 * 3_600_000;
+  while (dayOf(start) < day) start += quarter;
+  let end = Math.max(start, Math.floor(now / quarter) * quarter);
+  while (dayOf(end) <= day) end += quarter;
   return { day, from: new Date(start).toISOString(), to: new Date(end - 1).toISOString() };
 }
 
@@ -829,6 +837,7 @@ export class Store {
   private reportPoints(from: string, to: string, platform: string | null) {
     return this.db.prepare(`
       SELECT u.usage,u.model,s.project,s.project_id,substr(u.occurred_at,1,10) day,u.occurred_at at,
+        json_extract(u.event_json,'$.kind') kind,
         json_extract(u.event_json,'$.provider') platform,
         json_extract(u.event_json,'$.data.cacheReadKnown') cacheReadKnown,
         ((json_extract(u.event_json,'$.data.usageBasis')='response_record'
@@ -969,8 +978,10 @@ export class Store {
       const key = JSON.stringify(row);
       const found = priceOf(r.model);
       const sum = groups.get(key) ?? { ...row, ...emptyReportUsage(), cost: found ? 0 : null, priceSource: found?.source ?? null };
-      // Cost per response, so a long-prompt tier applies to the responses that crossed it.
-      const cost = estimateCost(addReportPoint(sum, r), found?.price);
+      // Cost per response, so a long-prompt tier applies to the responses that
+      // crossed it. A checkpoint delta can sum several prompts, so it gets the base rate.
+      const price = found && r.kind !== "usage_response" ? { ...found.price, above: undefined } : found?.price;
+      const cost = estimateCost(addReportPoint(sum, r), price);
       if (sum.cost !== null) sum.cost = cost === null ? null : sum.cost + cost;
       groups.set(key, sum);
     }
