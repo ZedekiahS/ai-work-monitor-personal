@@ -7,6 +7,7 @@ import { catalogLookup, fetchCatalog, parseCatalog } from "../core/price-catalog
 import { estimateCost, validPrices } from "../core/usage-report.js";
 import { Store } from "../core/store.js";
 import { PriceUpdater } from "../collector/price-updater.js";
+import { parseLine } from "../collector/codex.js";
 
 // Shapes copied from LiteLLM's model_prices_and_context_window.json.
 const sample = {
@@ -58,6 +59,62 @@ test("a tier applies to a response whose prompt crosses it", () => {
   assert.equal(estimateCost(u(200_000), haiku), 0.1 + 2.5);
   // Typed prices never carry a tier.
   assert.equal(validPrices([{ ...haiku }])[0].above, undefined);
+});
+
+test("a known single-response checkpoint uses the tier in reports and daily budget alerts", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "aiwm-checkpoint-price-"));
+  const store = new Store(dir);
+  t.after(() => { store.close(); rmSync(dir, { recursive: true, force: true }); });
+  const model = "openai/gpt-5.5", now = new Date(2026, 11, 1, 12);
+  const ctx = { deviceId: "d", environmentId: "e", sourceId: "src", sessionId: "s", model,
+    projectId: "p", accountId: null, turnId: null, cutoff: null, forked: false, hasResponseUsage: false };
+  const count = (input: number, output = 0) => ({ input_tokens: input, output_tokens: output, cached_input_tokens: 0 });
+  let seq = 0;
+  function record(type: string, payload: object) {
+    const e = parseLine(JSON.stringify({ type, payload, timestamp: now.toISOString() }), ctx, ++seq);
+    assert.ok(e);
+    store.insert(e);
+  }
+  record("session_meta", { id: "s", cwd: dir });
+  record("turn_context", { turn_id: "t", model });
+  record("event_msg", { type: "token_count", info: { total_token_usage: count(300000), last_token_usage: count(300000) } });
+  store.projectDirty();
+  store.setSetting("priceCatalog", { prices: parseCatalog(sample) });
+  store.setSetting("alerts", { quota: false, dailyBudgetUsd: 2.5 });
+  const report = store.usageReport();
+  assert.equal(report.rows[0].cost, 3);
+  assert.equal(report.autoPrices.find(p => p.model === model)?.input, 5);
+  assert.match(store.checkAlerts(now.getTime())[0].body, /\$3\.00/);
+  assert.deepEqual(store.checkAlerts(now.getTime()), []);
+
+  // Same input alone is insufficient: the delta includes an earlier response's output.
+  record("event_msg", { type: "token_count", info: { total_token_usage: count(600000, 100), last_token_usage: count(300000, 5) } });
+  store.projectDirty();
+  assert.ok(Math.abs(store.usageReport().rows[0].cost! - 4.503) < 1e-9);
+  // A mixed residual could accidentally equal the last response in every counter.
+  store.db.prepare("UPDATE usage_points SET event_json=json_set(event_json,'$.data.usageBasis','mixed_coverage_lower_bound')").run();
+  assert.ok(Math.abs(store.usageReport().rows[0].cost! - 3.003) < 1e-9);
+});
+
+test("a catalog update replaces built-in rates but preserves explicit rates, even at the old default", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "aiwm-price-source-"));
+  const store = new Store(dir);
+  t.after(() => { store.close(); rmSync(dir, { recursive: true, force: true }); });
+  const model = "claude-sonnet-5-5";
+  const lookup = () => store.priceLookup()(model);
+  assert.equal(lookup()?.source, "builtin");
+  const defaults = store.usageReport().prices;
+  store.setSetting("priceCatalog", { prices: [{ model, input: 8, cachedInput: 1, output: 16 }] });
+  assert.equal(lookup()?.price.input, 8);
+  store.setSetting("priceTable", validPrices([...defaults, { model: "custom", input: 1, output: 2 }]));
+  assert.equal(lookup()?.source, "auto");
+  store.setSetting("autoPrices", false);
+  assert.equal(lookup()?.price.input, 2);
+  assert.equal(lookup()?.source, "builtin");
+  store.setSetting("autoPrices", true);
+  store.setSetting("priceTable", [{ model, input: 2, cachedInput: 0.1, output: 10 }]);
+  assert.equal(lookup()?.source, "manual");
+  assert.equal(lookup()?.price.input, 2);
 });
 
 test("download falls back to the mirror and reports both failures", async () => {

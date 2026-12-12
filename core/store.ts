@@ -27,6 +27,7 @@ type ReportPoint = {
   usage: string; platform: string; day: string; at: string; model: string; project: string; project_id: string;
   /** usage_response is one response; a checkpoint delta can span several. */
   kind: string | null;
+  lastUsage: string | null;
   cacheReadKnown: number | null; legacyResponse: number | null;
 };
 const emptyReportUsage = (): ReportUsage => ({ ...zeroUsage(), cacheKnownInput: 0, cacheKnownRead: 0 });
@@ -838,6 +839,9 @@ export class Store {
     return this.db.prepare(`
       SELECT u.usage,u.model,s.project,s.project_id,substr(u.occurred_at,1,10) day,u.occurred_at at,
         json_extract(u.event_json,'$.kind') kind,
+        CASE WHEN json_extract(u.event_json,'$.data.usageBasis')='cumulative_checkpoint_delta'
+          AND coalesce(json_extract(u.event_json,'$.data.usageUncertain'),0)=0
+          THEN json_extract(u.event_json,'$.data.lastUsage') END lastUsage,
         json_extract(u.event_json,'$.provider') platform,
         json_extract(u.event_json,'$.data.cacheReadKnown') cacheReadKnown,
         ((json_extract(u.event_json,'$.data.usageBasis')='response_record'
@@ -937,18 +941,21 @@ export class Store {
       lastError: attempt?.error ?? null,
     };
   }
-  /** Typed prices win; a model without one (or with the unconfirmed old Haiku row) uses the automatic list. */
+  /** An explicitly saved price wins, followed by the catalog and the built-in fallback. */
   priceLookup(prices = this.getSetting<ModelPrice[]>("priceTable", defaultPrices)) {
     const typed = new Map(prices.map((p) => [p.model, p]));
     const catalog = this.priceCatalog();
     const auto = catalog ? catalogLookup(catalog.prices) : () => undefined;
-    const cache = new Map<string, { price: ModelPrice; source: "manual" | "auto" } | undefined>();
+    type Match = { price: ModelPrice; source: "manual" | "auto" | "builtin" };
+    const cache = new Map<string, Match | undefined>();
     return (model: string) => {
       if (cache.has(model)) return cache.get(model);
       const own = typed.get(model);
-      const found: { price: ModelPrice; source: "manual" | "auto" } | undefined =
-        own && !pendingReview(own) ? { price: own, source: "manual" } :
-        (() => { const p = auto(model); return p ? { price: p, source: "auto" as const } : undefined; })();
+      const catalogPrice = auto(model);
+      let found: Match | undefined;
+      if (own && !own.useDefault && !pendingReview(own)) found = { price: own, source: "manual" };
+      else if (catalogPrice) found = { price: catalogPrice, source: "auto" };
+      else if (own?.useDefault) found = { price: own, source: "builtin" };
       cache.set(model, found);
       return found;
     };
@@ -961,7 +968,7 @@ export class Store {
     const offsetAt = localOffset(params.get("tz"));
     const prices = this.getSetting<ModelPrice[]>("priceTable", defaultPrices);
     const priceOf = this.priceLookup(prices);
-    const groups = new Map<string, ReportRow & { cost: number | null; priceSource: "manual" | "auto" | null }>();
+    const groups = new Map<string, ReportRow & { cost: number | null; priceSource: "manual" | "auto" | "builtin" | null }>();
     // A project is its folder when known (the same folder has a different id in
     // each tool), else its id. Folders that share a name stay separate.
     const projectKey = (id: string) => {
@@ -978,10 +985,17 @@ export class Store {
       const key = JSON.stringify(row);
       const found = priceOf(r.model);
       const sum = groups.get(key) ?? { ...row, ...emptyReportUsage(), cost: found ? 0 : null, priceSource: found?.source ?? null };
-      // Cost per response, so a long-prompt tier applies to the responses that
-      // crossed it. A checkpoint delta can sum several prompts, so it gets the base rate.
-      const price = found && r.kind !== "usage_response" ? { ...found.price, above: undefined } : found?.price;
-      const cost = estimateCost(addReportPoint(sum, r), price);
+      const usage = addReportPoint(sum, r);
+      let price = found?.price;
+      if (price?.above && r.kind !== "usage_response") {
+        // Only an unmixed delta matching the last response in every counter can
+        // be billed as that single request. Older or ambiguous deltas use base rates.
+        const last: Usage | null = r.lastUsage ? JSON.parse(r.lastUsage) : null;
+        if (!last || last.input !== usage.input || last.cached !== usage.cached ||
+            last.output !== usage.output || last.reasoning !== usage.reasoning)
+          price = { ...price, above: undefined };
+      }
+      const cost = estimateCost(usage, price);
       if (sum.cost !== null) sum.cost = cost === null ? null : sum.cost + cost;
       groups.set(key, sum);
     }
@@ -1017,8 +1031,11 @@ export class Store {
         .sort((a, b) => b.period.localeCompare(a.period) || b.total - a.total),
       prices,
       /** Automatic prices for the models in this report that have no typed price. */
-      autoPrices: [...new Set([...groups.values()].filter((r) => r.priceSource === "auto").map((r) => r.model))]
-        .map((model) => priceOf(model)!.price),
+      autoPrices: [...new Set([...groups.values()].map((r) => r.model).concat(prices.filter((p) => p.useDefault).map((p) => p.model)))]
+        .flatMap((model) => {
+          const match = priceOf(model);
+          return match?.source === "auto" ? [{ ...match.price, model }] : [];
+        }),
       catalog: this.priceCatalogStatus(),
       haikuPriceNeedsReview: prices.some((p) => isLegacyHaikuRate(p) && !p.confirmedLegacyRate),
       usageUncertain: !!this.db.prepare(

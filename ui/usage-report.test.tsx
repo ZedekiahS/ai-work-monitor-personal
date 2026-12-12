@@ -133,6 +133,32 @@ test("editing another price does not confirm the old Haiku rate; the checkbox ex
   } finally { await act(async () => view.unmount()); }
 });
 
+test("价格表显示别名的自动价格，保存后只有实际手填的价格变成覆盖值", async t => {
+  const model = "openai/gpt-5.5";
+  const sonnet = { model: "claude-sonnet-5-5", input: 2, cachedInput: 0.1, output: 10, useDefault: true };
+  const opus = { model: "claude-opus-5-5", input: 4, cachedInput: 0.2, output: 20, useDefault: true };
+  const autoPrices = [{ model, input: 5, cachedInput: 0.5, output: 30 }, { ...sonnet, useDefault: undefined, input: 8 }];
+  const rows = [{ model, period: "2026-12-01", project: "p", platform: "codex", input: 2000, cached: 0,
+    output: 0, total: 2000, reasoning: 0, cacheKnownInput: 2000, cacheKnownRead: 0, cost: 0.01 }];
+  let prices = [sonnet, opus];
+  t.mock.method(globalThis, "fetch", async (_url: string, opts?: RequestInit) => {
+    if (opts?.body) prices = JSON.parse(String(opts.body)).prices;
+    return Response.json({ rows, prices, autoPrices });
+  });
+  let view!: ReactTestRenderer;
+  await act(async () => { view = create(<UsageReportView query={new URLSearchParams()} revision={0}/>); });
+  t.after(() => act(async () => view.unmount()));
+  const field = (name: string) => view.root.findByProps({ "aria-label": name }).props;
+  assert.equal(field(model + " 输入单价").placeholder, "自动 5");
+  assert.equal(field(sonnet.model + " 输入单价").placeholder, "自动 8");
+  assert.equal(field(opus.model + " 输入单价").placeholder, "内置 4");
+  for (const [label, value] of [["输入单价", "2"], ["输出单价", "10"]]) {
+    await act(async () => field(sonnet.model + " " + label).onChange({ target: { value } }));
+  }
+  await act(async () => view.root.findAllByType("button").find(b => b.children.includes("保存价格表"))!.props.onClick());
+  assert.deepEqual(prices, [{ model: sonnet.model, input: 2, cachedInput: null, output: 10 }, opus]);
+});
+
 test("明细导出按周期、工具、项目和模型逐行输出 CSV 和 JSON", async t => {
   const row = (platform: string, projectKey: string, project: string, model: string, total: number, cost: number | null) => ({
     period: "2026-11-26", platform, projectKey, project, model,

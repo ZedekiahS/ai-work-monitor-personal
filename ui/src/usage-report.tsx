@@ -339,9 +339,9 @@ type Draft = { model: string; input: string; cachedInput: string; output: string
 const toDraft = (p: Price): Draft => ({
   confirmedLegacyRate: p.confirmedLegacyRate,
   model: p.model,
-  input: String(p.input),
-  cachedInput: p.cachedInput === null ? "" : String(p.cachedInput),
-  output: String(p.output),
+  input: p.useDefault ? "" : String(p.input),
+  cachedInput: p.useDefault || p.cachedInput === null ? "" : String(p.cachedInput),
+  output: p.useDefault ? "" : String(p.output),
 });
 function draftPrice(r: Draft): Price {
   return {
@@ -379,6 +379,14 @@ function PriceTable({
   const [rows, setRows] = useState<Draft[]>(initial);
   const [busy, setBusy] = useState(false), [updating, setUpdating] = useState(false);
   const auto = new Map(autoPrices.map((p) => [p.model, p]));
+  const builtins = new Map(prices.filter((p) => p.useDefault).map((p) => [p.model, p]));
+  const hint = (row: Draft, field: "input" | "cachedInput" | "output") => {
+    if (!row.input.trim() && !row.output.trim()) {
+      const suggested = auto.get(row.model) ?? builtins.get(row.model);
+      if (suggested) return `${suggested.useDefault ? "内置" : "自动"} ${rate(suggested[field]) || "同输入"}`;
+    }
+    return field === "cachedInput" ? "同输入" : "未定价";
+  };
   const refresh = async () => {
     setUpdating(true);
     try {
@@ -393,7 +401,7 @@ function PriceTable({
   const toggle = async (enabled: boolean) => {
     try {
       await mutate("/api/prices/auto", { enabled });
-      onCatalog(enabled ? "已开启自动价格" : "已关闭自动价格，只用手填单价");
+      onCatalog(enabled ? "已开启自动价格" : "已关闭自动价格");
     } catch (e) {
       onCatalog((e as Error).message, true);
     }
@@ -412,8 +420,9 @@ function PriceTable({
     }
     setBusy(true);
     try {
+      const untouched = rows.filter((r) => !r.input.trim() && !r.output.trim() && builtins.has(r.model));
       await mutate("/api/prices", {
-        prices: filled.map(draftPrice),
+        prices: [...filled.map(draftPrice), ...untouched.map((r) => builtins.get(r.model)!)],
       });
       onSaved();
     } catch (e) {
@@ -427,7 +436,7 @@ function PriceTable({
       <summary>价格表（美元 / 百万 Token，只存在本机）</summary>
       <Panel
         title="价格表"
-        subtitle="手填的单价优先。没手填的模型按自动价格估算（灰色提示），自动价格来自 LiteLLM 公开价格表，每天联网更新一次，长提示词的阶梯价按每次回复分别计算。Claude 的缓存写入按输入单价计，实际会略高。缓存读取留空时按输入单价计。"
+        subtitle="优先使用手填单价，其次使用自动价格，缺少自动价格时使用可用的内置价格。自动价格来自 LiteLLM，每天更新一次。能确认单次回复用量时按对应阶梯计价。Claude 的缓存写入按输入单价估算，缓存读取留空时按输入单价计。"
         action={
           <Button disabled={busy} onClick={save}>
             {busy ? "保存中…" : "保存价格表"}
@@ -485,9 +494,7 @@ function PriceTable({
                       <input
                         aria-label={`${r.model} ${f === "input" ? "输入" : f === "output" ? "输出" : "缓存读取"}单价`}
                         inputMode="decimal"
-                        placeholder={auto.has(r.model) && !r.input.trim() && !r.output.trim()
-                          ? `自动 ${rate(auto.get(r.model)![f]) || "同输入"}`
-                          : f === "cachedInput" ? "同输入" : "未定价"}
+                        placeholder={hint(r, f)}
                         value={r[f]}
                         onChange={(e) => set(i, f, e.target.value)}
                       />

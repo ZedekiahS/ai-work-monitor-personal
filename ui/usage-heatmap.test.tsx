@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { dayColumns, heatLevel, localDate, localRange, recentStart } from "./src/usage-heatmap";
+import { localDayBounds } from "../core/store.js";
 
 test("热力图按 0–4 级着色，0 只表示没有用量", () => {
   assert.equal(heatLevel(0, 100), 0);
@@ -35,4 +36,15 @@ test("本地日期范围从本地零点到所选日结束", () => {
   assert.equal(Date.parse(r.from), new Date(2026, 11, 1).getTime());
   assert.equal(Date.parse(r.to!), new Date(2026, 11, 3).getTime() - 1);
   assert.equal(localRange("2026-12-01").to, undefined);
+});
+
+test("手选日期与总览在午夜回拨和跳时当天使用相同边界", (t) => {
+  const previous = process.env.TZ;
+  process.env.TZ = "America/Santiago";
+  t.after(() => { if (previous === undefined) delete process.env.TZ; else process.env.TZ = previous; });
+  for (const day of ["2026-04-04", "2026-09-05", "2026-09-06"]) {
+    const { from, to } = localDayBounds("America/Santiago", Date.parse(day + "T12:00:00Z"));
+    assert.deepEqual(localRange(day, day), { from, to });
+  }
+  assert.equal(localRange("2026-04-04", "2026-04-04").to, "2026-04-05T03:59:59.999Z");
 });

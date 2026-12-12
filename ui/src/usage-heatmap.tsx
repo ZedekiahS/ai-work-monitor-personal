@@ -29,7 +29,8 @@ export function recentStart(days: number, now = Date.now()) {
 export function localRange(from: string, to?: string) {
   return {
     from: new Date(from + "T00:00:00").toISOString(),
-    ...(to ? { to: new Date(to + "T23:59:59.999").toISOString() } : {}),
+    // 24:00 is midnight on the next calendar date, even if the last hour repeats.
+    ...(to ? { to: new Date(Date.parse(to + "T24:00:00") - 1).toISOString() } : {}),
   };
 }
 

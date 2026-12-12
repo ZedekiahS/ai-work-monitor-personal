@@ -15,6 +15,8 @@ export interface PriceTier {
 }
 export interface ModelPrice {
   model: string;
+  /** An untouched built-in row remains a fallback when the user saves other prices. */
+  useDefault?: true;
   /** Only on automatic prices; rows typed by the user are one flat rate. */
   above?: PriceTier;
   /** USD per million tokens. */
@@ -50,8 +52,8 @@ export function periodOf(day: string, period: Period) {
 // Haiku 5.5 is left out: its price rises past 100K-token prompts and its
 // cache-read rate also depends on that tier. A flat row cannot express both.
 export const defaultPrices: ModelPrice[] = [
-  { model: "claude-opus-5-5", input: 4, cachedInput: 0.2, output: 20 },
-  { model: "claude-sonnet-5-5", input: 2, cachedInput: 0.1, output: 10 },
+  { model: "claude-opus-5-5", input: 4, cachedInput: 0.2, output: 20, useDefault: true },
+  { model: "claude-sonnet-5-5", input: 2, cachedInput: 0.1, output: 10, useDefault: true },
 ];
 
 // Saved tables from earlier releases included this prefilled row even when
@@ -74,6 +76,11 @@ export function validPrices(value: unknown): ModelPrice[] {
     if (!model || model.length > 120) throw Error("模型名需要 1–120 字符");
     if (seen.has(model)) throw Error(`模型 ${model} 重复`);
     seen.add(model);
+    if (row.useDefault === true) {
+      const fallback = defaultPrices.find((p) => p.model === model);
+      if (!fallback) throw Error(`模型 ${model} 没有内置价格`);
+      return fallback;
+    }
     return {
       model,
       input: price(row.input, "输入单价"),
