@@ -167,3 +167,63 @@ test("when a backup cannot be made the existing project file stays intact and th
   assert.deepEqual(fs.readdirSync(home), []);
   assert.deepEqual(fs.readdirSync(folder), ["AGENTS.md"]);
 });
+
+test("global instructions are editable only after an explicit unlock, keep their own backups and are never created without a config folder", async t => {
+  const { folder, service, home, files } = fixture(t);
+  const codex = path.join(home, ".codex"), claude = path.join(home, ".claude");
+  fs.mkdirSync(codex);
+  const codexFile = path.join(codex, "AGENTS.md"), claudeFile = path.join(claude, "CLAUDE.md");
+  fs.writeFileSync(codexFile, "global rules\r\n");
+  const opened = await files();
+  const global = opened.find(f => f.path === codexFile)!;
+  assert.equal(global.writable, false);
+  assert.equal(global.unlockable, true);
+  // Claude's config folder does not exist yet, so it cannot be created here.
+  assert.equal(opened.find(f => f.path === claudeFile)!.unlockable, false);
+  await assert.rejects(service.save(folder, codexFile, global.revision, "changed"), /已登记/);
+  await assert.rejects(service.save(folder, "AGENTS.md", null, "x", { unlockGlobal: true }), /全局/);
+
+  const saved = await service.save(folder, codexFile, global.revision, "changed\n", { unlockGlobal: true });
+  assert.equal(fs.readFileSync(codexFile, "utf8"), "changed\r\n");
+  assert.equal(saved.writable, true);
+  assert.equal(saved.backups.length, 1);
+  assert.equal(fs.existsSync(path.join(folder, "AGENTS.md")), false);
+
+  // The history follows the global file, not the project it was edited from.
+  const other = path.join(path.dirname(folder), "other");
+  fs.mkdirSync(other);
+  const elsewhere = (await service.open(other)).files.find(f => f.path === codexFile)!;
+  assert.equal(elsewhere.backups.length, 1);
+  await assert.rejects(service.save(other, codexFile, global.revision, "stale", { unlockGlobal: true }), InstructionConflict);
+  const restored = await service.restore(other, codexFile, elsewhere.revision, elsewhere.backups[0].id, { unlockGlobal: true });
+  assert.equal(fs.readFileSync(codexFile, "utf8"), "global rules\r\n");
+  assert.equal(restored.backups.length, 2);
+
+  await assert.rejects(service.save(folder, claudeFile, null, "new", { unlockGlobal: true }), /配置文件夹不存在/);
+  assert.equal(fs.existsSync(claude), false);
+  fs.mkdirSync(claude);
+  await service.save(folder, claudeFile, null, "created", { unlockGlobal: true });
+  assert.equal(fs.readFileSync(claudeFile, "utf8"), "created");
+});
+
+test("a global config folder reached through a linked parent can be unlocked, but a linked global file stays read-only", async t => {
+  const { folder, service, home, files } = fixture(t);
+  const real = path.join(home, "dotfiles-codex");
+  fs.mkdirSync(real);
+  fs.symlinkSync(real, path.join(home, ".codex"), "junction");
+  const codexFile = path.join(home, ".codex", "AGENTS.md");
+  fs.writeFileSync(path.join(real, "AGENTS.md"), "linked folder");
+  const global = (await files()).find(f => f.path === codexFile)!;
+  assert.equal(global.unlockable, true);
+  await service.save(folder, codexFile, global.revision, "edited", { unlockGlobal: true });
+  assert.equal(fs.readFileSync(path.join(real, "AGENTS.md"), "utf8"), "edited");
+  assert.equal(fs.lstatSync(path.join(home, ".codex")).isSymbolicLink(), true);
+
+  const claude = path.join(home, ".claude");
+  fs.mkdirSync(claude);
+  fs.writeFileSync(path.join(real, "CLAUDE.md"), "source");
+  fs.symlinkSync(path.join(real, "CLAUDE.md"), path.join(claude, "CLAUDE.md"));
+  const linked = (await files()).find(f => f.path === path.join(claude, "CLAUDE.md"))!;
+  assert.equal(linked.unlockable, false);
+  await assert.rejects(service.save(folder, linked.path, linked.revision, "x", { unlockGlobal: true }), /链接/);
+});

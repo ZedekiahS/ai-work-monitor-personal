@@ -801,8 +801,8 @@ const server = http.createServer(async (req, res) => {
       }
       if (p === "/api/instructions/save" || p === "/api/instructions/restore") {
         const file = p === "/api/instructions/save"
-          ? await projectInstructions.save(v?.folder, v?.path, v?.revision, v?.text)
-          : await projectInstructions.restore(v?.folder, v?.path, v?.revision, v?.backupId);
+          ? await projectInstructions.save(v?.folder, v?.path, v?.revision, v?.text, { unlockGlobal: v?.unlockGlobal === true })
+          : await projectInstructions.restore(v?.folder, v?.path, v?.revision, v?.backupId, { unlockGlobal: v?.unlockGlobal === true });
         json(res, 200, file);
         return;
       }

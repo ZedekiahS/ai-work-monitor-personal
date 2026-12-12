@@ -131,3 +131,28 @@ test("分开高亮两处修改，中间未变的行保留为普通上下文；�
   assert.equal(overview.findAllByType("pre").length, 2);
   assert.match(JSON.stringify(h.view.toJSON()), /包含未改动的行/);
 });
+
+test("全局指令需确认解锁后才能编辑，保存时带上解锁标记，可重新锁定", async t => {
+  const files = startFiles();
+  Object.assign(files[4], { unlockable: true });
+  const h = await harness(t, files);
+  const globals = () => h.view.root.findAllByType("details").find(d => d.findByType("summary").children.join("").startsWith("全局指令"))!;
+  assert.equal(globals().findAllByType("textarea").length, 0);
+  await h.click("解锁编辑", globals());
+  assert.equal(globals().findAllByType("textarea").length, 0);
+  assert.match(JSON.stringify(h.view.toJSON()), /所有项目/);
+  await h.click("确认解锁");
+  await h.edit("~/.codex/AGENTS.md", "新的全局规则");
+  await h.click("预览保存", h.editor("~/.codex/AGENTS.md"));
+  await h.click("确认保存");
+  assert.deepEqual(h.saved, [{ folder: folders[0], path: "~/.codex/AGENTS.md", revision: "r1", text: "新的全局规则", unlockGlobal: true }]);
+  await h.click("重新锁定", globals());
+  assert.equal(globals().findAllByType("textarea").length, 0);
+  assert.equal(globals().findByType("pre").children.join(""), "新的全局规则");
+});
+
+test("配置文件夹不存在的全局指令不提供解锁", async t => {
+  const h = await harness(t);
+  const globals = h.view.root.findAllByType("details").find(d => d.findByType("summary").children.join("").startsWith("全局指令"))!;
+  assert.equal(globals.findAllByType("button").length, 0);
+});
