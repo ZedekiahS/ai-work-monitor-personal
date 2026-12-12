@@ -56,7 +56,7 @@ try {
   let inspectorUrl, appExited = false;
   appProcess = spawn(executable, ['--inspect-brk=127.0.0.1:0'], {
     cwd: path.dirname(executable), windowsHide: false, stdio: ['ignore', 'pipe', 'pipe'],
-    env: {...process.env, AIWM_PORT:String(port), AIWM_DATA_DIR:path.join(fixture,'data'), AIWM_USER_DATA_DIR:path.join(fixture,'desktop'), CODEX_HOME:path.join(fixture,'source'), AIWM_QUOTA_DISABLED:'1'},
+    env: {...process.env, AIWM_PORT:String(port), AIWM_DATA_DIR:path.join(fixture,'data'), AIWM_USER_DATA_DIR:path.join(fixture,'desktop'), CODEX_HOME:path.join(fixture,'source'), AIWM_QUOTA_DISABLED:'1', AIWM_PRICES_DISABLED:'1'},
   });
   report.appPid = appProcess.pid;
   appProcess.once('error', error => { report.launchError = error.code; });

@@ -55,7 +55,7 @@ import {
 } from "./components";
 import { AgentTree } from "./sessions";
 import { UsageReportView } from "./usage-report";
-import { UsageHeatmap, recentStart } from "./usage-heatmap";
+import { UsageHeatmap, browserZone, localDate, localRange, recentStart } from "./usage-heatmap";
 import { WasteView } from "./waste";
 import { CacheReadShare, cacheShareLabel, sumCacheCoverage, type CacheCoverage } from "./cache-read-share";
 import { PersonalSyncPage, SyncStatus } from "./sync";
@@ -405,7 +405,7 @@ export function OverviewPage({
             </Panel>
             <Panel
               title="今日用量"
-              subtitle="按 UTC 日期统计"
+              subtitle="按本机时区的今天统计"
               action={
                 <button
                   className="text-button"
@@ -499,14 +499,14 @@ export function UsagePage({
     [from, setFrom] = useState(""),
     [to, setTo] = useState(""),
     [platform, setPlatform] = useState("");
-  const start = from ? new Date(from).toISOString() : recentStart(days);
+  // Dates are this computer's calendar days; the server buckets by the same zone.
+  const start = from || recentStart(days);
   const q = new URLSearchParams({
-    from: start,
-    ...(to ? { to: new Date(to + "T23:59:59.999Z").toISOString() } : {}),
+    ...localRange(start, to || undefined),
     ...(platform ? { platform } : {}),
+    tz: browserZone(),
   });
-  const trendQuery = new URLSearchParams(q);
-  trendQuery.set("tz", Intl.DateTimeFormat().resolvedOptions().timeZone || String(-new Date().getTimezoneOffset()));
+  const trendQuery = q;
   const r = useResource<UsageReport>(view === "trend" ? `/api/usage?${trendQuery}` : null, revision),
     d = r.data;
   const official = d?.officialUsage
@@ -573,7 +573,7 @@ export function UsagePage({
             onChange={(e) => setTo(e.target.value)}
           />
         </label>
-        <span className="muted small">按 UTC 日期统计</span>
+        <span className="muted small">按本机时区的日期统计</span>
       </div>
       {view === "report" && (
         <UsageReportView query={q} revision={revision} notify={notify} />
@@ -639,7 +639,7 @@ export function UsagePage({
                     <table>
                       <thead>
                         <tr>
-                          <th>UTC 日期</th>
+                          <th>日期</th>
                           <th>输入</th>
                           <th>其中缓存读取</th>
                           <th>{cacheShareLabel}</th>
@@ -673,8 +673,8 @@ export function UsagePage({
               />
             )}
           </Panel>
-          <UsageHeatmap days={d.days} hours={d.hours} from={start.slice(0, 10)}
-            to={to || new Date().toISOString().slice(0, 10)} />
+          <UsageHeatmap days={d.days} hours={d.hours} from={start}
+            to={to || localDate()} />
           {!!d.platforms?.length && <Panel title="按平台" subtitle={d.platforms.some(p => p.platform === "claude-code")
             ? "Claude Code 按日志中的回复计量。输入包含缓存写入和读取，输出包含已报告的推理用量。" : undefined}>
             <RankList rows={platformRows(d.platforms)} />

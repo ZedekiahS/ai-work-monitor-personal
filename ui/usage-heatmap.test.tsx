@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { dayColumns, heatLevel, recentStart } from "./src/usage-heatmap";
+import { dayColumns, heatLevel, localDate, localRange, recentStart } from "./src/usage-heatmap";
 
 test("热力图按 0–4 级着色，0 只表示没有用量", () => {
   assert.equal(heatLevel(0, 100), 0);
@@ -20,11 +20,32 @@ test("按日热力图的列从周一开始，范围外的格子留空", () => {
   assert.deepEqual(dayColumns("2026-12-02", "2026-12-01"), []);
 });
 
-test("近 N 天正好包含 N 个 UTC 日期（含今天）", () => {
-  const now = Date.parse("2026-12-05T03:30:00Z");
+test("近 N 天正好包含 N 个本地日期（含今天）", () => {
+  const now = new Date(2026, 11, 5, 3, 30).getTime();
   for (const n of [7, 30, 90]) {
     const from = recentStart(n, now);
     assert.equal(dayColumns(from, "2026-12-05").flat().filter(Boolean).length, n);
   }
   assert.equal(recentStart(7, now), "2026-11-29");
+  assert.equal(localDate(now), "2026-12-05");
+});
+
+test("本地日期范围从本地零点到所选日结束", () => {
+  const r = localRange("2026-12-01", "2026-12-02");
+  assert.equal(Date.parse(r.from), new Date(2026, 11, 1).getTime());
+  assert.equal(Date.parse(r.to!), new Date(2026, 11, 3).getTime() - 1);
+  assert.equal(localRange("2026-12-01").to, undefined);
+});
+
+test("手选日期与总览在午夜回拨和跳时当天使用相同边界", (t) => {
+  const previous = process.env.TZ;
+  process.env.TZ = "America/Santiago";
+  t.after(() => { if (previous === undefined) delete process.env.TZ; else process.env.TZ = previous; });
+  for (const [day, from, to] of [
+    ["2026-04-04", "2026-04-04T03:00:00.000Z", "2026-04-05T03:59:59.999Z"],
+    ["2026-09-05", "2026-09-05T04:00:00.000Z", "2026-09-06T03:59:59.999Z"],
+    ["2026-09-06", "2026-09-06T04:00:00.000Z", "2026-09-07T02:59:59.999Z"],
+  ]) {
+    assert.deepEqual(localRange(day, day), { from, to });
+  }
 });

@@ -11,13 +11,34 @@ export function heatLevel(value: number, max: number) {
   return Math.min(4, Math.max(1, Math.ceil((value / max) * 4)));
 }
 
-/** First UTC date of "the last n days", today (UTC) included: n dates in all. */
-export function recentStart(days: number, now = Date.now()) {
-  const today = Date.parse(new Date(now).toISOString().slice(0, 10) + "T00:00:00Z");
-  return new Date(today - (days - 1) * dayMs).toISOString().slice(0, 10);
+const pad = (n: number) => String(n).padStart(2, "0");
+
+/** Local calendar date (YYYY-MM-DD) of a moment on this computer. */
+export function localDate(now = Date.now()) {
+  const d = new Date(now);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
-/** Monday-first week columns covering from..to (UTC dates); null cells fall outside the range. */
+/** First local date of "the last n days", today included: n dates in all. */
+export function recentStart(days: number, now = Date.now()) {
+  const d = new Date(now);
+  return localDate(new Date(d.getFullYear(), d.getMonth(), d.getDate() - (days - 1)).getTime());
+}
+
+/** UTC bounds of local dates (YYYY-MM-DD): from local midnight to the end of `to`. */
+export function localRange(from: string, to?: string) {
+  return {
+    from: new Date(from + "T00:00:00").toISOString(),
+    // 24:00 is midnight on the next calendar date, even if the last hour repeats.
+    ...(to ? { to: new Date(Date.parse(to + "T24:00:00") - 1).toISOString() } : {}),
+  };
+}
+
+/** This computer's time zone, as the usage API takes it. */
+export const browserZone = () =>
+  Intl.DateTimeFormat().resolvedOptions().timeZone || String(-new Date().getTimezoneOffset());
+
+/** Monday-first week columns covering from..to (calendar dates); null cells fall outside the range. */
 export function dayColumns(from: string, to: string) {
   const start = Date.parse(from + "T00:00:00Z"), end = Date.parse(to + "T00:00:00Z");
   if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return [];
@@ -40,7 +61,7 @@ function Legend() {
   );
 }
 
-/** Activity heatmap: one cell per UTC day, or weekday x local hour. */
+/** Activity heatmap: one cell per local day, or weekday x local hour. */
 export function UsageHeatmap({
   days,
   hours,
@@ -64,7 +85,7 @@ export function UsageHeatmap({
     <Panel
       title="活动热力图"
       subtitle={mode === "day"
-        ? "每格一天（UTC 日期），颜色越深用量越多。"
+        ? "每格一天（本地日期），颜色越深用量越多。"
         : "按星期和本机时间的小时汇总所选时间内的用量。"}
       action={
         <div className="segmented" aria-label="热力图视图">

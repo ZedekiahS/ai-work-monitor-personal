@@ -556,7 +556,8 @@ test("lower-bound evidence follows the UTC range and platform even on a day with
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aiwm-dated-evidence-"));
   const store = new Store(dir);
   t.after(() => { store.close(); fs.rmSync(dir, { recursive: true, force: true }); });
-  const day = (offset: number) => new Date(Date.now() + offset * 86400000).toISOString().slice(0, 10);
+  const now = Date.parse("2026-12-12T18:30:00Z");
+  const day = (offset: number) => new Date(now + offset * 86400000).toISOString().slice(0, 10);
   const first = day(-2), middle = day(-1), today = day(0);
   const records = [
     [first, event("mixed-response", 1, "usage_response", 100, 1)],
@@ -576,9 +577,15 @@ test("lower-bound evidence follows the UTC range and platform even on a day with
     }), [[101, true], [0, true], [11, false]]);
     assert.equal(dated(middle, "claude-code").usageUncertain, false);
     assert.equal(dated(day(-3)).usageUncertain, false);
-    assert.equal(store.overview().usageUncertain, true);
-    assert.equal(store.overview().todayUsageUncertain, false);
-    assert.equal(store.overview().todayUsage.total, 11);
+    const utc = store.overview("UTC", now);
+    assert.equal(utc.usageUncertain, true);
+    assert.equal(utc.todayUsageUncertain, false);
+    assert.equal(utc.todayUsage.total, 11);
+    // It is already tomorrow in Tokyo. Neither today's UTC points nor its
+    // historical uncertainty belong on the new local day's overview.
+    const tokyo = store.overview("Asia/Tokyo", now);
+    assert.equal(tokyo.todayUsageUncertain, false);
+    assert.equal(tokyo.todayUsage.total, 0);
   };
   store.projectDirty();
   check();

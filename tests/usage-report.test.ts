@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { estimateCost, periodOf, validPrices } from "../core/usage-report.js";
-import { Store, localOffset } from "../core/store.js";
+import { Store, localDayBounds, localOffset } from "../core/store.js";
 
 test("periods use UTC dates, weeks start on Monday", () => {
   assert.equal(periodOf("2026-11-28", "day"), "2026-11-28");
@@ -217,4 +217,43 @@ test("named time zones use the offset in force at each event, across DST", () =>
   assert.equal(localOffset("480")(0), 480);
   assert.equal(localOffset("Not/AZone")(0), 0);
   assert.equal(localOffset(null)(0), 0);
+});
+
+test("days, report periods and today follow the caller's time zone", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "aiwm-local-days-"));
+  const store = new Store(dir);
+  t.after(() => { store.close(); rmSync(dir, { recursive: true, force: true }); });
+  store.db.prepare(
+    "INSERT INTO sessions(id,title,project,project_id,model,source_id,started_at,updated_at,state,evidence,usage) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+  ).run("s1", "t", "alpha", "p1", "gpt-x", "src", "2026-11-30T00:00:00Z", "2026-12-01T00:00:00Z", "completed", "confirmed", "{}");
+  const point = store.db.prepare("INSERT INTO usage_points VALUES(?,?,?,?,?,?,?,?)");
+  const add = (id: string, at: string, total: number) =>
+    point.run(id, "s1", at, "gpt-x", "p", null, JSON.stringify({ input: total, cached: 0, output: 0, reasoning: 0, total }), JSON.stringify({ provider: "codex" }));
+  add("late", "2026-11-30T17:00:00Z", 3); // 01:00 on Dec 1 in Shanghai
+  add("noon", "2026-12-01T04:00:00Z", 4); // 12:00 on Dec 1 in Shanghai
+  const dates = (tz?: string) => store.usage(new URLSearchParams(tz ? { tz } : {})).days.map((d) => [d.date, d.total]);
+  assert.deepEqual(dates(), [["2026-11-30", 3], ["2026-12-01", 4]]);
+  assert.deepEqual(dates("Asia/Shanghai"), [["2026-12-01", 7]]);
+  const month = store.usageReport(new URLSearchParams({ period: "month", tz: "Asia/Shanghai" })).rows;
+  assert.deepEqual(month.map((r) => [r.period, r.total]), [["2026-12", 7]]);
+  assert.deepEqual(store.usageReport(new URLSearchParams({ period: "month" })).rows.map((r) => r.period).sort(), ["2026-11", "2026-12"]);
+  const bounds = localDayBounds("Asia/Shanghai", Date.parse("2026-12-01T10:00:00Z"));
+  assert.deepEqual(bounds, { day: "2026-12-01", from: "2026-11-30T16:00:00.000Z", to: "2026-12-01T15:59:59.999Z" });
+  // Santiago skips 00:00–01:00 on 2026-09-06; the day before ends when the clock jumps.
+  assert.deepEqual(localDayBounds("America/Santiago", Date.parse("2026-09-05T16:00:00Z")),
+    { day: "2026-09-05", from: "2026-09-05T04:00:00.000Z", to: "2026-09-06T03:59:59.999Z" });
+  assert.deepEqual(localDayBounds("America/Santiago", Date.parse("2026-09-06T12:00:00Z")),
+    { day: "2026-09-06", from: "2026-09-06T04:00:00.000Z", to: "2026-09-07T02:59:59.999Z" });
+  const today = store.overview("Asia/Shanghai", Date.parse("2026-12-01T10:00:00Z"));
+  assert.equal(today.todayUsage.total, 7);
+  assert.equal(store.overview("0", Date.parse("2026-12-01T10:00:00Z")).todayUsage.total, 4);
+  // Santiago's local 23:30 occurs twice on April 4. The next midnight belongs to April 5.
+  const tz = "America/Santiago";
+  add("first-2330", "2026-04-05T02:30:00.000Z", 3);
+  add("second-2330", "2026-04-05T03:30:00.000Z", 7);
+  add("next-midnight", "2026-04-05T04:00:00.000Z", 20);
+  const range = new URLSearchParams({ tz, from: "2026-04-04T03:00:00.000Z", to: "2026-04-05T03:59:59.999Z" });
+  assert.equal(store.overview(tz, Date.parse("2026-04-05T03:45:00Z")).todayUsage.total, 10);
+  assert.equal(store.usage(range).days[0].total, 10);
+  assert.equal(store.usageReport(range).rows[0].total, 10);
 });

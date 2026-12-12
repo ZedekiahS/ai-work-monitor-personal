@@ -130,7 +130,7 @@ export function parseLine(
       data = {
         usage: usageOf(p.info.total_token_usage),
         cacheReadReported: cacheReadReported(p.info.total_token_usage),
-        // The latest single request, used only as context-size evidence.
+        // The latest single request gives context size and can identify a single-response delta.
         ...(p.info.last_token_usage && !inherited ? { lastUsage: usageOf(p.info.last_token_usage) } : {}),
         model: ctx.model,
         rateLimits: inherited ? null : (p.rate_limits ?? null),
