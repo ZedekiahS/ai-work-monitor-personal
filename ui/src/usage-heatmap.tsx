@@ -77,6 +77,7 @@ export function UsageHeatmap({
   const byDay = new Map(days.map(d => [d.date, d.total]));
   const columns = dayColumns(from, to);
   const dayMax = Math.max(0, ...days.map(d => d.total));
+  const peakDay = dayMax > 0 && days.find(d => d.total === dayMax);
   const hourMax = Math.max(0, ...(hours ?? []).flat());
   const busiest = hours && hourMax > 0
     ? hours.flatMap((row, w) => row.map((v, h) => ({ v, w, h }))).sort((a, b) => b.v - a.v)[0]
@@ -85,7 +86,7 @@ export function UsageHeatmap({
     <Panel
       title="活动热力图"
       subtitle={mode === "day"
-        ? "每格一天（本地日期），颜色越深用量越多。"
+        ? "每格一天，颜色越亮用量越多。"
         : "按星期和本机时间的小时汇总所选时间内的用量。"}
       action={
         <div className="segmented" aria-label="热力图视图">
@@ -96,7 +97,7 @@ export function UsageHeatmap({
     >
       {mode === "day" ? (
         <div className="heatmap-scroll">
-          <div className="heatmap heatmap-days" role="img" aria-label="按日用量热力图，完整数值见下方每日明细">
+          <div className="heatmap heatmap-days" role="img" aria-label="按日用量热力图，完整数值见每日用量明细">
             <div className="heat-labels">
               {weekdays.map((w, i) => <span key={w}>{i % 2 === 0 ? w : ""}</span>)}
             </div>
@@ -132,9 +133,10 @@ export function UsageHeatmap({
         </div>
       )}
       <div className="heat-footer">
-        {mode === "hour" && busiest
-          ? <span className="muted small">最忙：周{weekdays[busiest.w]} {busiest.h}:00–{busiest.h + 1}:00，{compact(busiest.v)} Token</span>
-          : <span />}
+        <span className="muted small">
+          {mode === "hour" && busiest && `周${weekdays[busiest.w]} ${busiest.h}:00–${busiest.h + 1}:00 用量最高，${compact(busiest.v)} Token`}
+          {mode === "day" && peakDay && `${peakDay.date} 用量最高，${compact(dayMax)} Token`}
+        </span>
         <Legend />
       </div>
     </Panel>

@@ -9,7 +9,7 @@
   min-width: 0;
   padding: 18px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 14px;
   background: var(--panel);
 }
 .skills-page code, .skills-page p, .skills-page summary,
@@ -31,6 +31,7 @@
   align-items: start;
   gap: 14px;
 }
+.skills-columns > .skills-inventory:only-child { grid-column: 1 / -1; }
 .skills-inventory, .skills-preview, .skills-import, .skills-import-review { display: grid; gap: 14px; }
 .skills-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .skills-section-heading h2 span { margin-left: 5px; color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; }
@@ -39,7 +40,7 @@
 .skills-list button { display: grid; gap: 3px; width: 100%; padding: 10px; text-align: left; color: inherit; background: transparent; border: 1px solid transparent; border-radius: 6px; }
 .skills-list button strong { overflow-wrap: anywhere; }
 .skills-list button:hover { background: var(--panel2); }
-.skills-list button[aria-current] { border-color: #426451; background: #1c3027; }
+.skills-list button[aria-current] { border-color: #335b53; background: #1b3433; }
 .skills-list button span, .skills-list button code { color: var(--muted); font-size: 12px; }
 .skills-list button[aria-current] span { color: var(--mint); }
 .skills-paths { display: grid; gap: 6px; }

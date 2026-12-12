@@ -18,60 +18,8 @@ import { McpPage } from "./mcp";
 import { SessionReferencesPage } from "./session-references";
 import { EnvironmentMigrationPage } from "./environment-migration";
 import { UsageWidget } from "./widget";
+import { MyTools, WorkspaceNav, navigation, tools } from "./workspace";
 
-const navigation = [
-  { id: "overview", title: "总览" },
-  { id: "live", title: "任务" },
-  { id: "usage", title: "用量" },
-  { id: "accounts", title: "账号与设备" },
-  { id: "company", title: "公司空间" },
-  { id: "settings", title: "监控设置" },
-];
-const toolLinks = [
-  { id: "home", title: "我的工具", icon: "tools" },
-  {
-    id: "monitor",
-    title: "AI Monitor",
-    icon: "live",
-    description: "查看 Codex 和 Claude Code 的会话与 Token 用量。",
-  },
-  {
-    id: "environment",
-    title: "环境检查",
-    icon: "environment",
-    description: "检查各平台的日志目录、采集状态和本机 CLI。",
-  },
-  {
-    id: "instructions",
-    title: "项目指令",
-    icon: "instructions",
-    description: "查看各 Agent 的项目规则，比较差异并保存修改。",
-  },
-  {
-    id: "skills",
-    title: "我的 Skills",
-    icon: "skills",
-    description: "按项目查看各 Agent 的本地 Skills，预览文件并导入。",
-  },
-  {
-    id: "mcp",
-    title: "MCP 管理",
-    icon: "mcp",
-    description: "集中查看 Codex 和 Claude 的 MCP 服务，一键启用或停用，密钥默认隐藏。",
-  },
-  {
-    id: "references",
-    title: "只读会话引用",
-    icon: "references",
-    description: "在 Codex 或 Claude Code 中查找和引用本项目的历史消息。",
-  },
-  {
-    id: "migration",
-    title: "AI 工作环境备份与迁移",
-    icon: "migration",
-    description: "备份项目指令、Skills 和 MCP 清单，在另一台电脑逐项核对和恢复。",
-  },
-] as const;
 const isMonitor = (id: string) =>
   id === "history" || navigation.some((item) => item.id === id);
 function readRoute(previousMonitor = "", visitedInstructions = false) {
@@ -79,7 +27,7 @@ function readRoute(previousMonitor = "", visitedInstructions = false) {
   const id = hash.split("?")[0];
   if (isMonitor(id)) return { tool: "monitor", monitor: hash, hash, visitedInstructions };
   return {
-    tool: id === "environment" || id === "instructions" || id === "skills" || id === "mcp" || id === "references" || id === "migration" ? id : "home",
+    tool: tools.some((item) => item.id === id) ? id : "home",
     monitor: previousMonitor,
     visitedInstructions: visitedInstructions || id === "instructions",
     hash,
@@ -90,31 +38,6 @@ function navigate(hash: string) {
 }
 function taskScope(value: string | null) {
   return value === "live" || value === "history" ? value : undefined;
-}
-function MyTools({ monitor }: { monitor: string }) {
-  return (
-    <main className="tool-home" id="main" tabIndex={-1}>
-      <h1>我的工具</h1>
-      <div className="tool-cards">
-        {toolLinks
-          .filter((tool) => tool.id !== "home")
-          .map((tool) => (
-            <a
-              key={tool.id}
-              className={`tool-card tool-${tool.id}`}
-              href={`#${tool.id === "monitor" ? monitor || "overview" : tool.id}`}
-            >
-              <span className="tool-card-icon">
-                <Icon name={tool.icon} size={30} />
-              </span>
-              <h2>{tool.title}</h2>
-              <p>{tool.description}</p>
-              <Icon name="chevron" size={18} />
-            </a>
-          ))}
-      </div>
-    </main>
-  );
 }
 function EnvironmentTool({ hash }: { hash: string }) {
   const source = useResource<{ sources: Source[] }>("/api/sources");
@@ -152,6 +75,17 @@ function EnvironmentTool({ hash }: { hash: string }) {
 }
 function Platform() {
   const [route, setRoute] = useState(() => readRoute());
+  const [companyEnabled, setCompanyEnabled] = useState(
+    () =>
+      localStorage.getItem("aiwm-company-visible") === "true" ||
+      location.hash === "#company",
+  );
+  const enableCompany = () => {
+    localStorage.setItem("aiwm-company-visible", "true");
+    setCompanyEnabled(true);
+    navigate("company");
+  };
+  const [collapsed, setCollapsed] = useState(() => localStorage.getItem("aiwm-rail") === "compact");
   useEffect(() => {
     const change = () => setRoute((previous) => readRoute(previous.monitor, previous.visitedInstructions));
     window.addEventListener("hashchange", change);
@@ -161,7 +95,7 @@ function Platform() {
     document.getElementById("main")?.focus({ preventScroll: true });
     window.scrollTo(0, 0);
     const title =
-      toolLinks.find((tool) => tool.id === route.tool)?.title || "我的工具";
+      tools.find((tool) => tool.id === route.tool)?.title || "我的工具";
     document.title =
       route.tool === "monitor"
         ? `${navigation.find((item) => item.id === route.monitor.split("?")[0])?.title || "任务"} · AI Monitor`
@@ -169,7 +103,7 @@ function Platform() {
   }, [route]);
   return (
     <div
-      className={`app-shell platform-shell ${route.tool === "monitor" ? "with-monitor" : ""}`}
+      className={`app-shell platform-shell ${collapsed ? "rail-compact" : ""}`}
     >
       <a
         className="skip-link"
@@ -181,19 +115,15 @@ function Platform() {
       >
         跳至主要内容
       </a>
-      <nav className="tool-rail" aria-label="工具导航">
-        {toolLinks.map((tool) => (
-          <a
-            key={tool.id}
-            href={`#${tool.id === "monitor" ? route.monitor || "overview" : tool.id}`}
-            className="tool-link"
-            aria-current={route.tool === tool.id ? "page" : undefined}
-          >
-            <Icon name={tool.icon} size={22} />
-            <span>{tool.id === "references" ? "会话引用" : tool.id === "migration" ? "环境迁移" : tool.title}</span>
-          </a>
-        ))}
-      </nav>
+      <WorkspaceNav
+        current={route.tool === "monitor" ? route.monitor.split("?")[0] : route.tool}
+        companyEnabled={companyEnabled}
+        collapsed={collapsed}
+        onToggle={() => {
+          setCollapsed(!collapsed);
+          localStorage.setItem("aiwm-rail", collapsed ? "full" : "compact");
+        }}
+      />
       {route.tool === "home" && (
         <div className="platform-content">
           <MyTools monitor={route.monitor} />
@@ -232,12 +162,12 @@ function Platform() {
         </div>
       )}
       {route.monitor && (
-        <Monitor route={route.monitor} visible={route.tool === "monitor"} />
+        <Monitor route={route.monitor} visible={route.tool === "monitor"} onEnableCompany={enableCompany} />
       )}
     </div>
   );
 }
-function Monitor({ route, visible }: { route: string; visible: boolean }) {
+function Monitor({ route, visible, onEnableCompany }: { route: string; visible: boolean; onEnableCompany: () => void }) {
   const [page, search] = route.split("?");
   const query = new URLSearchParams(search);
   const showSources = page === "settings" && query.get("section") === "sources";
@@ -308,37 +238,9 @@ function Monitor({ route, visible }: { route: string; visible: boolean }) {
   const current = navigation.find(
     (n) => n.id === (page === "history" ? "live" : page),
   )!;
-  const [companyEnabled, setCompanyEnabled] = useState(
-    () =>
-      localStorage.getItem("aiwm-company-visible") === "true" ||
-      location.hash === "#company",
-  );
-  const enableCompany = () => {
-    localStorage.setItem("aiwm-company-visible", "true");
-    setCompanyEnabled(true);
-    navigate("company");
-  };
   const props = { revision, notify, onChanged: refresh };
   return (
     <div className="monitor-workspace" hidden={!visible}>
-      <nav className="monitor-rail" aria-label="Monitor 导航">
-        <strong>AI Monitor</strong>
-        {navigation
-          .filter(
-            (n) => n.id !== "company" || companyEnabled || page === "company",
-          )
-          .map((n) => (
-            <a
-              key={n.id}
-              href={`#${n.id}`}
-              className="monitor-link"
-              aria-current={current.id === n.id ? "page" : undefined}
-            >
-              <Icon name={n.id} size={18} />
-              <span>{n.title}</span>
-            </a>
-          ))}
-      </nav>
       <div className="platform-content">
         <header className="topbar">
           <div className="breadcrumbs">
@@ -360,9 +262,6 @@ function Monitor({ route, visible }: { route: string; visible: boolean }) {
               <Icon name="bell" />
               {!!notifications.data?.items.length && <i />}
             </button>
-            <span className="profile-avatar" aria-label="本地个人模式">
-              我
-            </span>
           </div>
         </header>
         {notificationsOpen && (
@@ -439,25 +338,15 @@ function Monitor({ route, visible }: { route: string; visible: boolean }) {
           )}{" "}
           {tasks && (
             <div hidden={page !== tasks}>
-              <div className="task-tabs" role="tablist" aria-label="任务范围">
-                <button
-                  role="tab"
-                  aria-selected={tasks === "live"}
-                  onClick={() => navigate("live")}
-                >
-                  当前
-                </button>
-                <button
-                  role="tab"
-                  aria-selected={tasks === "history"}
-                  onClick={() => navigate("history")}
-                >
-                  历史
-                </button>
-              </div>
               <SessionBrowser
                 {...props}
                 live={tasks === "live"}
+                scopeSelector={
+                  <div className="segmented" role="group" aria-label="任务范围">
+                    <button aria-pressed={tasks === "live"} onClick={() => navigate("live")}>当前</button>
+                    <button aria-pressed={tasks === "history"} onClick={() => navigate("history")}>历史</button>
+                  </div>
+                }
                 visible={visible && page === tasks}
                 onCheckSource={(id) =>
                   navigate(
@@ -482,7 +371,7 @@ function Monitor({ route, visible }: { route: string; visible: boolean }) {
                 {...props}
                 accounts={account.data}
                 sources={source.data?.sources || []}
-                onEnableCompany={enableCompany}
+                onEnableCompany={onEnableCompany}
               />
             )}{" "}
           {page === "company" && (

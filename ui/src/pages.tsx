@@ -7,6 +7,7 @@ import {
   quotaRemaining,
   quotaForecastText,
   accountName,
+  collectionStatus,
   sourceHealth,
   sourceKind,
   platformName,
@@ -81,8 +82,8 @@ export function OverviewPage({
   const o = useResource<Overview>("/api/overview", revision);
   const [refreshing, setRefreshing] = useState(false);
   const d = o.data;
-  const activeKinds = (d?.sources || [])
-    .filter((s) => s.collectionEnabled !== false)
+  const { active: activeSources, issues } = collectionStatus(d?.sources ?? []);
+  const activeKinds = activeSources
     .map((s) => (s.kind === "claude-code" ? "claude-code" : "codex"));
   const quotaPlatforms = [
     ...new Set<Platform>([
@@ -132,17 +133,6 @@ export function OverviewPage({
     }
   }
   const runningTree = activity.filter((s) => runningIds.has(s.id));
-  const activeSources = (d?.sources || []).filter(
-    (s) => s.collectionEnabled !== false,
-  );
-  const issues =
-    activeSources.filter(
-      (s) =>
-        s.errorCount > 0 ||
-        !["ok", "healthy", "scanning"].includes(s.health) ||
-        (s.health !== "scanning" &&
-          (!s.lastScanAt || Date.now() - Date.parse(s.lastScanAt) > 120000)),
-    ) || [];
   const checkSources = () => onNavigate(issues.length === 1
     ? `environment?source=${encodeURIComponent(issues[0].id)}` : "environment");
   const refreshQuota = async () => {
@@ -237,7 +227,7 @@ export function OverviewPage({
           />
           <Panel
             title="当前额度"
-            subtitle="每个 AI 显示剩余最少的窗口，点开查看全部窗口和账号。"
+            subtitle="按剩余额度从低到高排列，展开查看各账号和额度窗口。"
             action={
               <Button
                 icon="refresh"
@@ -249,16 +239,24 @@ export function OverviewPage({
             }
           >
             <div className="quota-platforms">
+              {!quotaPlatforms.length && (
+                <div className="compact-empty">
+                  暂无额度记录
+                  <button className="text-button" onClick={() => onNavigate("settings?section=sources")}>
+                    查看采集来源
+                  </button>
+                </div>
+              )}
               {quotaPlatforms.map((p) => (
-                <details className="quota-platform" key={p.platform}>
+                <details className="quota-platform" key={p.platform} data-platform={p.platform}>
                   <summary>
                     <strong>{platformName(p.platform)}</strong>
-                    <span className="quota-platform-value">
+                    <span className={`quota-platform-value${p.tightest ? "" : " unavailable"}`}>
                       {p.tightest
                         ? `${Math.round(p.tightest.left * 10) / 10}%`
                         : "未知"}
                     </span>
-                    <small className="muted">
+                    <small className="quota-window muted">
                       {p.tightest
                         ? `剩余 · ${quotaWindow(p.tightest.quota.window)}${p.tightest.quota.resetsAt ? ` · ${relativeTime(p.tightest.quota.resetsAt)} 重置` : ""}`
                         : p.other.length
@@ -267,6 +265,7 @@ export function OverviewPage({
                             ? "暂无额度数据"
                             : "暂无额度数据，请刷新"}
                     </small>
+                    <Icon name="chevron" size={16} />
                     {p.forecast && (
                       <small
                         className={`quota-platform-forecast ${p.forecast.warn ? "amber" : "muted"}`}
@@ -514,28 +513,34 @@ export function UsagePage({
     .sort((a, b) => b.observedAt.localeCompare(a.observedAt))[0];
   const total = d?.days.reduce((n, x) => n + x.total, 0) || 0;
   const max = Math.max(1, ...(d?.days.map((x) => x.total) || []));
+  const lastDay = (d?.days.length ?? 0) - 1;
+  const ticks = Array.from({ length: Math.min(lastDay + 1, 7) }, (_, i) =>
+    lastDay < 7 ? i : Math.round(i * lastDay / 6),
+  );
   return (
     <>
-      <div className="page-heading">
+      <div className="page-heading usage-heading">
         <div>
           <h1>用量与额度</h1>
         </div>
-        <div className="segmented" aria-label="视图">
-          <button className={view === "trend" ? "active" : ""} onClick={() => setView("trend")}>
+        <div className="segmented" role="group" aria-label="视图">
+          <button aria-pressed={view === "trend"} onClick={() => setView("trend")}>
             趋势
           </button>
-          <button className={view === "report" ? "active" : ""} onClick={() => setView("report")}>
+          <button aria-pressed={view === "report"} onClick={() => setView("report")}>
             报表
           </button>
-          <button className={view === "waste" ? "active" : ""} onClick={() => setView("waste")}>
+          <button aria-pressed={view === "waste"} onClick={() => setView("waste")}>
             耗额度排行
           </button>
         </div>
-        <div className="segmented">
+      </div>
+      <div className="filter-line section-gap usage-filters">
+        <div className="segmented" role="group" aria-label="最近天数">
           {[7, 30, 90].map((n) => (
             <button
               key={n}
-              className={!from && days === n ? "active" : ""}
+              aria-pressed={!from && !to && days === n}
               onClick={() => {
                 setDays(n);
                 setFrom("");
@@ -546,8 +551,6 @@ export function UsagePage({
             </button>
           ))}
         </div>
-      </div>
-      <div className="filter-line section-gap">
         <select
           aria-label="平台筛选"
           value={platform}
@@ -592,11 +595,10 @@ export function UsagePage({
           )}
           <Panel
             title="每日用量"
-            subtitle="空白日期表示没有记录。"
+            subtitle="按有记录的日期展示，悬停查看当日用量。"
             action={
               <div className="chart-total">
-                <strong>{compact(total)}</strong>
-                <span>Token · 所选时间</span>
+                <strong>{d.usageUncertain && "至少 "}{compact(total)} <small>Token</small></strong>
                 {d.days.length > 0 && <CacheReadShare labeled row={sumCacheCoverage(d.days)}/>}
               </div>
             }
@@ -614,21 +616,23 @@ export function UsagePage({
                     <span>0</span>
                   </div>
                   <div className="bars">
-                    {d.days.map((v) => (
+                    {d.days.map((v, index) => (
                       <div
-                        className="bar-slot"
+                        className={`bar-slot ${index < d.days.length / 2 ? "bar-start" : "bar-end"}`}
                         key={v.date}
                         title={`${v.date}: ${number(v.total)} Token`}
                       >
                         <div
                           className="bar"
                           style={{
-                            height: `${Math.max(1, (v.total / max) * 100)}%`,
+                            height: v.total ? `${Math.max(1, (v.total / max) * 100)}%` : 0,
                           }}
                         >
-                          <span>{compact(v.total)}</span>
+                          <span>{v.date.slice(5)} · {compact(v.total)}</span>
                         </div>
-                        <label>{v.date.slice(5)}</label>
+                        {ticks.includes(index) && (
+                          <span className="bar-date" data-tick={ticks.indexOf(index)}>{v.date.slice(5)}</span>
+                        )}
                       </div>
                     ))}
                   </div>
@@ -673,12 +677,13 @@ export function UsagePage({
               />
             )}
           </Panel>
-          <UsageHeatmap days={d.days} hours={d.hours} from={start}
-            to={to || localDate()} />
-          {!!d.platforms?.length && <Panel title="按平台" subtitle={d.platforms.some(p => p.platform === "claude-code")
-            ? "Claude Code 按日志中的回复计量。输入包含缓存写入和读取，输出包含已报告的推理用量。" : undefined}>
-            <RankList rows={platformRows(d.platforms)} />
-          </Panel>}
+          <div className="usage-breakdown">
+            <UsageHeatmap days={d.days} hours={d.hours} from={start} to={to || localDate()} />
+            {!!d.platforms?.length && <Panel title="按平台" subtitle={d.platforms.some(p => p.platform === "claude-code")
+              ? "Claude Code 按日志中的回复计量。输入包含缓存写入和读取，输出包含已报告的推理用量。" : undefined}>
+              <RankList rows={platformRows(d.platforms)} />
+            </Panel>}
+          </div>
           <div className="two-columns">
             <Panel title="按模型">
               <RankList

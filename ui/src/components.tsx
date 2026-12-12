@@ -20,6 +20,13 @@ import {
 } from "./api";
 
 const paths: Record<string, ReactNode> = {
+  rail: <><rect x="3" y="4" width="18" height="16" rx="3" /><path d="M9 4v16" /></>,
+  list: <path d="M3 5h1m4 0h13M3 12h1m4 0h13M3 19h1m4 0h13" />,
+  forward: <path d="M4 12h16m-6-6 6 6-6 6" />,
+  calendar: <><rect x="3" y="5" width="18" height="16" rx="3" /><path d="M7 3v4m10-4v4M3 10h18" /></>,
+  menu: <path d="M3 6h18M3 12h18M3 18h18" />,
+  conversation: <><path d="M21 11a8.6 8.6 0 0 1-9 8.5 10 10 0 0 1-4-.8L3 20l1.3-4.5A8 8 0 0 1 3 11a9 9 0 0 1 18 0Z"/><path d="M8 9h8m-8 4h5"/></>,
+  archive: <><path d="M4 9v10a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9M9 13h6"/><rect x="2" y="3" width="20" height="5" rx="1.5"/></>,
   migration: (
     <>
       <rect x="3" y="3" width="18" height="5" rx="1.5"/>

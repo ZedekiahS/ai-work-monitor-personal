@@ -27,7 +27,7 @@
   border: 1px solid transparent; border-radius: 6px;
 }
 .instruction-projects nav button:hover,
-.instruction-projects nav button[aria-current] { border-color: #395448; background: #1b2d26; }
+.instruction-projects nav button[aria-current] { border-color: #335b53; background: #1b3433; }
 .instruction-projects nav small,
 .instruction-project-heading small { display: block; color: var(--muted); overflow-wrap: anywhere; }
 .instruction-projects nav strong { display: block; overflow-wrap: anywhere; }
