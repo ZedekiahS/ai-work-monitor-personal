@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { projectDirectory } from "../server/project-names.js";
+import { claudeScratchTitles, projectDirectory } from "../server/project-names.js";
 import { ProjectInstructions, InstructionConflict } from "../server/project-instructions.js";
 
 function fixture(t: TestContext) {
@@ -43,6 +43,30 @@ test("desktop project names apply to exact known roots only and never change the
     assert.deepEqual(unavailable.names, {});
     assert.match(unavailable.nameWarning!, /文件夹名/);
   } finally { db.close(); }
+});
+
+test("Claude scratch workspaces take their session title; default titles and other folders do not", t => {
+  const { root, home } = fixture(t);
+  const data = path.join(root, "claude"), sessions = path.join(data, "claude-code-sessions", "acct", "org");
+  const scratch = (id: string) => path.join(data, "scratch-workspaces", "acct", "org", `scratch-2026-12-0${id}-abc12${id}`);
+  const named = scratch("1"), untitled = scratch("2"), renamed = scratch("3"), real = path.join(root, "project");
+  fs.mkdirSync(sessions, { recursive: true });
+  const write = (file: string, body: unknown, age = 0) => {
+    fs.writeFileSync(path.join(sessions, file), typeof body === "string" ? body : JSON.stringify(body));
+    const time = new Date(Date.now() - age * 1000);
+    fs.utimesSync(path.join(sessions, file), time, time);
+  };
+  write("local_a.json", { cwd: named, title: "选校策略" });
+  write("local_b.json", { cwd: untitled, title: "New session" });
+  write("local_c.json", { cwd: renamed, title: "旧标题" }, 60);
+  write("local_d.json", { cwd: renamed, title: "新标题" });
+  write("local_e.json", { cwd: real, title: "不该用在真实文件夹" });
+  write("local_f.json", "{ broken");
+  write("other.json", { cwd: untitled, title: "不是会话文件" });
+  const folders = [named, untitled, renamed, real];
+  assert.deepEqual(claudeScratchTitles(folders, [data, path.join(root, "missing")]), { [named]: "选校策略", [renamed]: "新标题" });
+  assert.deepEqual(projectDirectory(folders, home, [data]).names, { [named]: "选校策略", [renamed]: "新标题" });
+  assert.deepEqual(claudeScratchTitles([real], [data]), {});
 });
 
 test("registered project files are opened once across agents; direct shared-rule imports exclude code examples", async t => {
