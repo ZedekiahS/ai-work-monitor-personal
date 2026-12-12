@@ -247,4 +247,13 @@ test("days, report periods and today follow the caller's time zone", (t) => {
   const today = store.overview("Asia/Shanghai", Date.parse("2026-12-01T10:00:00Z"));
   assert.equal(today.todayUsage.total, 7);
   assert.equal(store.overview("0", Date.parse("2026-12-01T10:00:00Z")).todayUsage.total, 4);
+  // Santiago's local 23:30 occurs twice on April 4. The next midnight belongs to April 5.
+  const tz = "America/Santiago";
+  add("first-2330", "2026-04-05T02:30:00.000Z", 3);
+  add("second-2330", "2026-04-05T03:30:00.000Z", 7);
+  add("next-midnight", "2026-04-05T04:00:00.000Z", 20);
+  const range = new URLSearchParams({ tz, from: "2026-04-04T03:00:00.000Z", to: "2026-04-05T03:59:59.999Z" });
+  assert.equal(store.overview(tz, Date.parse("2026-04-05T03:45:00Z")).todayUsage.total, 10);
+  assert.equal(store.usage(range).days[0].total, 10);
+  assert.equal(store.usageReport(range).rows[0].total, 10);
 });
