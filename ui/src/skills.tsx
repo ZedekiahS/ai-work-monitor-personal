@@ -1,3 +1,4 @@
+import { ProjectOptions, type ProjectDirectory } from "./project-list";
 import { useEffect, useRef, useState } from "react";
 import type { SkillCollection, SkillEntry, SkillPreview, SkillRoot } from "../../server/skill-inventory";
 import type { SkillImportChange, SkillImportPreview } from "../../server/skill-import";
@@ -139,7 +140,7 @@ function ImportSkill({ folder, targets, names, cancel, onImported, busy, setBusy
 }
 
 export function SkillsPage() {
-  const projects = useResource<{ folders: string[] }>("/api/instructions/projects");
+  const projects = useResource<ProjectDirectory>("/api/instructions/projects");
   const [folderInput, setFolderInput] = useState(""), [collection, setCollection] = useState<Inventory | null>(null);
   const [error, setError] = useState(""), [loading, setLoading] = useState(true), [notice, setNotice] = useState("");
   const [client, setClient] = useState(""), [query, setQuery] = useState(""), [selectedId, setSelectedId] = useState("");
@@ -189,7 +190,7 @@ export function SkillsPage() {
           <input list="skills-known-projects" value={folderInput} disabled={blocked} placeholder="输入或选择项目完整路径"
             onChange={e => setFolderInput(e.target.value)}/>
         </label>
-        <datalist id="skills-known-projects">{projects.data?.folders.map(folder => <option key={folder} value={folder}/>)}</datalist>
+        <datalist id="skills-known-projects"><ProjectOptions directory={projects.data}/></datalist>
         <FolderPicker disabled={blocked} onPick={folder => void scan(folder)} onError={setError}/>
         <Button type="submit" disabled={blocked || !folderInput.trim()}>打开项目</Button>
         {(collection?.folder || (!collection && !loading)) && <Button disabled={blocked} type="button" onClick={() => scan("")}>仅看用户级</Button>}

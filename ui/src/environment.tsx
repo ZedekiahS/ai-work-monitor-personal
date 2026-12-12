@@ -1,3 +1,4 @@
+import { ProjectOptions, type ProjectDirectory } from "./project-list";
 import React, { useState } from "react";
 import type {
   cliPresence,
@@ -354,8 +355,7 @@ function SourcePanel({ sources, initialSourceId, onSourceSettings }: Props) {
 
 /** Read-only: compares AGENTS.md and CLAUDE.md in a project folder and gives hints. */
 function InstructionsCheck() {
-  const projects = useResource<{ folders?: string[] }>("/api/environment/projects");
-  const folders = projects.data?.folders ?? [];
+  const projects = useResource<ProjectDirectory>("/api/environment/projects");
   const [folder, setFolder] = useState("");
   const [report, setReport] = useState<Instructions | null>(null);
   const [busy, setBusy] = useState(false);
@@ -383,14 +383,14 @@ function InstructionsCheck() {
           <input
             list="instruction-projects"
             value={folder}
-            placeholder={folders.length ? "从记录中的项目选择，或粘贴文件夹路径" : "粘贴项目文件夹的完整路径"}
+            placeholder={projects.data?.folders?.length ? "从记录中的项目选择，或粘贴文件夹路径" : "粘贴项目文件夹的完整路径"}
             onChange={(event) => {
               setFolder(event.target.value);
               setReport(null);
             }}
           />
           <datalist id="instruction-projects">
-            {folders.map((f) => <option key={f} value={f} />)}
+            <ProjectOptions directory={projects.data} />
           </datalist>
         </FormField>
         <Button onClick={check} disabled={busy || !folder.trim()}>

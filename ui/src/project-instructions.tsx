@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { InstructionFile, InstructionProject } from "../../server/project-instructions";
 import { ApiError, date, mutate, useResource } from "./api";
 import { Button, Empty, ErrorBox, Icon } from "./components";
+import { ProjectList, projectLabel, type ProjectDirectory } from "./project-list";
+import { desktopBridge } from "./desktop";
 
 type Client = { id: string; label: string; note?: string; defaultFile?: string };
 type Project = InstructionProject & { clients: Client[] };
@@ -14,7 +16,6 @@ type Preview =
   | { kind: "unlock"; path: string };
 
 const lines = (text: string) => text.replace(/\r\n/g, "\n");
-const basename = (folder: string) => folder.split(/[\\/]/).filter(Boolean).at(-1) ?? folder;
 const draftKey = (folder: string, path: string) => JSON.stringify([folder, path]);
 
 type LineRange = { from: number; to: number; rows: string[] };
@@ -128,7 +129,8 @@ function FileEditor({ file, text, dirty, busy, choices, other, clients, select, 
 }
 
 export function ProjectInstructionsPage({ initialFolder = "" }: { initialFolder?: string } = {}) {
-  const known = useResource<{ folders: string[] }>("/api/instructions/projects");
+  const known = useResource<ProjectDirectory>("/api/instructions/projects");
+  const picker = desktopBridge()?.pickDirectory;
   const [input, setInput] = useState(initialFolder), [project, setProject] = useState<Project | null>(null);
   const [visited, setVisited] = useState<string[]>([]), [slots, setSlots] = useState<string[]>([]);
   const [compareOpen, setCompareOpen] = useState(false);
@@ -242,19 +244,23 @@ export function ProjectInstructionsPage({ initialFolder = "" }: { initialFolder?
   }
   const agents = (file: InstructionFile) => file.agents.map(id => project?.clients.find(c => c.id === id)?.label ?? id).join(" · ");
   return <div className="project-instructions">
-    <header className="page-heading"><h1>项目指令</h1></header>
+    <header className="page-heading"><h1>项目指令</h1>
+      {picker && <Button icon="folder" disabled={busy} onClick={async () => {
+        try { const folder = await picker(); if (folder) await open(folder); }
+        catch (e) { setError((e as Error).message); }
+      }}>选择文件夹</Button>}
+    </header>
     <div className="instruction-layout">
       <aside className="instruction-projects">
-        <form onSubmit={e => { e.preventDefault(); if (!busy && input.trim()) void open(input.trim()); }}>
-          <label htmlFor="instruction-folder">项目文件夹</label>
-          <input id="instruction-folder" value={input} placeholder="输入文件夹完整路径" onChange={e => setInput(e.target.value)}/>
-          <Button type="submit" disabled={busy || !input.trim()}>打开项目</Button>
-        </form>
-        {!!recent.length && <nav aria-label="项目列表"><h2>项目列表</h2>
-          {recent.map(folder => <button key={folder} type="button" disabled={busy} aria-current={project?.folder === folder ? "true" : undefined}
-            onClick={() => open(folder)} title={folder}><strong>{basename(folder)}</strong><small>{folder}</small></button>)}
-        </nav>}
+        {!!recent.length && <ProjectList folders={recent} directory={known.data} selected={project?.folder} busy={busy} open={open}/>}
         {known.error && <ErrorBox message={known.error} onRetry={known.refresh}/>}
+        <details open={!recent.length && !known.loading}>
+          <summary>按路径打开</summary>
+          <form onSubmit={e => { e.preventDefault(); if (!busy && input.trim()) void open(input.trim()); }}>
+            <input id="instruction-folder" aria-label="项目文件夹" value={input} placeholder="输入文件夹完整路径" onChange={e => setInput(e.target.value)}/>
+            <Button type="submit" disabled={busy || !input.trim()}>打开项目</Button>
+          </form>
+        </details>
       </aside>
       <div className="instruction-workspace" aria-busy={busy}>
         {error && <ErrorBox message={error}/>}
@@ -262,7 +268,7 @@ export function ProjectInstructionsPage({ initialFolder = "" }: { initialFolder?
         {notice && <p role="status" className="instruction-notice">{notice}</p>}
         {!project ? <Empty icon="tools" title={busy ? "正在读取项目…" : "选择项目文件夹"}
           description="打开一个项目，在这里并排查看和编辑 Agent 的指令文件。"/> : <>
-          <header className="instruction-project-heading"><div><h2>{basename(project.folder)}</h2><small>{project.folder}</small></div>
+          <header className="instruction-project-heading"><div><h2>{projectLabel(project.folder, known.data)}</h2><small>{project.folder}</small></div>
             <Button icon="refresh" disabled={busy} onClick={() => open(project.folder)}>重新读取</Button></header>
           <div className="instruction-editors">
             {displayedFiles.map((file, slot) => {

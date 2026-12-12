@@ -2821,6 +2821,10 @@ summary {
 .chart-total .cache-share {
   margin-top: 6px;
 }
+@media (max-width: 600px) {
+  .panel-heading:has(.chart-total) { flex-direction: column; align-items: flex-start; }
+  .chart-total { width: 100%; text-align: left; overflow-wrap: anywhere; }
+}
 
 /* Activity heatmap */
 .usage-breakdown {

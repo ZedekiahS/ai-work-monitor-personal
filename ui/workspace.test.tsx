@@ -58,6 +58,13 @@ test("quick jump respects hidden company space and IME composition, and opens ta
   });
   assert.equal(app.root.findByProps({ "aria-current": "page" }).props.href, "#live");
   await act(async () => {
+    const editing = Object.assign(new Event("keydown", { cancelable: true }), { key: "k", ctrlKey: true });
+    Object.defineProperty(editing, "target", { value: { closest: (selector: string) => selector.includes("textarea") } });
+    win.dispatchEvent(editing);
+    assert.equal(editing.defaultPrevented, false);
+  });
+  assert.equal(app.root.findAllByProps({ role: "combobox" }).length, 0);
+  await act(async () => {
     win.dispatchEvent(Object.assign(new Event("keydown"), { key: "k", metaKey: true }));
   });
   const search = app.root.findByProps({ role: "combobox" });

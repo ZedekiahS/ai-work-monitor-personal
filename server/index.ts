@@ -35,6 +35,7 @@ import { cliPresence, inspectSourceDirectories, newSourcePath, runCodexDoctor } 
 import { checkInstructions } from "./instructions-check.js";
 import { instructionProfiles } from "../core/instruction-profiles.js";
 import { InstructionConflict, ProjectInstructions } from "./project-instructions.js";
+import { projectDirectory } from "./project-names.js";
 import { SkillError, SkillInventory } from "./skill-inventory.js";
 import { SkillImporter, SkillImportConflict } from "./skill-import.js";
 import { verifyCodexSkills } from "./skill-verification.js";
@@ -556,14 +557,10 @@ const server = http.createServer(async (req, res) => {
         json(res, 200, store.usageReport(url.searchParams));
         return;
       }
-      if (p === "/api/environment/projects") {
-        json(res, 200, { folders: [...new Set(store.projectFolders().values())].sort() });
-        return;
-      }
-      if (p === "/api/instructions/projects") {
-        const recent = store.getSetting<string[]>("instructionProjects", []);
+      if (p === "/api/environment/projects" || p === "/api/instructions/projects") {
+        const recent = p === "/api/instructions/projects" ? store.getSetting<string[]>("instructionProjects", []) : [];
         const monitored = [...store.projectFolders().values()].sort();
-        json(res, 200, { folders: [...new Set([...recent, ...monitored])] });
+        json(res, 200, projectDirectory([...new Set([...recent, ...monitored])]));
         return;
       }
       if (p === "/api/sources") {

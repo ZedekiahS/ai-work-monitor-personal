@@ -20,6 +20,7 @@ import {
 } from "./api";
 
 const paths: Record<string, ReactNode> = {
+  folder: <path d="M3 5a1 1 0 0 1 1-1h6l2 3h8a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />,
   rail: <><rect x="3" y="4" width="18" height="16" rx="3" /><path d="M9 4v16" /></>,
   list: <path d="M3 5h1m4 0h13M3 12h1m4 0h13M3 19h1m4 0h13" />,
   forward: <path d="M4 12h16m-6-6 6 6-6 6" />,

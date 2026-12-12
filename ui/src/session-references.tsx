@@ -1,3 +1,4 @@
+import { ProjectOptions, type ProjectDirectory } from "./project-list";
 import { useState } from "react";
 import type { sessionReferenceConfig } from "../../server/session-reference-config";
 import { mutate, useResource } from "./api";
@@ -37,7 +38,7 @@ function ReferenceSetup({ folder }: { folder: string }) {
 }
 
 export function SessionReferencesPage() {
-  const projects = useResource<{ folders: string[] }>("/api/instructions/projects");
+  const projects = useResource<ProjectDirectory>("/api/instructions/projects");
   const [folder, setFolder] = useState("");
   const [error, setError] = useState("");
   const picker = desktopBridge()?.pickDirectory;
@@ -59,7 +60,7 @@ export function SessionReferencesPage() {
           <input list="reference-projects" value={folder} placeholder="输入项目的完整路径"
             onChange={e => setFolder(e.target.value)}/>
         </label>
-        <datalist id="reference-projects">{projects.data?.folders.map(path => <option key={path} value={path}/>)}</datalist>
+        <datalist id="reference-projects"><ProjectOptions directory={projects.data}/></datalist>
         {picker && <Button onClick={browse}>选择文件夹</Button>}
         {error && <ErrorBox message={error}/>}
         <ReferenceSetup key={folder} folder={folder.trim()}/>

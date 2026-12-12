@@ -125,6 +125,9 @@ export function WorkspaceNav({ current, companyEnabled, collapsed, onToggle }: {
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        const target = event.target as HTMLElement | null;
+        if (event.defaultPrevented || event.isComposing || target?.isContentEditable ||
+          target?.closest?.('input, textarea, select, [role="textbox"]')) return;
         if (document.querySelector('dialog[open], [aria-modal="true"]')) return;
         event.preventDefault();
         setSearching(true);
