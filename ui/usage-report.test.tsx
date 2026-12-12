@@ -31,7 +31,7 @@ test("the report and downloaded CSV use the same project labels and cross-platfo
       const headers = view.root.findByProps({ className: "report-table" }).findAllByType("th").map(content);
       assert.equal(content(cells[headers.indexOf("合计 Token")]), total);
     }
-    view.root.findAllByType("button").find(b => b.children.includes("导出 CSV"))!.props.onClick();
+    view.root.findAllByType("button").find(b => b.children.includes("当前表格（CSV）"))!.props.onClick();
     assert.equal(link.download, "ai-usage-report-day-project.csv");
     assert.equal(link.click.mock.callCount(), 1);
     const csv = await (await fetchBlob(link.href)).text();
@@ -70,7 +70,7 @@ test("缓存读取占比按可核对的输入加权，报表的项目和模型�
   await select("报表模型筛选", "m2");
   assert.match(summary(), /输入 Token 缓存读取占比 0%0 \/ 90/);
   assert.doesNotMatch(summary(), /部分输入可核对/);
-  view.root.findAllByType("button").find(b => b.children.includes("导出 CSV"))!.props.onClick();
+  view.root.findAllByType("button").find(b => b.children.includes("当前表格（CSV）"))!.props.onClick();
   const csv = await (await fetchBlob(link.href)).text();
   const [columns, values] = csv.trim().split("\r\n").map(line => line.slice(1, -1).split('","'));
   const exported = Object.fromEntries(columns.map((k, i) => [k, values[i]]));
@@ -131,4 +131,68 @@ test("editing another price does not confirm the old Haiku rate; the checkbox ex
     assert.equal(prices[0].confirmedLegacyRate, true);
     assert.ok(!JSON.stringify(view.toJSON()).includes("旧版 Haiku 5.5 单价待复核"));
   } finally { await act(async () => view.unmount()); }
+});
+
+test("明细导出按周期、工具、项目和模型逐行输出 CSV 和 JSON", async t => {
+  const row = (platform: string, projectKey: string, project: string, model: string, total: number, cost: number | null) => ({
+    period: "2026-11-26", platform, projectKey, project, model,
+    input: total, cached: 0, cacheKnownInput: 0, cacheKnownRead: 0, output: 0, reasoning: 0, total, cost,
+  });
+  const rows = [
+    row("codex", "folder:/work/app", "app", "gpt-x", 10, null),
+    row("codex", "folder:/work/app", "app", "gpt-y", 4, 0.5),
+    row("claude-code", "p2", "other", "claude-opus-5-5", 6, 1.25),
+  ];
+  const fetchBlob = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", async () => Response.json({ rows, prices: [], usageUncertain: false }));
+  const link = { href: "", download: "", click() {} };
+  Object.assign(globalThis, { document: { createElement: () => link } });
+  t.after(() => { Reflect.deleteProperty(globalThis, "document"); });
+  let view!: ReactTestRenderer;
+  await act(async () => { view = create(<UsageReportView query={new URLSearchParams({ platform: "codex" })} revision={0} />); });
+  try {
+    const click = (label: string) => view.root.findAllByType("button").find(b => b.children.includes(label))!.props.onClick();
+    click("明细（CSV）");
+    assert.equal(link.download, "ai-usage-detail-day.csv");
+    const lines = (await (await fetchBlob(link.href)).text()).split("\r\n");
+    assert.equal(lines.length, 4);
+    assert.match(lines[0], /"模型"/);
+    assert.match(lines[1], /"\/work\/app","gpt-x","10"/);
+    click("明细（JSON）");
+    assert.equal(link.download, "ai-usage-detail-day.json");
+    const json = JSON.parse(await (await fetchBlob(link.href)).text());
+    assert.equal(json.platform, "codex");
+    assert.deepEqual(json.rows.map((r: any) => [r.model, r.total, r.estimatedCostUsd, r.projectFolder]), [
+      ["gpt-x", 10, null, "/work/app"], ["gpt-y", 4, 0.5, "/work/app"], ["claude-opus-5-5", 6, 1.25, null],
+    ]);
+  } finally { await act(async () => view.unmount()); }
+});
+
+test("用量不完整时，导出的 CSV 和 JSON 都注明是最低用量", async t => {
+  const rows = [{ period: "2026-11-26", platform: "codex", projectKey: "a", project: "app", model: "m",
+    input: 10, cached: 0, cacheKnownInput: 0, cacheKnownRead: 0, output: 0, reasoning: 0, total: 10, cost: null }];
+  let uncertain = true;
+  const fetchBlob = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", async () => Response.json({ rows, prices: [], usageUncertain: uncertain }));
+  const link = { href: "", download: "", click() {} };
+  Object.assign(globalThis, { document: { createElement: () => link } });
+  t.after(() => { Reflect.deleteProperty(globalThis, "document"); });
+  let view!: ReactTestRenderer;
+  await act(async () => { view = create(<UsageReportView query={new URLSearchParams()} revision={0} />); });
+  t.after(() => act(async () => view.unmount()));
+  const exported = async (label: string) => {
+    view.root.findAllByType("button").find(b => b.children.includes(label))!.props.onClick();
+    return (await fetchBlob(link.href)).text();
+  };
+  for (const label of ["当前表格（CSV）", "明细（CSV）"]) {
+    const [columns, values] = (await exported(label)).trim().split("\r\n").map(line => line.slice(1, -1).split('","'));
+    assert.match(values[columns.indexOf("用量说明")], /最低用量/, label);
+  }
+  const json = JSON.parse(await exported("明细（JSON）"));
+  assert.equal(json.usageUncertain, true);
+  assert.match(json.note, /最低用量/);
+  uncertain = false;
+  await act(async () => view.update(<UsageReportView query={new URLSearchParams()} revision={1} />));
+  assert.doesNotMatch(await exported("明细（CSV）"), /用量说明/);
+  assert.equal(JSON.parse(await exported("明细（JSON）")).usageUncertain, false);
 });

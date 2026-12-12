@@ -1,6 +1,6 @@
 {
   "name": "ai-work-monitor",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "type": "module",
   "engines": {
@@ -15,7 +15,7 @@
     "test": "tsx --test tests/*.test.ts ui/observation.test.ts",
     "benchmark": "tsx scripts/benchmark.ts",
     "desktop": "electron desktop/main.cjs",
-    "package:win": "npm run build && node scripts/prepare-runtime.mjs && electron-builder --win nsis",
+    "package:win": "npm run build && node scripts/prepare-runtime.mjs && electron-builder --win nsis --publish never",
     "package:mac": "npm run build && electron-builder --mac dmg --publish never",
     "typecheck:ui": "tsc -p ui/tsconfig.json",
     "test:local-http": "tsx --test tests/local-http.integration.ts tests/local-export.integration.ts",
@@ -27,7 +27,7 @@
     "repair:history": "tsx scripts/history-recovery.ts",
     "desktop:prepare": "install-electron",
     "desktop:widget": "electron desktop/widget-main.cjs",
-    "package:widget": "npm run build && node scripts/prepare-runtime.mjs && electron-builder --win nsis --config build/widget.config.cjs"
+    "package:widget": "npm run build && node scripts/prepare-runtime.mjs && electron-builder --win nsis --config build/widget.config.cjs --publish never"
   },
   "dependencies": {
     "@ai-work-monitor/sync-protocol": "file:packages/sync-protocol",

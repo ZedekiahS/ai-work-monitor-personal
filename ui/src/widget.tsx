@@ -380,7 +380,7 @@ export function WidgetView({
         </label>
         {!quotas.length && overview && (
           <p className="widget-muted">
-            还没有读到账号额度。请在 Codex 登录后刷新；Claude Code 的额度暂时读不到。无法获取时显示未知。
+            还没有读到账号额度。请在 Codex 登录后刷新；Claude 额度需在 Claude 桌面版打开一次托盘用量面板。无法获取时显示未知。
           </p>
         )}
         {preferences.quotaKey && !selected && (

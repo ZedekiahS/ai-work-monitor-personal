@@ -1,6 +1,7 @@
 import { Connections } from "../collector/connections.js";
 import { appVersion } from "../core/version.js";
 import { QuotaScheduler } from "../collector/quota-scheduler.js";
+import { ClaudeQuotaImporter } from "../collector/claude-quota.js";
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
@@ -11,7 +12,10 @@ import { isDeepStrictEqual } from "node:util";
 import { DatabaseSync, backup } from "node:sqlite";
 import { Store } from "../core/store.js";
 import { validPrices } from "../core/usage-report.js";
+import { validAlertSettings } from "../core/quota-alerts.js";
 import { claudeTranscriptEvents, renderSessionHtml } from "../core/session-export.js";
+import { maxRequestInput, wasteRanking } from "../core/waste-ranking.js";
+import { diagnoseTranscript } from "../collector/waste-transcript.js";
 import { receiveDesktopKey } from "../core/credentials.js";
 import { ExportSnapshots } from "../core/pagination.js";
 import { Collector } from "../collector/collector.js";
@@ -38,6 +42,7 @@ import { migrationLimits, type MigrationBundle } from "../core/environment-migra
 import { MigrationInventory } from "./migration-inventory.js";
 import { MigrationRestore, MigrationConflict } from "./migration-restore.js";
 import { scanMigrationMcp, selectMcp, validateMcp, compareMcp } from "./migration-mcp.js";
+import { McpConflict, McpManager } from "./mcp-manager.js";
 // The macOS package runs this server with Electron's Node runtime. Keep that
 // setting local to our own Node processes; an external desktop app may use Electron too.
 const bundledElectronNode = process.platform === "darwin" && !!process.versions.electron;
@@ -74,6 +79,7 @@ if (fs.existsSync(existingFile)) {
 await receiveDesktopKey();
 const store = new Store(dataDir);
 const projectInstructions = new ProjectInstructions(dataDir);
+const mcpManager = new McpManager(dataDir);
 const skillInventory = new SkillInventory();
 const skillImporter = new SkillImporter();
 const migrationInventory = new MigrationInventory();
@@ -139,13 +145,31 @@ function collectionSources() {
 }
 const sync = new SyncClient(store);
 const connections = new Connections(store, sync);
+// Quota and budget alerts for every quota source, checked on one timer.
+function checkAlerts() {
+  if (maintenance || shuttingDown) return;
+  try {
+    if (store.checkAlerts().length) revision++;
+  } catch {
+    /* An alert check must never stop collection; retry on the next tick. */
+  }
+}
+const alertTimer = setInterval(checkAlerts, 60_000);
+alertTimer.unref();
 const quotaScheduler = new QuotaScheduler(store, () => {
   revision++;
+  checkAlerts();
+  void sync.once();
+});
+const claudeQuota = new ClaudeQuotaImporter(store, () => {
+  revision++;
+  checkAlerts();
   void sync.once();
 });
 async function pauseMonitorWrites() {
   maintenance = true;
   quotaScheduler.stop();
+  claudeQuota.stop();
   collector.stop();
   sync.stop();
   const { refreshQuota } = await import("../collector/quota.js");
@@ -162,7 +186,10 @@ function resumeMonitorWrites() {
   if (!shuttingDown) {
     collector.start();
     sync.start();
-    if (process.env.AIWM_QUOTA_DISABLED !== "1") quotaScheduler.start();
+    if (process.env.AIWM_QUOTA_DISABLED !== "1") {
+      quotaScheduler.start();
+      claudeQuota.start();
+    }
   }
 }
 const historyRecovery = new HistoryRecovery(store, {
@@ -231,6 +258,7 @@ async function body(req: http.IncomingMessage, byteLimit = 1024 * 1024) {
 const settings = () => ({
   ...defaults,
   ...store.getSetting("preferences", {}),
+  alerts: store.alertSettings(),
   hubUrl: sync.pairInfo()?.url ?? "",
   hubStatus: sync.status,
   hooks: hookPreview(
@@ -504,6 +532,23 @@ const server = http.createServer(async (req, res) => {
         json(res, 200, store.usage(url.searchParams));
         return;
       }
+      if (p === "/api/usage/waste") {
+        json(res, 200, wasteRanking(store.db, url.searchParams));
+        return;
+      }
+      const waste = p.match(/^\/api\/usage\/waste\/([^/]+)$/);
+      if (waste) {
+        const id = decodeURIComponent(waste[1]);
+        const row = store.db.prepare("SELECT id,source_id FROM sessions WHERE id=?").get(id) as any;
+        if (!row) {
+          json(res, 404, { error: "未找到会话" });
+          return;
+        }
+        const maxInput = maxRequestInput(store.db, id);
+        json(res, 200, await diagnoseTranscript(store.db, collector.configs(), { id, sourceId: row.source_id }, maxInput,
+          (sid, source) => collector.indexedClaudeTranscript(sid, source)));
+        return;
+      }
       if (p === "/api/usage/report") {
         json(res, 200, store.usageReport(url.searchParams));
         return;
@@ -699,6 +744,22 @@ const server = http.createServer(async (req, res) => {
       }
       if (p === "/api/session-references/config") {
         json(res, 200, sessionReferenceConfig(v?.folder, root, store.file));
+        return;
+      }
+      if (p === "/api/mcp/scan") {
+        json(res, 200, await mcpManager.scan(v?.folder));
+        return;
+      }
+      if (p === "/api/mcp/reveal") {
+        json(res, 200, await mcpManager.reveal(v?.folder, v?.id));
+        return;
+      }
+      if (p === "/api/mcp/toggle") {
+        json(res, 200, await mcpManager.toggle(v?.folder, v?.id, v?.revision, v?.enabled));
+        return;
+      }
+      if (p === "/api/mcp/restore") {
+        json(res, 200, await mcpManager.restore(v?.folder, v?.file, v?.revision, v?.backupId));
         return;
       }
       if (p === "/api/skills/scan") {
@@ -900,7 +961,7 @@ const server = http.createServer(async (req, res) => {
           ...store.getSetting<any>("preferences", {}),
         };
         if (v.expected !== undefined) {
-          const groups = ["pollMs", "staleMs", "notifications"].filter((key) =>
+          const groups = ["pollMs", "staleMs", "notifications", "alerts"].filter((key) =>
             Object.hasOwn(v, key),
           );
           if (
@@ -910,7 +971,8 @@ const server = http.createServer(async (req, res) => {
           )
             throw Error("需要提供所改设置的原值。");
           // Keep this check and the settings write synchronous within the request.
-          if (groups.some((key) => !isDeepStrictEqual(old[key], v.expected[key]))) {
+          const current = { ...old, alerts: store.alertSettings() };
+          if (groups.some((key) => !isDeepStrictEqual(current[key], v.expected[key]))) {
             json(res, 409, { error: "设置已在其他窗口更改，请重新核对。" });
             return;
           }
@@ -970,6 +1032,11 @@ const server = http.createServer(async (req, res) => {
           );
           store.setSetting("lastHookObservedAt", null);
           store.audit("hooks-opt-in", String(next.hooksEnabled));
+        }
+        if (v.alerts !== undefined) {
+          const alerts = validAlertSettings(v.alerts, store.alertSettings());
+          store.setSetting("alerts", alerts);
+          store.audit("alerts-settings", JSON.stringify(alerts));
         }
         store.setSetting("preferences", next);
         json(res, 200, settings());
@@ -1244,7 +1311,8 @@ const server = http.createServer(async (req, res) => {
       resumeMonitorWrites();
     }
     const status = e instanceof SkillError ? e.status :
-      e instanceof InstructionConflict || e instanceof SkillImportConflict || e instanceof MigrationConflict ? 409 : 400;
+      e instanceof InstructionConflict || e instanceof SkillImportConflict || e instanceof MigrationConflict ||
+      e instanceof McpConflict ? 409 : 400;
     json(res, status, {
       error: e instanceof Error ? e.message.slice(0, 180) : "操作失败",
     });
@@ -1260,7 +1328,10 @@ server.once("listening", () => {
   else console.log(`AI Work Monitor: http://127.0.0.1:${port}/?launch=${launchToken}`);
   collector.start();
   sync.start();
-  if (process.env.AIWM_QUOTA_DISABLED !== "1") quotaScheduler.start();
+  if (process.env.AIWM_QUOTA_DISABLED !== "1") {
+    quotaScheduler.start();
+    claudeQuota.start();
+  }
   if (!fs.existsSync(path.join(dataDir, "diagnostics.json"))) runDiagnostics();
 });
 // The desktop already owns the single-instance lock. Keep the standalone
@@ -1279,10 +1350,12 @@ let shuttingDown = false;
 const shutdown = async () => {
   if (shuttingDown) return;
   shuttingDown = true;
+  clearInterval(alertTimer);
   // Let a transaction-backed recovery finish; do not close its live connection
   // halfway through preparing a consistent backup or applying the transaction.
   while (historyRecovery.busy) await new Promise((resolve) => setTimeout(resolve, 20));
   quotaScheduler.stop();
+  claudeQuota.stop();
   collector.stop();
   sync.stop();
   const { refreshQuota } = await import("../collector/quota.js");

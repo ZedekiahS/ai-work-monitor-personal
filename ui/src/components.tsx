@@ -33,6 +33,13 @@ const paths: Record<string, ReactNode> = {
       <path d="M5 8.5v6m2.5 2.5H11a5 5 0 0 0 5-5V6m-4 4 4-4 4 4" />
     </>
   ),
+  mcp: (
+    <>
+      <rect x="3" y="4" width="18" height="6" rx="1.5" />
+      <rect x="3" y="14" width="18" height="6" rx="1.5" />
+      <path d="M7 7h.01M7 17h.01M11 7h6m-6 10h6" />
+    </>
+  ),
   skills: (
     <path d="m3 8 9-5 9 5-9 5-9-5Zm0 5 9 5 9-5M3 18l9 5 9-5" />
   ),

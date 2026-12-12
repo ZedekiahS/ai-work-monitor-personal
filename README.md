@@ -2,7 +2,7 @@
 
 从「我的工具」打开 **AI Monitor** 可以查看 Codex 和 Claude Code 的会话与项目 Token 用量，以及 Codex 的任务状态和剩余额度。如果刚完成的会话没有出现，可以切到 **环境检查**，确认 Monitor 能否读到对应的会话日志。还可以在工具箱里管理项目指令与 Skills、引用当前项目的历史会话，或将工作环境迁移到新电脑。
 
-**下载 v0.2.0 正式版**　[Windows x64 安装包](https://github.com/ZedekiahS/ai-work-monitor-personal/releases/download/v0.2.0/AI.Work.Monitor.Setup.0.2.0.exe) · [Mac 安装包（Apple 芯片）](https://github.com/ZedekiahS/ai-work-monitor-personal/releases/download/v0.2.0/AI.Work.Monitor-0.2.0-mac-arm64.dmg) · [Mac 安装包（Intel）](https://github.com/ZedekiahS/ai-work-monitor-personal/releases/download/v0.2.0/AI.Work.Monitor-0.2.0-mac-x64.dmg) · [发行说明和 SHA-256 校验值](https://github.com/ZedekiahS/ai-work-monitor-personal/releases/tag/v0.2.0)
+**下载 v0.2.1 正式版**　[Windows x64 安装包](https://github.com/ZedekiahS/ai-work-monitor-personal/releases/download/v0.2.1/AI.Work.Monitor.Setup.0.2.1.exe) · [Mac 安装包（Apple 芯片）](https://github.com/ZedekiahS/ai-work-monitor-personal/releases/download/v0.2.1/AI.Work.Monitor-0.2.1-mac-arm64.dmg) · [Mac 安装包（Intel）](https://github.com/ZedekiahS/ai-work-monitor-personal/releases/download/v0.2.1/AI.Work.Monitor-0.2.1-mac-x64.dmg) · [发行说明和 SHA-256 校验值](https://github.com/ZedekiahS/ai-work-monitor-personal/releases/tag/v0.2.1)
 
 **安装**　Windows 用户运行安装程序，然后从开始菜单打开 **AI Work Monitor**。Mac 用户可在“关于本机”查看芯片，下载对应的磁盘映像，把 **AI Work Monitor** 拖入“应用程序”后再启动。[从源码启动](#从源码启动)
 
@@ -23,10 +23,11 @@
 | 查还剩多少额度、哪个项目用得多 | 在 **AI Monitor → 总览** 查看 Codex 账号额度和重置时间。在 **用量** 查看各平台、项目和模型的 Token 统计。 |
 | 查多少输入 Token 读自缓存 | 在 **AI Monitor → 用量** 查看缓存读取占比。报表支持按日期、平台、项目和模型筛选，同时显示有多少输入可核对。 |
 | 排查会话为什么没出现 | 在任务页检查采集来源。已筛选的来源会直接带入。多个来源尚未筛选时，先选择要检查的来源。可分别查看日志文件能否打开、Monitor 中该来源的最新会话活动，以及本机 CLI 和 Hooks 状态。经「来源设置」返回任务后，可继续查看原来的筛选和页码。 |
-| 核对多个 Agent 的项目规则 | 从 **我的工具 → 项目指令** 选择项目目录，在平台内比较、编辑和保存规则。不同客户端共用的文件只列一次。保存前会校验磁盘版本并备份旧内容，用户级规则（如 `~/.codex/AGENTS.md`、`~/.claude/CLAUDE.md`）默认只读，确认解锁后可在平台内编辑，同样会备份。 |
+| 核对多个 Agent 的项目规则 | 从 **我的工具 → 项目指令** 选择项目目录，在平台内比较、编辑和保存规则。不同客户端共用的文件只列一次。保存前会校验磁盘版本并备份旧内容。用户级规则（如 `~/.codex/AGENTS.md`、`~/.claude/CLAUDE.md`）默认只读，确认解锁后可在平台内编辑，保存时也会备份。 |
 | 管理本地 Skills | 打开 **我的工具 → 我的 Skills** 查看用户级目录，选择项目后可按客户端筛选、搜索名称或路径，并预览 `SKILL.md` 和随附文件。点击 **导入本地 Skill**，选择来源文件夹和项目内的目标目录，核对文件差异后再确认。 |
 | 在当前对话里引用另一个 AI 的原话 | 从 **我的工具 → 只读会话引用** 填写项目目录，点 **配置只读会话引用**。把对应片段加入该项目的 Codex 或 Claude Code 配置，按客户端提示启用服务。此后可直接在对话里说“找出本项目 Claude Code 里提到缓存占比的会话，引用助手的原话并注明时间”。 |
 | 换电脑或重装后迁入 AI 工作环境 | 打开 **我的工具 → AI 工作环境备份与迁移 → 导出备份**，勾选用户级或选定项目的指令、Skills 和 MCP 服务。把下载的 JSON 带到目标机器，在 **从备份恢复** 里选择目标项目、核对文件差异并恢复所选项。 |
+| 额度快用完或花费超预算时收到提醒 | 进入 **AI Monitor → 监控设置 → 额度与预算提醒**。默认开启：Codex（命令行和桌面版）与 Claude 的额度低于提醒线、用完，或按最近用量预计会在重置前用完时，发一次系统通知；还可设置每日、每月的估算费用预算，到 80% 和 100% 时提醒。免打扰时段内不提醒。需要从桌面版 Monitor 运行才会弹出系统通知。 |
 | 调整提醒或复用一套偏好 | 进入 **AI Monitor → 监控设置 → 通知预设与偏好文件**。可导出当前的通知与刷新偏好，也可选择提醒预设或导入偏好文件，核对差异后应用。 |
 
 左栏可以随时切换工具。在 AI Monitor 内，第二栏提供总览、任务、用量、账号与设备和监控设置。下图使用示例任务。
