@@ -76,6 +76,22 @@ test("项目按名称显示，可搜索路径，同名项目和临时工作区�
   assert.deepEqual(opened, [roots[2], scratch]);
 });
 
+test("Claude 临时工作区显示会话标题和日期，仍留在临时工作区分组", async t => {
+  const scratch = "/Claude/scratch-workspaces/user/org/scratch-2026-12-07-d01508";
+  const roots = ["/work/example", scratch];
+  const names = { [roots[0]]: "历史年表", [scratch]: "选校与申请策略" };
+  let view!: ReactTestRenderer;
+  await act(async () => {
+    view = create(<ProjectList folders={roots} directory={{ folders: roots, names }} busy={false} open={() => {}}/>);
+  });
+  t.after(() => act(() => view.unmount()));
+  const item = view.root.findByProps({ title: scratch });
+  assert.equal(item.findByType("strong").children.join(""), "选校与申请策略");
+  assert.equal(item.findByType("small").children.join(""), "2026-12-07");
+  assert.match(view.root.findAllByType("summary").map(s => s.children.join("")).join(), /Claude 临时工作区/);
+  assert.equal(item.parent?.type, "details");
+});
+
 test("共享规则只出现一次，空项目默认并排比较不同客户端的主文件", async t => {
   const files = startFiles().map(f => ({ ...f, revision: null }));
   const h = await harness(t, files);
