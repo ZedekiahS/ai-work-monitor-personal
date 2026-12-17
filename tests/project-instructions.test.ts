@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { projectDirectory } from "../server/project-names.js";
 import { ProjectInstructions, InstructionConflict } from "../server/project-instructions.js";
 
 function fixture(t: TestContext) {
@@ -14,8 +16,34 @@ function fixture(t: TestContext) {
   const service = new ProjectInstructions(data, home, {});
   const files = async () => (await service.open(folder)).files;
   const project = async (name: string) => (await files()).find(f => f.scope === "project" && f.path === name)!;
-  return { folder, home, service, files, project, data };
+  return { root, folder, home, service, files, project, data };
 }
+
+test("desktop project names apply to exact known roots only and never change the folder list", t => {
+  const { home, folder, root } = fixture(t);
+  const sibling = path.join(root, "another", "project"), child = path.join(folder, "subfolder");
+  const ambiguous = path.join(root, "shared");
+  const folders = [sibling, child, folder, ambiguous];
+  const file = path.join(home, ".codex-global-state.sqlite");
+  assert.deepEqual(projectDirectory(folders, home), { folders, names: {} });
+  const db = new DatabaseSync(file);
+  try {
+    db.exec("CREATE TABLE settings(scope TEXT, key TEXT, value TEXT)");
+    const insert = db.prepare("INSERT INTO settings VALUES(?, 'local-projects', ?)");
+    insert.run("other", JSON.stringify({ other: { name: "其他用户", rootPaths: [sibling] } }));
+    insert.run("global", JSON.stringify({
+      first: { name: "我的项目", rootPaths: [folder + path.sep, path.join(root, "unseen"), ambiguous] },
+      second: { name: "另一项目", rootPaths: [ambiguous] },
+      invalid: { name: 42, rootPaths: [child] },
+    }));
+    assert.deepEqual(projectDirectory(folders, home), { folders, names: { [folder]: "我的项目" } });
+    db.exec("UPDATE settings SET value='invalid'");
+    const unavailable = projectDirectory(folders, home);
+    assert.deepEqual(unavailable.folders, folders);
+    assert.deepEqual(unavailable.names, {});
+    assert.match(unavailable.nameWarning!, /文件夹名/);
+  } finally { db.close(); }
+});
 
 test("registered project files are opened once across agents; direct shared-rule imports exclude code examples", async t => {
   const { folder, service, files, project } = fixture(t);

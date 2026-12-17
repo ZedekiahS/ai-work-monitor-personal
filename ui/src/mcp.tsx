@@ -1,3 +1,4 @@
+import { ProjectOptions, type ProjectDirectory } from "./project-list";
 import { useEffect, useRef, useState } from "react";
 import type { McpClient, McpFile, McpInventory, McpServer } from "../../server/mcp-manager";
 import { date, mutate, useResource } from "./api";
@@ -91,7 +92,7 @@ function Files({ files, busy, onRestore }: { files: McpFile[]; busy: boolean; on
 }
 
 export function McpPage() {
-  const projects = useResource<{ folders: string[] }>("/api/instructions/projects");
+  const projects = useResource<ProjectDirectory>("/api/instructions/projects");
   const [folderInput, setFolderInput] = useState(""), [inventory, setInventory] = useState<McpInventory | null>(null);
   const [error, setError] = useState(""), [loading, setLoading] = useState(true), [notice, setNotice] = useState("");
   const [client, setClient] = useState(""), [status, setStatus] = useState(""), [query, setQuery] = useState("");
@@ -141,7 +142,7 @@ export function McpPage() {
           <input list="mcp-known-projects" value={folderInput} disabled={blocked} placeholder="输入或选择项目完整路径"
             onChange={e => setFolderInput(e.target.value)}/>
         </label>
-        <datalist id="mcp-known-projects">{projects.data?.folders.map(folder => <option key={folder} value={folder}/>)}</datalist>
+        <datalist id="mcp-known-projects"><ProjectOptions directory={projects.data}/></datalist>
         <FolderPicker disabled={blocked} onPick={folder => void scan(folder)} onError={setError}/>
         <Button type="submit" disabled={blocked || !folderInput.trim()}>打开项目</Button>
         {inventory?.folder && <Button disabled={blocked} type="button" onClick={() => scan("")}>仅看用户级</Button>}

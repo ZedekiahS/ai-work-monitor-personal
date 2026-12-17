@@ -392,6 +392,7 @@ export function AgentTree({
 
 export function SessionBrowser({
   live,
+  scopeSelector,
   visible,
   revision,
   onSelect,
@@ -401,6 +402,7 @@ export function SessionBrowser({
   onCheckSource,
 }: {
   live: boolean;
+  scopeSelector?: React.ReactNode;
   visible: boolean;
   onCheckSource: (id: string) => void;
   revision: number;
@@ -492,8 +494,9 @@ export function SessionBrowser({
   return (
     <>
       <div className="page-heading">
-        <div>
+        <div className="task-heading">
           <h1>{live ? "当前任务" : "任务历史"}</h1>
+          {scopeSelector}
         </div>
         <div className="actions">
           {live ? (

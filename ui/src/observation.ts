@@ -1,4 +1,4 @@
-import type { Detail, Session, Quota } from "./api";
+import type { Detail, Session, Quota, Source } from "./api";
 
 export type Platform = "codex" | "claude-code";
 export const platformName = (platform: string) =>
@@ -24,6 +24,17 @@ export function accountName(id: string | null | undefined, label?: string) {
   return !id || id.startsWith("unknown:")
     ? "账号待确认"
     : label || "未命名账号";
+}
+
+export function collectionStatus(sources: Source[]) {
+  const active = sources.filter(s => s.collectionEnabled !== false);
+  const issues = active.filter(s =>
+    s.errorCount > 0 ||
+    !["ok", "healthy", "scanning"].includes(s.health) ||
+    (s.health !== "scanning" &&
+      (!s.lastScanAt || Date.now() - Date.parse(s.lastScanAt) > 120000)),
+  );
+  return { active, issues };
 }
 
 export function sourceHealth(value: string) {

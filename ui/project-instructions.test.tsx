@@ -3,6 +3,7 @@ import test, { type TestContext } from "node:test";
 import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { ProjectInstructionsPage } from "./src/project-instructions";
+import { ProjectList } from "./src/project-list";
 
 Object.assign(globalThis, { React, IS_REACT_ACT_ENVIRONMENT: true });
 const clients = [
@@ -48,6 +49,32 @@ async function harness(t: TestContext, files = startFiles()) {
   const click = (label: string, scope?: ReturnType<typeof editor>) => act(async () => { await button(label, scope).props.onClick(); });
   return { files, saved, view, editor, area, edit, click, button };
 }
+
+test("项目按名称显示，可搜索路径，同名项目和临时工作区仍按原目录打开", async t => {
+  const scratch = "/Claude/scratch-workspaces/user/org/scratch-2026-12-01-2e255a";
+  const roots = [scratch, "/work/example", "/other/example", "/work/scratch-2026-12-01-2e255a"];
+  const names = { [roots[1]]: "历史年表", [roots[2]]: "历史年表" };
+  const opened: string[] = [];
+  let view!: ReactTestRenderer;
+  await act(async () => {
+    view = create(<ProjectList folders={roots} directory={{ folders: roots, names }} busy={false}
+      open={folder => { opened.push(folder); }}/>);
+  });
+  t.after(() => act(() => view.unmount()));
+  const buttons = () => view.root.findAllByType("button");
+  assert.deepEqual(buttons().slice(0, 2).map(b => b.findByType("strong").children.join("")), ["历史年表", "历史年表"]);
+  assert.equal(buttons()[1].findByType("small").children.join(""), roots[2]);
+  assert.equal(view.root.findByProps({ title: scratch }).parent?.props.open, false);
+  const search = async (value: string) => act(() => view.root.findByType("input").props.onChange({ target: { value } }));
+  await search("年表");
+  assert.equal(buttons().length, 2);
+  buttons()[1].props.onClick();
+  await search("scratch-workspaces");
+  assert.equal(buttons().length, 1);
+  assert.equal(buttons()[0].parent?.props.open, true);
+  buttons()[0].props.onClick();
+  assert.deepEqual(opened, [roots[2], scratch]);
+});
 
 test("共享规则只出现一次，空项目默认并排比较不同客户端的主文件", async t => {
   const files = startFiles().map(f => ({ ...f, revision: null }));

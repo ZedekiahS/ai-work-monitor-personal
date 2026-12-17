@@ -1,3 +1,4 @@
+import { ProjectOptions, type ProjectDirectory } from "./project-list";
 import { useEffect, useRef, useState } from "react";
 import { migrationLimits, type MigrationBundle, type MigrationItem, type MigrationMcp, type MigrationScope } from "../../core/environment-migration";
 import type { MigrationPreviewItem } from "../../server/migration-restore";
@@ -57,7 +58,7 @@ function McpChecklist({ entries }: { entries: McpCheck[] }) {
 }
 
 export function EnvironmentMigrationPage() {
-  const projects = useResource<{ folders: string[] }>("/api/instructions/projects");
+  const projects = useResource<ProjectDirectory>("/api/instructions/projects");
   const [mode, setMode] = useState<"backup" | "restore">("backup");
   const [folder, setFolder] = useState(""), [file, setFile] = useState<File | null>(null);
   const [scan, setScan] = useState<Scan | null>(null), [preview, setPreview] = useState<Preview | null>(null);
@@ -161,7 +162,7 @@ export function EnvironmentMigrationPage() {
         </label>
         {picker && <Button onClick={browse} disabled={locked}>选择文件夹</Button>}
       </div>
-      <datalist id="migration-projects">{projects.data?.folders.map(path => <option key={path} value={path}/>)}</datalist>
+      <datalist id="migration-projects"><ProjectOptions directory={projects.data}/></datalist>
       <p id="migration-folder-help" className="muted">留空只处理用户级配置。选择项目后，也会{backup ? "扫描该项目的配置" : "把项目级文件映射到该目录"}。</p>
       <div><Button variant={scan || preview ? "" : "primary"} disabled={!!busy || (!backup && !file)} onClick={inspect}>
         {backup ? (busy === "scan" ? "正在扫描…" : "扫描可备份项目") : (busy === "preview" ? "正在比较…" : "预览恢复差异")}
