@@ -273,12 +273,14 @@ export function resetAlerts(
       else if (prev.resetsAt) lowest = Math.min(prev.lowest, remaining);
     } else if (prev && !q.resetsAt && !prev.resetsAt) {
       const left = Math.round(remaining);
-      if (left >= 95 && left - prev.remaining >= 10 && qualifies(prev.lowest)) {
-        alerts.push({
-          id: `quota-reset:${provider}:${account ?? "unconfirmed"}:${q.pool}:${q.window}:${q.observedAt}`,
-          title: `${providerLabel(provider)} 额度已恢复`,
-          body: `${name(q, provider)}已恢复到 ${left}%（${clock(q.observedAt, now)} 读到；该来源不提供重置时间，提醒可能晚于实际重置）。`,
-        });
+      // A clear rise to near full is the reset; it starts a new period either way.
+      if (left >= 95 && left - prev.remaining >= 10) {
+        if (qualifies(prev.lowest))
+          alerts.push({
+            id: `quota-reset:${provider}:${account ?? "unconfirmed"}:${q.pool}:${q.window}:${q.observedAt}`,
+            title: `${providerLabel(provider)} 额度已恢复`,
+            body: `${name(q, provider)}已恢复到 ${left}%（${clock(q.observedAt, now)} 读到；该来源不提供重置时间，提醒可能晚于实际重置）。`,
+          });
       } else lowest = Math.min(prev.lowest, remaining);
     }
     seen.set(key, {
@@ -299,22 +301,24 @@ export function resetAlerts(
   for (const s of ended) {
     const at = Date.parse(s.resetsAt!);
     if (at > now || now - at > resetNewsFor || Date.parse(s.observedAt) >= at) continue;
-    if (!qualifies(s.lowest)) continue;
+    const sameReset = (o: { provider: string; pool: string; window: string; resetsAt: string | null }) =>
+      o.provider === s.provider && o.pool === s.pool && o.window === s.window && near(o.resetsAt, s.resetsAt);
+    const accounts = new Set([...seen.values(), ...ended].filter((o) => o.accountId && sameReset(o)).map((o) => o.accountId)).size;
+    // An unconfirmed announcement stands in for a known account only when there is one.
     const dup = fired.some(
       (f) =>
-        f.provider === s.provider &&
-        f.pool === s.pool &&
-        f.window === s.window &&
-        near(f.resetsAt, s.resetsAt) &&
-        (!f.accountId || !s.accountId || f.accountId === s.accountId),
+        sameReset(f) &&
+        (f.accountId && s.accountId ? f.accountId === s.accountId : !f.accountId && s.accountId ? accounts <= 1 : true),
     );
     // An unconfirmed reading leaves the reset to the confirmed account's own.
-    const owned =
-      !s.accountId &&
-      [...seen.values()].some(
-        (o) => o.accountId && o.provider === s.provider && o.pool === s.pool && o.window === s.window && near(o.resetsAt, s.resetsAt),
-      );
+    const owned = !s.accountId && accounts > 0;
     if (dup || owned) continue;
+    // Consumed even when not announced, so a later settings change does not replay it.
+    fired = [
+      ...fired,
+      { provider: s.provider, accountId: s.accountId, pool: s.pool, window: s.window, resetsAt: s.resetsAt, at: new Date(now).toISOString() },
+    ];
+    if (!qualifies(s.lowest)) continue;
     const left = Math.round(s.remaining);
     const late = now - at > 5 * minute ? `已在 ${clock(s.resetsAt!, now)} 重置` : "已重置";
     alerts.push({
@@ -322,10 +326,6 @@ export function resetAlerts(
       title: `${providerLabel(s.provider)} 额度已重置`,
       body: `${name(s, s.provider)}${late}，可以继续使用。重置前剩余 ${left}%${s.lowest < s.remaining ? `（最低 ${Math.round(s.lowest)}%）` : ""}。`,
     });
-    fired = [
-      ...fired,
-      { provider: s.provider, accountId: s.accountId, pool: s.pool, window: s.window, resetsAt: s.resetsAt, at: new Date(now).toISOString() },
-    ];
   }
   // Ended periods stay long enough to be announced late; undated ones for 30 days.
   const kept = [...seen.values()].filter((s) =>

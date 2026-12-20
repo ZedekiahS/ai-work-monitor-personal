@@ -319,3 +319,33 @@ test("store announces a scheduled reset from the alert timer", (t) => {
   assert.deepEqual(alerts.map((a) => a.title), ["Codex 额度已重置"]);
   assert.equal(store.checkAlerts(at + 661_000).length, 0);
 });
+
+test("resets pass silently while off and are not replayed when turned on", () => {
+  const resetAt = now + 60_000;
+  let r = resetAlerts([quota(10, { resetsAt: iso(resetAt) })], { reset: "off", threshold: 15 }, emptyResetState, now);
+  r = resetAlerts([], { reset: "off", threshold: 15 }, r.state, resetAt + 1000);
+  assert.equal(r.alerts.length, 0);
+  r = resetAlerts([], { reset: "used", threshold: 15 }, r.state, resetAt + 60_000);
+  assert.equal(r.alerts.length, 0);
+});
+
+test("an unconfirmed reset does not silence several known accounts", () => {
+  const resetAt = now + 60_000;
+  const used = { reset: "used" as const, threshold: 15 };
+  let r = resetAlerts([quota(20, { resetsAt: iso(resetAt), accountId: "unknown:log", sourceId: "log" } as any)], used, emptyResetState, now);
+  r = resetAlerts([], used, r.state, resetAt + 1000);
+  assert.equal(r.alerts.length, 1);
+  // Readings from before the reset for two known accounts arrive afterwards.
+  r = resetAlerts(
+    [quota(20, { resetsAt: iso(resetAt) }), quota(30, { resetsAt: iso(resetAt), accountId: "codex:b" })],
+    used,
+    r.state,
+    resetAt + 60_000,
+  );
+  assert.equal(r.alerts.length, 2);
+  // With only one known account, the unconfirmed one already stood in for it.
+  r = resetAlerts([quota(20, { resetsAt: iso(resetAt), accountId: "unknown:log", sourceId: "log" } as any)], used, emptyResetState, now);
+  r = resetAlerts([], used, r.state, resetAt + 1000);
+  r = resetAlerts([quota(20, { resetsAt: iso(resetAt) })], used, r.state, resetAt + 60_000);
+  assert.equal(r.alerts.length, 0);
+});
