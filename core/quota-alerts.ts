@@ -11,10 +11,17 @@ export interface AlertSettings {
   /** Estimated USD per local day / calendar month; null means off. */
   dailyBudgetUsd: number | null;
   monthlyBudgetUsd: number | null;
+  /**
+   * Alert when a quota window resets: "used" after any period that was used,
+   * "low" only after one that fell to the low-quota line, "off" never.
+   */
+  reset: ResetMode;
 }
+export type ResetMode = "off" | "low" | "used";
 export const defaultAlertSettings: AlertSettings = {
   quota: true,
   forecast: true,
+  reset: "used",
   dailyBudgetUsd: null,
   monthlyBudgetUsd: null,
 };
@@ -33,9 +40,15 @@ export function validAlertSettings(value: unknown, old = defaultAlertSettings): 
     if (!Number.isFinite(n) || n < 0 || n > 1_000_000) throw Error("预算需为 0–1000000 美元");
     return Math.round(n * 100) / 100;
   };
+  let reset = old.reset ?? defaultAlertSettings.reset;
+  if (v.reset !== undefined) {
+    if (v.reset !== "off" && v.reset !== "low" && v.reset !== "used") throw Error("重置提醒需为 off、low 或 used");
+    reset = v.reset;
+  }
   return {
     quota: flag("quota"),
     forecast: flag("forecast"),
+    reset,
     dailyBudgetUsd: budget("dailyBudgetUsd"),
     monthlyBudgetUsd: budget("monthlyBudgetUsd"),
   };
@@ -188,6 +201,137 @@ export function quotaAlerts(
     kept = [...kept, entry];
   }
   return { alerts, fired: kept };
+}
+
+/** The last state seen of one quota window from one source. */
+export interface SeenQuota {
+  key: string;
+  provider: string;
+  accountId: string | null;
+  pool: string;
+  window: string;
+  resetsAt: string | null;
+  remaining: number;
+  /** Lowest remaining seen in this period, for the "low" mode. */
+  lowest: number;
+  observedAt: string;
+}
+export interface FiredReset {
+  provider: string;
+  accountId: string | null;
+  pool: string;
+  window: string;
+  resetsAt: string | null;
+  at: string;
+}
+export interface ResetState {
+  seen: SeenQuota[];
+  fired: FiredReset[];
+}
+export const emptyResetState: ResetState = { seen: [], fired: [] };
+
+const hour = 60 * minute;
+// A reset noticed later than this (e.g. the platform was closed) is not news.
+const resetNewsFor = 12 * hour;
+const near = (a: string | null, b: string | null) =>
+  a === b || (!!a && !!b && Math.abs(Date.parse(a) - Date.parse(b)) < 10 * minute);
+
+/**
+ * Alerts when a quota window resets on schedule. Sources that give a reset
+ * time (Codex) are announced when that time passes, from the timer, without
+ * waiting for new data. Sources without one (Claude desktop) are announced
+ * when a later reading shows the window back near full, so they lag behind
+ * the real reset. Unscheduled early resets are not detected here. Pure: the
+ * caller passes and keeps `state`.
+ */
+export function resetAlerts(
+  quotas: (QuotaAlertInput & { sourceId?: string })[],
+  settings: { reset: ResetMode; threshold: number },
+  state: ResetState,
+  now = Date.now(),
+): { alerts: Alert[]; state: ResetState } {
+  const seen = new Map((state.seen ?? []).map((s) => [s.key, s]));
+  let fired = (state.fired ?? []).filter((f) => now - Date.parse(f.at) < 8 * 1440 * minute);
+  const qualifies = (lowest: number) =>
+    settings.reset === "used" ? lowest < 99.5 : settings.reset === "low" ? lowest <= settings.threshold : false;
+  const alerts: Alert[] = [];
+  const name = (s: { pool: string; window: string }, provider: string) =>
+    `${windowLabel(s.window)}${s.pool && s.pool !== "codex" && s.pool !== provider ? `（${s.pool}）` : ""}`;
+  const ended: SeenQuota[] = [];
+  for (const q of quotas) {
+    if (q.remainingPercent === null || !Number.isFinite(q.remainingPercent)) continue;
+    const provider = quotaProvider(q);
+    const account = confirmed(q.accountId);
+    const key = `${provider}|${account ?? `source:${q.sourceId ?? "unknown"}`}|${q.pool}|${q.window}`;
+    const prev = seen.get(key);
+    if (prev && Date.parse(q.observedAt) < Date.parse(prev.observedAt)) continue;
+    const remaining = Math.max(0, Math.min(100, q.remainingPercent));
+    let lowest = remaining;
+    if (prev && q.resetsAt) {
+      // A new reset time means the previous period ended (announced below).
+      if (prev.resetsAt && !near(prev.resetsAt, q.resetsAt)) ended.push(prev);
+      else if (prev.resetsAt) lowest = Math.min(prev.lowest, remaining);
+    } else if (prev && !q.resetsAt && !prev.resetsAt) {
+      const left = Math.round(remaining);
+      if (left >= 95 && left - prev.remaining >= 10 && qualifies(prev.lowest)) {
+        alerts.push({
+          id: `quota-reset:${provider}:${account ?? "unconfirmed"}:${q.pool}:${q.window}:${q.observedAt}`,
+          title: `${providerLabel(provider)} 额度已恢复`,
+          body: `${name(q, provider)}已恢复到 ${left}%（${clock(q.observedAt, now)} 读到；该来源不提供重置时间，提醒可能晚于实际重置）。`,
+        });
+      } else lowest = Math.min(prev.lowest, remaining);
+    }
+    seen.set(key, {
+      key,
+      provider,
+      accountId: account,
+      pool: q.pool,
+      window: q.window,
+      resetsAt: q.resetsAt,
+      remaining,
+      lowest,
+      observedAt: q.observedAt,
+    });
+  }
+  for (const s of seen.values()) if (s.resetsAt && Date.parse(s.resetsAt) <= now) ended.push(s);
+  // Confirmed accounts first, so a session log of the same account adds nothing.
+  ended.sort((a, b) => Number(!a.accountId) - Number(!b.accountId));
+  for (const s of ended) {
+    const at = Date.parse(s.resetsAt!);
+    if (at > now || now - at > resetNewsFor || Date.parse(s.observedAt) >= at) continue;
+    if (!qualifies(s.lowest)) continue;
+    const dup = fired.some(
+      (f) =>
+        f.provider === s.provider &&
+        f.pool === s.pool &&
+        f.window === s.window &&
+        near(f.resetsAt, s.resetsAt) &&
+        (!f.accountId || !s.accountId || f.accountId === s.accountId),
+    );
+    // An unconfirmed reading leaves the reset to the confirmed account's own.
+    const owned =
+      !s.accountId &&
+      [...seen.values()].some(
+        (o) => o.accountId && o.provider === s.provider && o.pool === s.pool && o.window === s.window && near(o.resetsAt, s.resetsAt),
+      );
+    if (dup || owned) continue;
+    const left = Math.round(s.remaining);
+    const late = now - at > 5 * minute ? `已在 ${clock(s.resetsAt!, now)} 重置` : "已重置";
+    alerts.push({
+      id: `quota-reset:${s.provider}:${s.accountId ?? "unconfirmed"}:${s.pool}:${s.window}:${s.resetsAt}`,
+      title: `${providerLabel(s.provider)} 额度已重置`,
+      body: `${name(s, s.provider)}${late}，可以继续使用。重置前剩余 ${left}%${s.lowest < s.remaining ? `（最低 ${Math.round(s.lowest)}%）` : ""}。`,
+    });
+    fired = [
+      ...fired,
+      { provider: s.provider, accountId: s.accountId, pool: s.pool, window: s.window, resetsAt: s.resetsAt, at: new Date(now).toISOString() },
+    ];
+  }
+  // Ended periods stay long enough to be announced late; undated ones for 30 days.
+  const kept = [...seen.values()].filter((s) =>
+    s.resetsAt ? now - Date.parse(s.resetsAt) <= resetNewsFor : now - Date.parse(s.observedAt) < 30 * 1440 * minute,
+  );
+  return { alerts: settings.reset === "off" ? [] : alerts, state: { seen: kept, fired } };
 }
 
 /** Budget alerts at 80% and 100% of each configured budget, once per period. */

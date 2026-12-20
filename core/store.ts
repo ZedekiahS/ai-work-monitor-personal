@@ -5,7 +5,17 @@ import { randomUUID } from "node:crypto";
 import { encodeCursor, decodeCursor } from "./pagination.js";
 import { Credentials, protectedSettings } from "./credentials.js";
 import { lookbackMinutes, quotaForecast } from "./quota-forecast.js";
-import { budgetAlerts, defaultAlertSettings, quotaAlerts, type Alert, type AlertSettings, type FiredAlert } from "./quota-alerts.js";
+import {
+  budgetAlerts,
+  defaultAlertSettings,
+  emptyResetState,
+  quotaAlerts,
+  resetAlerts,
+  type Alert,
+  type AlertSettings,
+  type FiredAlert,
+  type ResetState,
+} from "./quota-alerts.js";
 import { defaultPrices, estimateCost, isLegacyHaikuRate, pendingReview, periodOf, type ModelPrice, type ReportRow, type ReportUsage } from "./usage-report.js";
 import { catalogLookup, type PriceCatalog, type PriceCatalogStatus } from "./price-catalog.js";
 import { legacyResponseCacheKnown } from "./usage.js";
@@ -395,11 +405,16 @@ export class Store {
     const settings = this.alertSettings();
     const threshold = Number(this.getSetting<any>("preferences", {}).notifications?.quotaThreshold ?? 15);
     const out: Alert[] = [];
+    const quotas = this.quotas();
     if (settings.quota) {
-      const result = quotaAlerts(this.quotas(), { quota: true, forecast: settings.forecast, threshold }, this.getSetting<FiredAlert[]>("quotaAlertsFired", []), now);
+      const result = quotaAlerts(quotas, { quota: true, forecast: settings.forecast, threshold }, this.getSetting<FiredAlert[]>("quotaAlertsFired", []), now);
       this.setSetting("quotaAlertsFired", result.fired);
       out.push(...result.alerts);
     }
+    // Kept up to date even when off, so turning it on does not replay old resets.
+    const reset = resetAlerts(quotas, { reset: settings.reset, threshold }, this.getSetting<ResetState>("quotaResetState", emptyResetState), now);
+    this.setSetting("quotaResetState", reset.state);
+    out.push(...reset.alerts);
     if (settings.dailyBudgetUsd || settings.monthlyBudgetUsd) {
       const d = new Date(now);
       const pad = (n: number) => String(n).padStart(2, "0");
