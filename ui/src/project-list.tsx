@@ -39,8 +39,8 @@ export function ProjectList({ folders, directory, selected, busy, open }: {
     const label = projectLabel(folder, directory);
     counts.set(label, (counts.get(label) ?? 0) + 1);
     if (filter && !label.toLowerCase().includes(filter) && !folder.toLowerCase().includes(filter)) continue;
-    if (directory?.names?.[folder]) named.push(folder);
-    else if (scratchDate(folder)) temporary.push(folder);
+    if (scratchDate(folder)) temporary.push(folder);
+    else if (directory?.names?.[folder]) named.push(folder);
     else other.push(folder);
   }
   const item = (folder: string) => {
@@ -50,7 +50,9 @@ export function ProjectList({ folders, directory, selected, busy, open }: {
       aria-current={selected === folder ? "true" : undefined} onClick={() => open(folder)}>
       <Icon name={scratchDate(folder) ? "conversation" : "folder"} size={16} />
       <span><strong>{label}</strong>
-        {duplicate && <small>{scratchDate(folder) ? parts(folder).at(-1)?.slice(-6) : folder}</small>}
+        {scratchDate(folder) && directory?.names?.[folder]
+          ? <small>{scratchDate(folder)}{duplicate && ` · ${parts(folder).at(-1)?.slice(-6)}`}</small>
+          : duplicate && <small>{scratchDate(folder) ? parts(folder).at(-1)?.slice(-6) : folder}</small>}
       </span>
     </button>;
   };
