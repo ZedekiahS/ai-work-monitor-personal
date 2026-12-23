@@ -333,6 +333,8 @@ export class SessionSearch {
       // Being rewritten or temporarily unavailable; a later pass tries again.
       this.unreadable.add(cursor.path);
       return false;
+    } finally {
+      if (fd !== undefined) fs.closeSync(fd);
     }
   }
   /** Forget transcripts that were deleted, or whose source is no longer collected. */

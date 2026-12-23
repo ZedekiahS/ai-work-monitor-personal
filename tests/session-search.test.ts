@@ -98,6 +98,7 @@ test("Codex messages recorded twice count once and context shows the neighbourin
 test("the index holds no message text and follows appended, rewritten and removed transcripts", async (t) => {
   const f = fixture(t);
   const file = path.join(f.projects, "cc.jsonl");
+  const nextDescriptor = () => { const fd = fs.openSync(path.join(f.root, "data", "monitor.sqlite"), "r"); fs.closeSync(fd); return fd; };
   f.addClaude("cc", claudeRow("cc", "user", "独一无二的蓝风铃句子"));
   await f.index();
   await f.state.search.pause();
@@ -105,8 +106,11 @@ test("the index holds no message text and follows appended, rewritten and remove
   const stored = [f.state.search.file, f.state.search.file + "-wal"].filter((p) => fs.existsSync(p)).map((p) => fs.readFileSync(p).toString("utf8")).join("");
   assert.ok(!stored.includes("蓝风铃"));
   f.addClaude("cc", claudeRow("cc", "assistant", [{ type: "text", text: "追加的回答" }]));
-  await f.index();
+  await f.collector.run();
+  const before = nextDescriptor();
+  await f.state.search.update();
   assert.deepEqual(f.ids("追加"), ["claude-code:cc"]);
+  assert.equal(nextDescriptor(), before, "the transcript is closed after indexing");
   assert.equal(f.find("蓝风铃").items[0].hits, 1);
   // A different file under the same name replaces what was indexed.
   fs.writeFileSync(file, claudeRow("cc", "user", "换成别的内容"));

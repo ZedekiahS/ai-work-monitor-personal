@@ -120,6 +120,9 @@ const collector = new Collector(store, () => {
   if (collector.scan.phase === "idle" && collector.scan.eventsImported) void search.update();
 });
 const search = new SessionSearch(store, () => collector.configs());
+// Transcripts can disappear without the collector importing anything new.
+const searchTimer = setInterval(() => void search.update(), 60_000);
+searchTimer.unref();
 function collectionSources() {
   const configs = collector.configs();
   const active = new Set(configs.map((source) => source.id));
@@ -1383,6 +1386,7 @@ const shutdown = async () => {
   if (shuttingDown) return;
   shuttingDown = true;
   clearInterval(alertTimer);
+  clearInterval(searchTimer);
   priceUpdater.stop();
   // Let a transaction-backed recovery finish; do not close its live connection
   // halfway through preparing a consistent backup or applying the transaction.
