@@ -13,6 +13,7 @@ import { DatabaseSync, backup } from "node:sqlite";
 import { Store } from "../core/store.js";
 import { validPrices } from "../core/usage-report.js";
 import { PriceUpdater } from "../collector/price-updater.js";
+import { UpdateChecker } from "../collector/update-checker.js";
 import { validAlertSettings } from "../core/quota-alerts.js";
 import { claudeTranscriptEvents, renderSessionHtml } from "../core/session-export.js";
 import { maxRequestInput, wasteRanking } from "../core/waste-ranking.js";
@@ -160,6 +161,8 @@ const alertTimer = setInterval(checkAlerts, 60_000);
 alertTimer.unref();
 // Automatic model prices (network). Off with AIWM_PRICES_DISABLED=1 or the report's switch.
 const priceUpdater = new PriceUpdater(store, () => revision++);
+// New version check (network). The installed desktop app turns it on.
+const updateChecker = new UpdateChecker(store, appVersion, process.env.AIWM_UPDATE_CHECK === "1");
 const quotaScheduler = new QuotaScheduler(store, () => {
   revision++;
   checkAlerts();
@@ -571,6 +574,10 @@ const server = http.createServer(async (req, res) => {
         json(res, 200, store.accounts());
         return;
       }
+      if (p === "/api/update") {
+        json(res, 200, updateChecker.status());
+        return;
+      }
       if (p === "/api/settings") {
         json(res, 200, settings());
         return;
@@ -872,6 +879,18 @@ const server = http.createServer(async (req, res) => {
         if (process.env.AIWM_PRICES_DISABLED === "1") throw Error("自动价格已被 AIWM_PRICES_DISABLED 关闭");
         await priceUpdater.refresh();
         json(res, 200, store.priceCatalogStatus());
+        return;
+      }
+      if (p === "/api/update/check") {
+        json(res, 200, await updateChecker.check());
+        return;
+      }
+      if (p === "/api/update/auto") {
+        json(res, 200, updateChecker.setEnabled(v.enabled));
+        return;
+      }
+      if (p === "/api/update/skip") {
+        json(res, 200, updateChecker.skip(v.version));
         return;
       }
       if (p === "/api/diagnose") {
@@ -1347,6 +1366,7 @@ server.once("listening", () => {
     claudeQuota.start();
   }
   if (process.env.AIWM_PRICES_DISABLED !== "1") priceUpdater.start();
+  updateChecker.start();
   if (!fs.existsSync(path.join(dataDir, "diagnostics.json"))) runDiagnostics();
 });
 // The desktop already owns the single-instance lock. Keep the standalone
@@ -1367,6 +1387,7 @@ const shutdown = async () => {
   shuttingDown = true;
   clearInterval(alertTimer);
   priceUpdater.stop();
+  updateChecker.stop();
   // Let a transaction-backed recovery finish; do not close its live connection
   // halfway through preparing a consistent backup or applying the transaction.
   while (historyRecovery.busy) await new Promise((resolve) => setTimeout(resolve, 20));

@@ -9,6 +9,7 @@ import "./mcp.css";
 import "./waste.css";
 import "./environment-migration.css";
 import "./widget.css";
+import "./update.css";
 
 createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

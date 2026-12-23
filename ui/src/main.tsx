@@ -18,6 +18,7 @@ import { McpPage } from "./mcp";
 import { SessionReferencesPage } from "./session-references";
 import { EnvironmentMigrationPage } from "./environment-migration";
 import { UsageWidget } from "./widget";
+import { UpdateBanner } from "./update";
 import { MyTools, WorkspaceNav, navigation, tools } from "./workspace";
 
 const isMonitor = (id: string) =>
@@ -124,6 +125,7 @@ function Platform() {
           localStorage.setItem("aiwm-rail", collapsed ? "full" : "compact");
         }}
       />
+      <UpdateBanner />
       {route.tool === "home" && (
         <div className="platform-content">
           <MyTools monitor={route.monitor} />

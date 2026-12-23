@@ -181,6 +181,8 @@ ready
         AIWM_DATA_DIR: data,
         AIWM_PORT: process.env.AIWM_PORT || "4318",
         AIWM_LAUNCH_TOKEN: launchToken,
+        // Only an installed copy can be replaced by a downloaded installer.
+        AIWM_UPDATE_CHECK: process.env.AIWM_UPDATE_CHECK || (app.isPackaged ? "1" : "0"),
         NODE_ENV: "production",
       },
     });

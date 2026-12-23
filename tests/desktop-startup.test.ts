@@ -279,6 +279,8 @@ test("packaged macOS uses its embedded Node, Finder search paths, and restores t
   const windows = await runStartup();
   assert.equal(windows.collectorCommand, "C:\\Product\\resources\\runtime\\node.exe");
   assert.equal(windows.collectorEnv.ELECTRON_RUN_AS_NODE, undefined);
+  assert.equal(windows.collectorEnv.AIWM_UPDATE_CHECK, "1");
+  assert.equal((await runStartup({ packaged: false })).collectorEnv.AIWM_UPDATE_CHECK, "0");
   const failed = await runStartup({ platform: "darwin", fault: "spawn" });
   assert.match(failed.errors[0].message, /访达/);
 });

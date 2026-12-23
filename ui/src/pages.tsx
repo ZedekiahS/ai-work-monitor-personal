@@ -18,6 +18,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { PreferenceControls } from "./preference-controls";
 import { AlertSettingsPanel } from "./alert-settings";
+import { UpdateSettingsPanel } from "./update";
 import { changedPreferences, guardPreferencePatch, preferencePatch, preferencesOf, previewPreferences } from "./preferences";
 import {
   api,
@@ -1627,6 +1628,7 @@ export function SettingsPage({
                 }}
               />
             )}
+            <UpdateSettingsPanel notify={notify} />
             <PreferenceControls
               busy={!!busy}
               setBusy={setBusy}
