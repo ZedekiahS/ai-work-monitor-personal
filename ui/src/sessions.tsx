@@ -400,11 +400,13 @@ export function SessionBrowser({
   sources,
   notify,
   onCheckSource,
+  onSearchText,
 }: {
   live: boolean;
   scopeSelector?: React.ReactNode;
   visible: boolean;
   onCheckSource: (id: string) => void;
+  onSearchText?: (query: string) => void;
   revision: number;
   onSelect: (id: string) => void;
   accounts: Accounts | null;
@@ -601,6 +603,9 @@ export function SessionBrowser({
             action={
               !activeOnly && (
                 <div className="actions">
+                  {!live && filters.q.trim() && onSearchText && (
+                    <Button icon="search" onClick={() => onSearchText(filters.q.trim())}>在对话内容中搜索</Button>
+                  )}
                   {Object.values(filters).some(Boolean) && (
                     <Button onClick={() => setFilters(emptyFilters)}>清除筛选</Button>
                   )}

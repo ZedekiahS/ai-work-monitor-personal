@@ -140,7 +140,7 @@ export function WorkspaceNav({ current, companyEnabled, collapsed, onToggle }: {
     <a className={monitor.some(page => page.id === item.id) ? "monitor-link" : "tool-link"}
       href={"#" + item.id} key={item.id} title={item.title} aria-label={item.title}
       onClick={() => mobileNav.current?.close()}
-      aria-current={(current === "history" ? "live" : current) === item.id ? "page" : undefined}>
+      aria-current={(current === "history" || current === "search" ? "live" : current) === item.id ? "page" : undefined}>
       <Icon name={item.icon} size={18} />
       <span>{item.title}</span>
     </a>
@@ -190,7 +190,8 @@ export function WorkspaceNav({ current, companyEnabled, collapsed, onToggle }: {
         {link(settings)}
       </nav>
     </dialog>}
-    {searching && <QuickJump items={[home, ...pages, { id: "history", title: "任务历史", icon: "history" }, ...tools, settings]}
+    {searching && <QuickJump items={[home, ...pages, { id: "history", title: "任务历史", icon: "history" },
+      { id: "search", title: "搜索对话", icon: "search", description: "全文搜索 会话内容 聊天记录" }, ...tools, settings]}
       onClose={() => setSearching(false)} />}
   </>;
 }
