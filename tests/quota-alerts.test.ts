@@ -3,7 +3,15 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { budgetAlerts, quotaAlerts, validAlertSettings, type FiredAlert, type QuotaAlertInput } from "../core/quota-alerts.js";
+import {
+  budgetAlerts,
+  emptyResetState,
+  quotaAlerts,
+  resetAlerts,
+  validAlertSettings,
+  type FiredAlert,
+  type QuotaAlertInput,
+} from "../core/quota-alerts.js";
 import { Store } from "../core/store.js";
 
 const now = Date.parse("2026-12-05T06:00:00Z");
@@ -143,7 +151,10 @@ test("budget alerts at 80% and 100% once per day and month", () => {
 
 test("alert settings validate and keep unspecified fields", () => {
   const old = validAlertSettings({});
-  assert.deepEqual(old, { quota: true, forecast: true, dailyBudgetUsd: null, monthlyBudgetUsd: null });
+  assert.deepEqual(old, { quota: true, forecast: true, reset: "used", dailyBudgetUsd: null, monthlyBudgetUsd: null });
+  assert.equal(validAlertSettings({ reset: "low" }).reset, "low");
+  assert.equal(validAlertSettings({}, { quota: true, forecast: true, dailyBudgetUsd: null, monthlyBudgetUsd: null } as any).reset, "used");
+  assert.throws(() => validAlertSettings({ reset: "sometimes" }));
   assert.deepEqual(validAlertSettings({ dailyBudgetUsd: "12.345" }, { ...old, quota: false }), {
     ...old,
     quota: false,
@@ -189,6 +200,152 @@ test("store turns any stored quota into one system notification", (t) => {
   assert.deepEqual(store.getSetting("quotaAlertsFired", []), []);
   // Budgets run against the usage report; no usage means no alert.
   store.setSetting("preferences", { notifications: { quietStart: 0, quietEnd: 0, quotaThreshold: 15 } });
-  store.setSetting("alerts", { quota: false, forecast: false, dailyBudgetUsd: 1, monthlyBudgetUsd: 5 });
+  store.setSetting("alerts", { quota: false, forecast: false, reset: "off", dailyBudgetUsd: 1, monthlyBudgetUsd: 5 });
   assert.equal(store.checkAlerts(at).length, 0);
+});
+
+test("scheduled Codex reset alerts once when its time passes, without new data", () => {
+  const resetAt = now + 3600_000;
+  const q = quota(30, { resetsAt: iso(resetAt), sourceId: "probe" } as any);
+  const used = { reset: "used" as const, threshold: 15 };
+  let r = resetAlerts([q], used, emptyResetState, now);
+  assert.equal(r.alerts.length, 0);
+  r = resetAlerts([q], used, r.state, resetAt - 1000);
+  assert.equal(r.alerts.length, 0);
+  r = resetAlerts([q], used, r.state, resetAt + 30_000);
+  assert.equal(r.alerts.length, 1);
+  assert.equal(r.alerts[0].title, "Codex 额度已重置");
+  assert.match(r.alerts[0].body, /5 小时窗口已重置，可以继续使用。重置前剩余 30%/);
+  r = resetAlerts([q], used, r.state, resetAt + 90_000);
+  assert.equal(r.alerts.length, 0);
+});
+
+test("reset is announced even when a new period was read first", () => {
+  const resetAt = now + 60_000;
+  const used = { reset: "used" as const, threshold: 15 };
+  let r = resetAlerts([quota(5, { resetsAt: iso(resetAt) })], used, emptyResetState, now);
+  r = resetAlerts(
+    [quota(99, { resetsAt: iso(resetAt + 5 * 3600_000), observedAt: iso(resetAt + 10_000) })],
+    used,
+    r.state,
+    resetAt + 20_000,
+  );
+  assert.equal(r.alerts.length, 1);
+  assert.match(r.alerts[0].body, /剩余 5%/);
+  // The new period ends later and is announced again on its own.
+  r = resetAlerts([], used, r.state, resetAt + 5 * 3600_000 + 1000);
+  assert.equal(r.alerts.length, 1);
+});
+
+test("reset modes, weekly windows, duplicates across sources and stale resets", () => {
+  const resetAt = now + 60_000;
+  const after = resetAt + 1000;
+  const run = (qs: QuotaAlertInput[], mode: "off" | "low" | "used", ...times: number[]) => {
+    let r = resetAlerts(qs, { reset: mode, threshold: 15 }, emptyResetState, now);
+    const alerts = [];
+    for (const t of times.length ? times : [after]) {
+      r = resetAlerts([], { reset: mode, threshold: 15 }, r.state, t);
+      alerts.push(...r.alerts);
+    }
+    return alerts;
+  };
+  assert.equal(run([quota(100, { resetsAt: iso(resetAt) })], "used").length, 0);
+  assert.equal(run([quota(40, { resetsAt: iso(resetAt) })], "low").length, 0);
+  assert.equal(run([quota(10, { resetsAt: iso(resetAt) })], "low").length, 1);
+  assert.equal(run([quota(10, { resetsAt: iso(resetAt) })], "off").length, 0);
+  const weekly = run([quota(60, { window: "10080", resetsAt: iso(resetAt) })], "used");
+  assert.match(weekly[0].body, /7 天窗口已重置，可以继续使用。重置前剩余 60%/);
+  // The probe (confirmed account) and a session log report the same reset.
+  const both = run(
+    [
+      quota(20, { resetsAt: iso(resetAt), accountId: "unknown:log", sourceId: "log" } as any),
+      quota(20, { resetsAt: iso(resetAt + 30_000), sourceId: "probe" } as any),
+    ],
+    "used",
+    after,
+    resetAt + 31_000,
+    resetAt + 90_000,
+  );
+  assert.equal(both.length, 1);
+  assert.match(both[0].id, /codex:a/);
+  // Two accounts each get their own.
+  assert.equal(run([quota(20, { resetsAt: iso(resetAt) }), quota(20, { resetsAt: iso(resetAt), accountId: "codex:b" })], "used").length, 2);
+  // A reset long past (platform was closed) is not news.
+  const old = resetAlerts([quota(20, { resetsAt: iso(now - 13 * 3600_000), observedAt: iso(now - 14 * 3600_000) })], { reset: "used", threshold: 15 }, emptyResetState, now);
+  assert.equal(old.alerts.length, 0);
+  // Late but within 12 hours (after quiet hours) says when it happened.
+  const late = resetAlerts([], { reset: "used", threshold: 15 }, resetAlerts([quota(20, { resetsAt: iso(resetAt) })], { reset: "used", threshold: 15 }, emptyResetState, now).state, resetAt + 3 * 3600_000);
+  assert.match(late.alerts[0].body, /已在 .*\d\d:\d\d 重置/);
+});
+
+test("Claude quotas without reset times alert when a reading shows the window refilled", () => {
+  const claude = (left: number, at: number) =>
+    quota(left, { pool: "claude-code", accountId: "claude:x", resetsAt: null, window: "300", observedAt: iso(at) });
+  const used = { reset: "used" as const, threshold: 15 };
+  let r = resetAlerts([claude(30, now)], used, emptyResetState, now);
+  r = resetAlerts([claude(25, now + 60_000)], used, r.state, now + 60_000);
+  assert.equal(r.alerts.length, 0);
+  r = resetAlerts([claude(100, now + 6 * 3600_000)], used, r.state, now + 6 * 3600_000);
+  assert.equal(r.alerts.length, 1);
+  assert.equal(r.alerts[0].title, "Claude 额度已恢复");
+  assert.match(r.alerts[0].body, /已恢复到 100%.*可能晚于实际重置/);
+  r = resetAlerts([claude(100, now + 7 * 3600_000)], used, r.state, now + 7 * 3600_000);
+  assert.equal(r.alerts.length, 0);
+});
+
+test("store announces a scheduled reset from the alert timer", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "aiwm-reset-"));
+  const store = new Store(dir);
+  t.after(() => {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  store.setSetting("preferences", { notifications: { quietStart: 0, quietEnd: 0, quotaThreshold: 15 } });
+  store.setSetting("alerts", { quota: false, forecast: false, dailyBudgetUsd: null, monthlyBudgetUsd: null });
+  const at = Date.now();
+  store.addQuota({
+    id: "q-reset",
+    accountId: "codex:a",
+    pool: "codex",
+    window: "10080",
+    remainingPercent: 35,
+    resetsAt: iso(at + 600_000),
+    observedAt: iso(at - 1000),
+    freshness: "fresh",
+    sourceId: "probe",
+  });
+  assert.equal(store.checkAlerts(at).length, 0);
+  const alerts = store.checkAlerts(at + 601_000);
+  assert.deepEqual(alerts.map((a) => a.title), ["Codex 额度已重置"]);
+  assert.equal(store.checkAlerts(at + 661_000).length, 0);
+});
+
+test("resets pass silently while off and are not replayed when turned on", () => {
+  const resetAt = now + 60_000;
+  let r = resetAlerts([quota(10, { resetsAt: iso(resetAt) })], { reset: "off", threshold: 15 }, emptyResetState, now);
+  r = resetAlerts([], { reset: "off", threshold: 15 }, r.state, resetAt + 1000);
+  assert.equal(r.alerts.length, 0);
+  r = resetAlerts([], { reset: "used", threshold: 15 }, r.state, resetAt + 60_000);
+  assert.equal(r.alerts.length, 0);
+});
+
+test("an unconfirmed reset does not silence several known accounts", () => {
+  const resetAt = now + 60_000;
+  const used = { reset: "used" as const, threshold: 15 };
+  let r = resetAlerts([quota(20, { resetsAt: iso(resetAt), accountId: "unknown:log", sourceId: "log" } as any)], used, emptyResetState, now);
+  r = resetAlerts([], used, r.state, resetAt + 1000);
+  assert.equal(r.alerts.length, 1);
+  // Readings from before the reset for two known accounts arrive afterwards.
+  r = resetAlerts(
+    [quota(20, { resetsAt: iso(resetAt) }), quota(30, { resetsAt: iso(resetAt), accountId: "codex:b" })],
+    used,
+    r.state,
+    resetAt + 60_000,
+  );
+  assert.equal(r.alerts.length, 2);
+  // With only one known account, the unconfirmed one already stood in for it.
+  r = resetAlerts([quota(20, { resetsAt: iso(resetAt), accountId: "unknown:log", sourceId: "log" } as any)], used, emptyResetState, now);
+  r = resetAlerts([], used, r.state, resetAt + 1000);
+  r = resetAlerts([quota(20, { resetsAt: iso(resetAt) })], used, r.state, resetAt + 60_000);
+  assert.equal(r.alerts.length, 0);
 });

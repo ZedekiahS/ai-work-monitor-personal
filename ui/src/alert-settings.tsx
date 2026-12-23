@@ -5,6 +5,7 @@ import { Button, FormField, Panel } from "./components";
 type Draft = {
   quota: boolean;
   forecast: boolean;
+  reset: "off" | "low" | "used";
   threshold: string;
   daily: string;
   monthly: string;
@@ -12,6 +13,7 @@ type Draft = {
 const draftOf = (s: Settings): Draft => ({
   quota: s.alerts?.quota ?? true,
   forecast: s.alerts?.forecast ?? true,
+  reset: s.alerts?.reset ?? "used",
   threshold: String(s.notifications?.quotaThreshold ?? 15),
   daily: s.alerts?.dailyBudgetUsd ? String(s.alerts.dailyBudgetUsd) : "",
   monthly: s.alerts?.monthlyBudgetUsd ? String(s.alerts.monthlyBudgetUsd) : "",
@@ -54,6 +56,7 @@ export function AlertSettingsPanel({
     const alerts: AlertSettings = {
       quota: draft.quota,
       forecast: draft.forecast,
+      reset: draft.reset,
       dailyBudgetUsd: budget(draft.daily),
       monthlyBudgetUsd: budget(draft.monthly),
     };
@@ -86,7 +89,7 @@ export function AlertSettingsPanel({
   return (
     <Panel
       title="额度与预算提醒"
-      subtitle="Codex（命令行和桌面版）与 Claude 的账号额度变少时发系统通知，每个额度周期每档只提醒一次。免打扰时段内不提醒。"
+      subtitle="Codex（命令行和桌面版）与 Claude 的账号额度变少和重置时发系统通知，每个额度周期每档只提醒一次。免打扰时段内不提醒。"
     >
       <form onSubmit={save} className="settings-form alert-settings">
         <label className="check">
@@ -122,6 +125,20 @@ export function AlertSettingsPanel({
             </label>
           </>
         )}
+        <FormField
+          label="额度重置提醒"
+          hint="Codex 到原定重置时间就提醒；Claude 不提供重置时间，要等读到额度回升才提醒，会晚一些。Codex 不定期的提前重置暂不提醒。"
+        >
+          <select
+            value={draft.reset}
+            disabled={busy}
+            onChange={(e) => setDraft({ ...draft, reset: e.target.value as Draft["reset"] })}
+          >
+            <option value="used">用过就提醒（每次重置）</option>
+            <option value="low">只在低于提醒线后提醒</option>
+            <option value="off">不提醒</option>
+          </select>
+        </FormField>
         <div className="two-fields">
           <FormField label="每日预算（美元，留空不提醒）">
             <input

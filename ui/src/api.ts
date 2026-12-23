@@ -237,6 +237,7 @@ export type Detail = {
 export type AlertSettings = {
   quota: boolean;
   forecast: boolean;
+  reset?: "off" | "low" | "used";
   dailyBudgetUsd: number | null;
   monthlyBudgetUsd: number | null;
 };
