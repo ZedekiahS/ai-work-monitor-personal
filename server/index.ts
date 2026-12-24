@@ -22,6 +22,7 @@ import { receiveDesktopKey } from "../core/credentials.js";
 import { ExportSnapshots } from "../core/pagination.js";
 import { Collector } from "../collector/collector.js";
 import { platformOf } from "../collector/platforms.js";
+import { SessionSearch } from "../collector/session-search.js";
 import { SyncClient } from "../collector/sync.js";
 import {
   configureHooks,
@@ -117,7 +118,12 @@ const collector = new Collector(store, () => {
     r.write(
       "data: " + JSON.stringify({ revision, scan: collector.scan }) + "\n\n",
     );
+  if (collector.scan.phase === "idle" && collector.scan.eventsImported) void search.update();
 });
+const search = new SessionSearch(store, () => collector.configs());
+// Transcripts can disappear without the collector importing anything new.
+const searchTimer = setInterval(() => void search.update(), 60_000);
+searchTimer.unref();
 function collectionSources() {
   const configs = collector.configs();
   const active = new Set(configs.map((source) => source.id));
@@ -185,6 +191,7 @@ async function pauseMonitorWrites() {
   // the maintenance gate earlier, along with background writers, before backup.
   while (activeApi.size > 1 || manualScans.size || sync.running || collector.scan.phase === "scanning")
     await new Promise((resolve) => setTimeout(resolve, 20));
+  await search.pause();
   store.projectDirty();
 }
 function resumeMonitorWrites() {
@@ -192,6 +199,7 @@ function resumeMonitorWrites() {
   revision++;
   if (!shuttingDown) {
     collector.start();
+    search.resume();
     sync.start();
     if (process.env.AIWM_QUOTA_DISABLED !== "1") {
       quotaScheduler.start();
@@ -473,6 +481,15 @@ const server = http.createServer(async (req, res) => {
       }
       if (p === "/api/sessions") {
         json(res, 200, store.sessions(url.searchParams));
+        return;
+      }
+      if (p === "/api/search") {
+        json(res, 200, search.search(url.searchParams));
+        return;
+      }
+      if (p === "/api/search/context") {
+        const found = search.context(url.searchParams.get("session") ?? "", url.searchParams.get("ref") ?? "", url.searchParams.get("q") ?? "");
+        json(res, found ? 200 : 404, found ?? { error: "这条消息已不在索引中，请重新搜索" });
         return;
       }
       const exported = p.match(/^\/api\/sessions\/([^/]+)\/export$/);
@@ -1260,6 +1277,7 @@ const server = http.createServer(async (req, res) => {
       if (session) {
         const id = decodeURIComponent(session[1]);
         store.deleteSession(id);
+        search.deleteSession(id);
         await sync.erase(id);
         json(res, 200, { ok: true });
         return;
@@ -1300,6 +1318,7 @@ const server = http.createServer(async (req, res) => {
         // Stop future collection without deleting provenance used by history,
         // account associations or a scan which was already in flight.
         store.audit("stop-collector-source", id);
+        search.sourcesChanged();
         json(res, 200, { ok: true });
         return;
       }
@@ -1360,6 +1379,7 @@ server.once("listening", () => {
   if (process.send) process.send({ type: "listening", port });
   else console.log(`AI Work Monitor: http://127.0.0.1:${port}/?launch=${launchToken}`);
   collector.start();
+  void search.update();
   sync.start();
   if (process.env.AIWM_QUOTA_DISABLED !== "1") {
     quotaScheduler.start();
@@ -1386,6 +1406,7 @@ const shutdown = async () => {
   if (shuttingDown) return;
   shuttingDown = true;
   clearInterval(alertTimer);
+  clearInterval(searchTimer);
   priceUpdater.stop();
   updateChecker.stop();
   // Let a transaction-backed recovery finish; do not close its live connection
@@ -1399,6 +1420,7 @@ const shutdown = async () => {
   await refreshQuota.cancel(store);
   while (activeApi.size || manualScans.size || historyRecovery.busy || sync.running || collector.scan.phase === "scanning")
     await new Promise((resolve) => setTimeout(resolve, 20));
+  await search.close();
   for (const r of viewers) r.end();
   server.close(() => {
     store.close();

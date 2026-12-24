@@ -9,6 +9,7 @@ import {
 } from "./api";
 import { Button, Empty, ErrorBox, Icon } from "./components";
 import { SessionBrowser, SessionDetail } from "./sessions";
+import { SessionSearchPage } from "./session-search";
 import { AccountsPage, OverviewPage, SettingsPage, UsagePage } from "./pages";
 import { EmployeeConnector } from "./sync";
 import { EnvironmentPage } from "./environment";
@@ -22,7 +23,7 @@ import { UpdateBanner } from "./update";
 import { MyTools, WorkspaceNav, navigation, tools } from "./workspace";
 
 const isMonitor = (id: string) =>
-  id === "history" || navigation.some((item) => item.id === id);
+  id === "history" || id === "search" || navigation.some((item) => item.id === id);
 function readRoute(previousMonitor = "", visitedInstructions = false) {
   const hash = location.hash.slice(1);
   const id = hash.split("?")[0];
@@ -238,9 +239,16 @@ function Monitor({ route, visible, onEnableCompany }: { route: string; visible: 
     };
   }, [refresh, visible]);
   const current = navigation.find(
-    (n) => n.id === (page === "history" ? "live" : page),
+    (n) => n.id === (page === "history" || page === "search" ? "live" : page),
   )!;
   const props = { revision, notify, onChanged: refresh };
+  const scopeSelector = (
+    <div className="segmented" role="group" aria-label="任务范围">
+      {[["live", "当前"], ["history", "历史"], ["search", "搜索对话"]].map(([id, label]) => (
+        <button key={id} aria-pressed={(tasks ?? page) === id} onClick={() => navigate(id)}>{label}</button>
+      ))}
+    </div>
+  );
   return (
     <div className="monitor-workspace" hidden={!visible}>
       <div className="platform-content">
@@ -343,12 +351,8 @@ function Monitor({ route, visible, onEnableCompany }: { route: string; visible: 
               <SessionBrowser
                 {...props}
                 live={tasks === "live"}
-                scopeSelector={
-                  <div className="segmented" role="group" aria-label="任务范围">
-                    <button aria-pressed={tasks === "live"} onClick={() => navigate("live")}>当前</button>
-                    <button aria-pressed={tasks === "history"} onClick={() => navigate("history")}>历史</button>
-                  </div>
-                }
+                scopeSelector={scopeSelector}
+                onSearchText={(q) => navigate(`search?${new URLSearchParams({ q })}`)}
                 visible={visible && page === tasks}
                 onCheckSource={(id) =>
                   navigate(
@@ -360,6 +364,9 @@ function Monitor({ route, visible, onEnableCompany }: { route: string; visible: 
                 sources={source.data?.sources}
               />
             </div>
+          )}{" "}
+          {page === "search" && (
+            <SessionSearchPage key={search} initialQuery={query.get("q") ?? ""} scopeSelector={scopeSelector} onSelect={openSession} />
           )}{" "}
           {page === "usage" && (
             <UsagePage revision={revision} accounts={account.data} notify={notify} onOpenSession={openSession} />
