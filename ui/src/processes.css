@@ -1,0 +1,33 @@
+.processes-page { display: grid; gap: 18px; min-width: 0; }
+.processes-page > * { margin-top: 0; margin-bottom: 0; }
+.processes-page .process-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.processes-page td { font-variant-numeric: tabular-nums; }
+.processes-page td strong, .process-name strong { font-weight: 500; overflow-wrap: anywhere; }
+.process-groups { padding: 0 24px 16px; font-variant-numeric: tabular-nums; }
+.process-groups ul { list-style: none; margin: 0; padding: 0; }
+.process-columns, .process-group, .process-entry > summary, .process-pids li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 70px 84px;
+  gap: 12px;
+  align-items: center;
+}
+.process-groups :is(.process-columns, .process-group, summary, .process-pids li) > span:not(:first-child) { text-align: right; }
+.process-columns { color: var(--muted); font-size: 12px; }
+.process-group { padding: 12px 0 8px; border-bottom: 1px solid var(--line); font-weight: 600; }
+.process-group h3 { margin: 0; font-size: 14px; }
+.process-groups section + section { margin-top: 10px; }
+.process-entry > summary { padding: 8px 0; color: var(--text); cursor: pointer; list-style: none; }
+.process-entry > summary::-webkit-details-marker { display: none; }
+.process-entry > summary:hover strong { color: var(--mint); }
+.process-name { position: relative; display: grid; gap: 1px; padding-left: 18px; }
+.process-name::before { content: "›"; position: absolute; left: 3px; color: var(--muted); }
+.process-entry[open] .process-name::before { transform: rotate(90deg); }
+.process-name small, .process-pids { color: var(--muted); font-size: 12px; }
+.process-name small.amber { color: var(--amber); }
+.process-groups .process-pids { padding: 0 0 8px 18px; }
+.process-pids li { padding: 3px 0; }
+@media (max-width: 620px) {
+  .processes-page .process-metrics { grid-template-columns: minmax(0, 1fr); }
+  .process-groups { padding: 0 14px 12px; }
+  .process-columns, .process-group, .process-entry > summary, .process-pids li { grid-template-columns: minmax(0, 1fr) 56px 66px; gap: 8px; }
+}

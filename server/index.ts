@@ -48,6 +48,7 @@ import { MigrationInventory } from "./migration-inventory.js";
 import { MigrationRestore, MigrationConflict } from "./migration-restore.js";
 import { scanMigrationMcp, selectMcp, validateMcp, compareMcp } from "./migration-mcp.js";
 import { McpConflict, McpManager } from "./mcp-manager.js";
+import { ProcessMonitor } from "./process-usage.js";
 // The macOS package runs this server with Electron's Node runtime. Keep that
 // setting local to our own Node processes; an external desktop app may use Electron too.
 const bundledElectronNode = process.platform === "darwin" && !!process.versions.electron;
@@ -85,6 +86,8 @@ await receiveDesktopKey();
 const store = new Store(dataDir);
 const projectInstructions = new ProjectInstructions(dataDir);
 const mcpManager = new McpManager(dataDir);
+const processMonitor = new ProcessMonitor(async () => (await mcpManager.scan()).servers.flatMap(
+  ({ client, name, command, args }) => command ? [{ client, name, command, args }] : []));
 const skillInventory = new SkillInventory();
 const skillImporter = new SkillImporter();
 const migrationInventory = new MigrationInventory();
@@ -484,6 +487,10 @@ const server = http.createServer(async (req, res) => {
         return;
       }
 
+      if (p === "/api/processes") {
+        json(res, 200, await processMonitor.report());
+        return;
+      }
       if (p === "/api/overview") {
         json(res, 200, {
           ...store.overview(),

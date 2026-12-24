@@ -9,6 +9,7 @@ export const navigation = [
   { id: "overview", title: "总览", description: "AI Monitor 监控" },
   { id: "live", title: "任务" },
   { id: "usage", title: "用量与额度", description: "Token 趋势 报表 热力图 耗额度排行" },
+  { id: "processes", title: "电脑占用", description: "Codex Claude MCP CPU 内存 残留进程" },
   { id: "accounts", title: "账号与设备" },
   { id: "company", title: "公司空间" },
   { id: "settings", title: "监控设置" },

@@ -8,6 +8,7 @@ import "./skills.css";
 import "./mcp.css";
 import "./waste.css";
 import "./session-search.css";
+import "./processes.css";
 import "./environment-migration.css";
 import "./widget.css";
 import "./update.css";
