@@ -70,8 +70,10 @@ function ResultRow({ item, query, onSelect }: { item: Result["items"][number]; q
 }
 
 /** Find past sessions by what was said in them. */
-export function SessionSearchPage({ initialQuery = "", scopeSelector, onSelect }: {
+export function SessionSearchPage({ initialQuery = "", scopeSelector, onSelect, changes = 0 }: {
   initialQuery?: string; scopeSelector?: React.ReactNode; onSelect: (id: string) => void;
+  /** Goes up when the user edits or deletes a record. Searching on every monitor revision would reread transcripts every few seconds. */
+  changes?: number;
 }) {
   const [text, setText] = useState(initialQuery);
   const [query, setQuery] = useState(initialQuery.trim());
@@ -94,8 +96,12 @@ export function SessionSearchPage({ initialQuery = "", scopeSelector, onSelect }
     setPage(1);
   }, [filter]);
   // An empty query still reports how far the index is.
-  const result = useResource<Result>(`/api/search?${filter}&page=${current}`);
+  const result = useResource<Result>(`/api/search?${filter}&page=${current}`, changes);
   const { data, error, refresh } = result;
+  // Deleting the only result on the last page leaves that page empty.
+  useEffect(() => {
+    if (data && !data.items.length && data.total && data.page > 1) setPage(Math.ceil(data.total / data.pageSize));
+  }, [data]);
   const building = data?.index.state === "building";
   useEffect(() => {
     if (!building) return;

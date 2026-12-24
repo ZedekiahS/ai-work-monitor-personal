@@ -58,3 +58,23 @@ test("typing waits for the input method, then shows excerpts, context and the se
   await tick(400);
   assert.match(content(view.root), /没有找到聊过这些内容的会话/);
 });
+
+test("deleting a record refreshes results and leaves an emptied last page", async (t) => {
+  let total = 21;
+  t.mock.method(globalThis, "fetch", async (path: string) => {
+    const page = Number(new URL(path, "http://localhost").searchParams.get("page"));
+    const items = Array.from({ length: total }, (_, i) => ({ session: { id: `s${i}`, title: `会话${i}号`, updatedAt: "" }, hits: 1, excerpts: [] }));
+    return Response.json({ items: items.slice((page - 1) * 20, page * 20), total, page, pageSize: 20, searchable: true, index: { state: "ready", percent: 100 } });
+  });
+  const page = (changes: number) => <SessionSearchPage initialQuery="缓存" onSelect={() => {}} changes={changes} />;
+  let view!: ReactTestRenderer;
+  await act(async () => { view = create(page(0)); });
+  t.after(() => act(() => view.unmount()));
+  await act(async () => view.root.findAllByType("button").find((b) => content(b).includes("下一页"))!.props.onClick());
+  assert.match(content(view.root), /会话20号/);
+  total = 20;
+  await act(async () => { view.update(page(1)); });
+  assert.doesNotMatch(content(view.root), /会话20号/);
+  assert.match(content(view.root), /会话19号/);
+  assert.match(content(view.root), /共 20 个会话/);
+});

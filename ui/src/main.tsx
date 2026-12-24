@@ -179,6 +179,7 @@ function Monitor({ route, visible, onEnableCompany }: { route: string; visible: 
   // Source settings is part of this task's round trip. Keep its list and page in memory.
   const tasks = taskScope(page) ?? returnToTasks;
   const [revision, setRevision] = useState(0),
+    [recordChanges, setRecordChanges] = useState(0),
     [online, setOnline] = useState(false),
     [selected, setSelected] = useState<string | null>(null),
     [toast, setToast] = useState<{ text: string; error: boolean } | null>(null),
@@ -367,7 +368,7 @@ function Monitor({ route, visible, onEnableCompany }: { route: string; visible: 
             </div>
           )}{" "}
           {page === "search" && (
-            <SessionSearchPage key={search} initialQuery={query.get("q") ?? ""} scopeSelector={scopeSelector} onSelect={openSession} />
+            <SessionSearchPage key={search} initialQuery={query.get("q") ?? ""} scopeSelector={scopeSelector} onSelect={openSession} changes={recordChanges} />
           )}{" "}
           {page === "usage" && (
             <UsagePage revision={revision} accounts={account.data} notify={notify} onOpenSession={openSession} />
@@ -405,7 +406,10 @@ function Monitor({ route, visible, onEnableCompany }: { route: string; visible: 
           onClose={closeSession}
           onSelect={openSession}
           notify={notify}
-          onChanged={refresh}
+          onChanged={() => {
+            refresh();
+            setRecordChanges((v) => v + 1);
+          }}
         />
       )}{" "}
       {toast && (
