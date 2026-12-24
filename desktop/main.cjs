@@ -9,6 +9,7 @@ const {
   safeStorage,
   dialog,
   ipcMain,
+  powerMonitor,
 } = require("electron");
 const { spawn, execFile } = require("node:child_process");
 const path = require("node:path");
@@ -393,6 +394,14 @@ ready
       );
     tray.on("double-click", showDefaultWindow);
     if (process.platform === "darwin") app.on("activate", showDefaultWindow);
+    // Seconds since the last keyboard or mouse input, for rest reminders. Only
+    // this number is read; the collector decides whether to use it.
+    setInterval(() => {
+      try {
+        if (child?.connected)
+          child.send({ type: "activity", idleSeconds: powerMonitor.getSystemIdleTime() }, () => {});
+      } catch {}
+    }, 15000).unref();
     const shown = new Set();
     setInterval(async () => {
       try {

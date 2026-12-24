@@ -49,6 +49,8 @@ async function runStartup(
   let pickDirectory: ((event: { sender: unknown; trusted: boolean }) => Promise<string | null>) | undefined;
   let openLink: ((request: { url: string }) => { action: string }) | undefined;
   const externalLinks: string[] = [];
+  let sendActivity: (() => void) | undefined;
+  const sent: unknown[] = [];
   let pollNotifications: (() => Promise<void>) | undefined;
   let openFromWidget: ((page: string) => Promise<void>) | undefined;
   const errors: { title: string; message: string }[] = [];
@@ -58,8 +60,10 @@ async function runStartup(
     connected: true,
     exitCode: null as number | null,
     signalCode: null as string | null,
-    send: (_message: unknown, callback?: (error: unknown) => void) =>
-      callback?.(null),
+    send: (message: unknown, callback?: (error: unknown) => void) => {
+      sent.push(message);
+      callback?.(null);
+    },
   });
   const app = Object.assign(new EventEmitter(), {
     isPackaged: options.packaged ?? true,
@@ -150,6 +154,7 @@ async function runStartup(
           Menu: { buildFromTemplate: (items: unknown) => items },
           nativeImage: { createFromPath: () => ({ resize: () => ({}) }) },
           Notification: { isSupported: () => false },
+          powerMonitor: { getSystemIdleTime: () => 7 },
           shell: { openExternal(url: string) { externalLinks.push(url); } },
           ipcMain: { handle(channel: string, handler: NonNullable<typeof pickDirectory>) {
             if (channel === "aiwm-pick-directory") pickDirectory = handler;
@@ -238,8 +243,9 @@ async function runStartup(
     console,
     setTimeout: (callback: () => void) => setImmediate(callback),
     clearTimeout: clearImmediate,
-    setInterval: (callback: () => Promise<void>) => {
-      pollNotifications = callback;
+    setInterval: (callback: () => Promise<void>, ms: number) => {
+      if (ms === 15000) sendActivity = callback;
+      else pollNotifications = callback;
       return { unref() {} };
     },
     async fetch(url: string) {
@@ -260,7 +266,8 @@ async function runStartup(
   if (options.activate) app.emit("activate");
   if (options.widgetPage) await openFromWidget?.(options.widgetPage);
   await pollNotifications?.();
-  return { actions, openedPages, openedOrigins, requestOrigins, preferredPort, widgetBase, errors, writes, readyRegistrations,
+  sendActivity?.();
+  return { sent, actions, openedPages, openedOrigins, requestOrigins, preferredPort, widgetBase, errors, writes, readyRegistrations,
     monitorContents, pickDirectory, openLink, externalLinks, collectorCommand, collectorEnv };
 }
 
@@ -283,6 +290,11 @@ test("packaged macOS uses its embedded Node, Finder search paths, and restores t
   assert.equal((await runStartup({ packaged: false })).collectorEnv.AIWM_UPDATE_CHECK, "0");
   const failed = await runStartup({ platform: "darwin", fault: "spawn" });
   assert.match(failed.errors[0].message, /访达/);
+});
+
+test("the desktop app sends the system idle time to the collector", async () => {
+  const { sent } = await runStartup();
+  assert.deepEqual(JSON.parse(JSON.stringify(sent)), [{ type: "activity", idleSeconds: 7 }]);
 });
 
 test("macOS outside Applications offers a move and marks the install transient when declined", async () => {

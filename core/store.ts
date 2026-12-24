@@ -16,6 +16,7 @@ import {
   type FiredAlert,
   type ResetState,
 } from "./quota-alerts.js";
+import { breakReminder, defaultBreakSettings, type BreakSettings, type UseStretch } from "./break-reminder.js";
 import { defaultPrices, estimateCost, isLegacyHaikuRate, pendingReview, periodOf, type ModelPrice, type ReportRow, type ReportUsage } from "./usage-report.js";
 import { catalogLookup, type PriceCatalog, type PriceCatalogStatus } from "./price-catalog.js";
 import { legacyResponseCacheKnown } from "./usage.js";
@@ -440,6 +441,25 @@ export class Store {
     }
     for (const alert of out) this.pushNotification(alert);
     return out;
+  }
+  breakSettings(): BreakSettings {
+    return { ...defaultBreakSettings, ...this.getSetting<Partial<BreakSettings>>("breakReminder", {}) };
+  }
+  private useStretch: UseStretch | null = null;
+  private idleReadAt = 0;
+  /** Takes one system idle reading from the desktop app; true when a reminder was raised. */
+  checkBreak(idleSeconds: number, now = Date.now()) {
+    this.idleReadAt = now;
+    const result = breakReminder(this.useStretch, idleSeconds, this.breakSettings(), now, this.quietNow(new Date(now)));
+    if (result.alert) this.pushNotification(result.alert);
+    this.useStretch = result.stretch;
+    return !!result.alert;
+  }
+  /** `available` is false when no desktop app is sending idle readings. */
+  breakStatus(now = Date.now()) {
+    const available = now - this.idleReadAt < 60_000;
+    const s = available ? this.useStretch : null;
+    return { available, activeMinutes: s ? Math.floor((s.lastInputAt - s.startedAt) / 60_000) : null };
   }
   quotas(): Quota[] {
     const now = Date.now();

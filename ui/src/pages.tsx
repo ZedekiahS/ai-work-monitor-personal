@@ -19,6 +19,7 @@ import { useEffect, useRef, useState } from "react";
 import { PreferenceControls } from "./preference-controls";
 import { AlertSettingsPanel } from "./alert-settings";
 import { UpdateSettingsPanel } from "./update";
+import { BreakSettingsPanel } from "./break-settings";
 import { changedPreferences, guardPreferencePatch, preferencePatch, preferencesOf, previewPreferences } from "./preferences";
 import {
   api,
@@ -1506,7 +1507,7 @@ export function SettingsPage({
           <div>
             <Panel
               title="通知与安静时段"
-              subtitle="任务完成、失败或需要操作时提醒。免打扰时段也适用于额度与预算提醒。"
+              subtitle="任务完成、失败或需要操作时提醒。免打扰时段也适用于额度与预算提醒、休息提醒。"
             >
               <form onSubmit={save} className="settings-form">
                 <label className="check">
@@ -1629,6 +1630,18 @@ export function SettingsPage({
               />
             )}
             <UpdateSettingsPanel notify={notify} />
+            {r.data && (
+              <BreakSettingsPanel
+                settings={r.data}
+                busy={!!busy}
+                setBusy={setBusy}
+                notify={notify}
+                onSaved={() => {
+                  r.refresh();
+                  onChanged();
+                }}
+              />
+            )}
             <PreferenceControls
               busy={!!busy}
               setBusy={setBusy}
