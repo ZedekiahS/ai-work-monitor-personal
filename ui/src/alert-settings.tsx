@@ -6,6 +6,7 @@ type Draft = {
   quota: boolean;
   forecast: boolean;
   reset: "off" | "low" | "used";
+  waste: string;
   threshold: string;
   daily: string;
   monthly: string;
@@ -14,6 +15,7 @@ const draftOf = (s: Settings): Draft => ({
   quota: s.alerts?.quota ?? true,
   forecast: s.alerts?.forecast ?? true,
   reset: s.alerts?.reset ?? "used",
+  waste: s.alerts?.wastePercent === null ? "" : String(s.alerts?.wastePercent ?? 30),
   threshold: String(s.notifications?.quotaThreshold ?? 15),
   daily: s.alerts?.dailyBudgetUsd ? String(s.alerts.dailyBudgetUsd) : "",
   monthly: s.alerts?.monthlyBudgetUsd ? String(s.alerts.monthlyBudgetUsd) : "",
@@ -53,10 +55,16 @@ export function AlertSettingsPanel({
       notify("提醒线需为 1–99 的整数", true);
       return;
     }
+    const waste = budget(draft.waste);
+    if (waste !== null && (!Number.isInteger(waste) || waste < 1 || waste > 99)) {
+      notify("周额度浪费提醒需为 1–99 的整数", true);
+      return;
+    }
     const alerts: AlertSettings = {
       quota: draft.quota,
       forecast: draft.forecast,
       reset: draft.reset,
+      wastePercent: waste,
       dailyBudgetUsd: budget(draft.daily),
       monthlyBudgetUsd: budget(draft.monthly),
     };
@@ -138,6 +146,19 @@ export function AlertSettingsPanel({
             <option value="low">只在低于提醒线后提醒</option>
             <option value="off">不提醒</option>
           </select>
+        </FormField>
+        <FormField
+          label="周额度浪费提醒（剩余 %，留空不提醒）"
+          hint="周额度在 24 小时内重置、剩余不少于此值时提醒一次。目前只支持 Codex，Claude 不提供重置时间。"
+        >
+          <input
+            type="number"
+            min={1}
+            max={99}
+            disabled={busy}
+            value={draft.waste}
+            onChange={(e) => setDraft({ ...draft, waste: e.target.value })}
+          />
         </FormField>
         <div className="two-fields">
           <FormField label="每日预算（美元，留空不提醒）">

@@ -16,12 +16,18 @@ export interface AlertSettings {
    * "low" only after one that fell to the low-quota line, "off" never.
    */
   reset: ResetMode;
+  /**
+   * Alert once when a weekly quota resets within a day and at least this
+   * percentage is still unused; null means off.
+   */
+  wastePercent: number | null;
 }
 export type ResetMode = "off" | "low" | "used";
 export const defaultAlertSettings: AlertSettings = {
   quota: true,
   forecast: true,
   reset: "used",
+  wastePercent: 30,
   dailyBudgetUsd: null,
   monthlyBudgetUsd: null,
 };
@@ -45,10 +51,17 @@ export function validAlertSettings(value: unknown, old = defaultAlertSettings): 
     if (v.reset !== "off" && v.reset !== "low" && v.reset !== "used") throw Error("重置提醒需为 off、low 或 used");
     reset = v.reset;
   }
+  let wastePercent = old.wastePercent === undefined ? defaultAlertSettings.wastePercent : old.wastePercent;
+  if (v.wastePercent !== undefined) {
+    const n = v.wastePercent === null || v.wastePercent === "" ? null : Number(v.wastePercent);
+    if (n !== null && (!Number.isInteger(n) || n < 1 || n > 99)) throw Error("周额度浪费提醒需为 1–99 的整数");
+    wastePercent = n;
+  }
   return {
     quota: flag("quota"),
     forecast: flag("forecast"),
     reset,
+    wastePercent,
     dailyBudgetUsd: budget("dailyBudgetUsd"),
     monthlyBudgetUsd: budget("monthlyBudgetUsd"),
   };
@@ -111,7 +124,7 @@ const confirmed = (id: string | null | undefined) => (id && !id.startsWith("unkn
 // session log) is usually the probed account, so it and that account's alerts
 // silence each other; but when several confirmed accounts share the window, an
 // unconfirmed alert cannot stand in for any one of them.
-const sameAccount = (a: FiredAlert, q: QuotaAlertInput, confirmedAccounts: number) => {
+const sameAccount = (a: { accountId?: string | null }, q: QuotaAlertInput, confirmedAccounts: number) => {
   const x = confirmed(a.accountId),
     y = confirmed(q.accountId);
   if (x && y) return x === y;
@@ -129,7 +142,7 @@ const sameWindow = (
   (a.resetsAt === q.resetsAt ||
     (!!a.resetsAt && !!q.resetsAt && Math.abs(Date.parse(a.resetsAt) - Date.parse(q.resetsAt)) < 10 * minute) ||
     (!a.resetsAt && !q.resetsAt));
-const samePeriod = (a: FiredAlert, q: QuotaAlertInput, provider: string, confirmedAccounts: number) =>
+const samePeriod = (a: Omit<FiredAlert, "level" | "at">, q: QuotaAlertInput, provider: string, confirmedAccounts: number) =>
   sameWindow(a, q, provider) && sameAccount(a, q, confirmedAccounts);
 
 /**
@@ -332,6 +345,74 @@ export function resetAlerts(
     s.resetsAt ? now - Date.parse(s.resetsAt) <= resetNewsFor : now - Date.parse(s.observedAt) < 30 * 1440 * minute,
   );
   return { alerts: settings.reset === "off" ? [] : alerts, state: { seen: kept, fired } };
+}
+
+// Only the weekly window; short ones refill too often to be worth using up.
+const weeklyWindow = 7 * 1440;
+// Early enough to still use some of it; below an hour there is no point left.
+const wasteLead = 24 * hour;
+const wasteMinimum = hour;
+
+/**
+ * Alerts once per period when a weekly quota resets within a day with much of
+ * it unused. Needs a reset time, so sources without one (Claude desktop) are
+ * skipped. Unlike the low alert it accepts an old reading of the current
+ * period: not using the tool is exactly when session logs stop reporting. Pure:
+ * the caller passes and keeps `fired`.
+ */
+export function wasteAlerts(
+  quotas: QuotaAlertInput[],
+  settings: { wastePercent: number | null; threshold: number },
+  fired: FiredReset[],
+  now = Date.now(),
+): { alerts: Alert[]; fired: FiredReset[] } {
+  let kept = fired.filter((f) => !!f.resetsAt && Date.parse(f.resetsAt) > now);
+  const alerts: Alert[] = [];
+  if (settings.wastePercent === null) return { alerts, fired: kept };
+  const readings = quotas.filter((q) => q.remainingPercent !== null && Number.isFinite(q.remainingPercent));
+  for (const q of readings) {
+    if (!q.resetsAt || Number(q.window) !== weeklyWindow) continue;
+    const ahead = Date.parse(q.resetsAt) - now;
+    if (!(ahead >= wasteMinimum && ahead <= wasteLead)) continue;
+    const provider = quotaProvider(q);
+    const account = confirmed(q.accountId);
+    // An unconfirmed reading (e.g. an old session log) gives way to a known
+    // account's reading that is newer or covers the same period.
+    if (
+      !account &&
+      readings.some(
+        (o) =>
+          confirmed(o.accountId) &&
+          quotaProvider(o) === provider &&
+          o.pool === q.pool &&
+          o.window === q.window &&
+          (near(o.resetsAt, q.resetsAt) || Date.parse(o.observedAt) >= Date.parse(q.observedAt)),
+      )
+    )
+      continue;
+    const period = readings.filter((o) => sameWindow(o, q, provider));
+    const accounts = new Set(period.filter((o) => confirmed(o.accountId)).map((o) => o.accountId)).size;
+    // Remaining only falls within a period, so the lowest reading is the latest.
+    const merged = period.filter((o) => o === q || (!confirmed(o.accountId) && accounts <= 1));
+    const last = merged.reduce((a, b) => (b.remainingPercent! < a.remainingPercent! ? b : a), q);
+    const left = Math.min(100, Math.floor(last.remainingPercent!));
+    if (left < settings.wastePercent || left <= settings.threshold) continue;
+    // On course to run out before the reset: nothing goes to waste.
+    if (merged.some((o) => o.forecast?.status === "exhausts")) continue;
+    if (kept.some((f) => samePeriod(f, q, provider, accounts))) continue;
+    kept = [
+      ...kept,
+      { provider, accountId: account, pool: q.pool, window: q.window, resetsAt: q.resetsAt, at: new Date(now).toISOString() },
+    ];
+    const pool = q.pool && q.pool !== "codex" && q.pool !== provider ? `（${q.pool}）` : "";
+    const old = now - Date.parse(last.observedAt) > 30 * minute ? `剩余量为 ${clock(last.observedAt, now)} 的读数。` : "";
+    alerts.push({
+      id: `quota-waste:${provider}:${account ?? "unconfirmed"}:${q.pool}:${q.window}:${q.resetsAt}`,
+      title: `${providerLabel(provider)} 周额度还剩 ${left}% 没用`,
+      body: `${windowLabel(q.window)}${pool}将重置：${clock(q.resetsAt, now)}（约 ${Math.round(ahead / hour)} 小时后）。没用完的不会累积到下一周期。${old}`,
+    });
+  }
+  return { alerts, fired: kept };
 }
 
 /** Budget alerts at 80% and 100% of each configured budget, once per period. */

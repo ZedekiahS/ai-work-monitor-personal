@@ -13,7 +13,9 @@ import { DatabaseSync, backup } from "node:sqlite";
 import { Store } from "../core/store.js";
 import { validPrices } from "../core/usage-report.js";
 import { PriceUpdater } from "../collector/price-updater.js";
+import { UpdateChecker } from "../collector/update-checker.js";
 import { validAlertSettings } from "../core/quota-alerts.js";
+import { validBreakSettings } from "../core/break-reminder.js";
 import { claudeTranscriptEvents, renderSessionHtml } from "../core/session-export.js";
 import { maxRequestInput, wasteRanking } from "../core/waste-ranking.js";
 import { diagnoseTranscript } from "../collector/waste-transcript.js";
@@ -21,6 +23,7 @@ import { receiveDesktopKey } from "../core/credentials.js";
 import { ExportSnapshots } from "../core/pagination.js";
 import { Collector } from "../collector/collector.js";
 import { platformOf } from "../collector/platforms.js";
+import { SessionSearch } from "../collector/session-search.js";
 import { SyncClient } from "../collector/sync.js";
 import {
   configureHooks,
@@ -45,6 +48,7 @@ import { MigrationInventory } from "./migration-inventory.js";
 import { MigrationRestore, MigrationConflict } from "./migration-restore.js";
 import { scanMigrationMcp, selectMcp, validateMcp, compareMcp } from "./migration-mcp.js";
 import { McpConflict, McpManager } from "./mcp-manager.js";
+import { ProcessMonitor } from "./process-usage.js";
 // The macOS package runs this server with Electron's Node runtime. Keep that
 // setting local to our own Node processes; an external desktop app may use Electron too.
 const bundledElectronNode = process.platform === "darwin" && !!process.versions.electron;
@@ -82,6 +86,8 @@ await receiveDesktopKey();
 const store = new Store(dataDir);
 const projectInstructions = new ProjectInstructions(dataDir);
 const mcpManager = new McpManager(dataDir);
+const processMonitor = new ProcessMonitor(async () => (await mcpManager.scan()).servers.flatMap(
+  ({ client, name, command, args }) => command ? [{ client, name, command, args }] : []));
 const skillInventory = new SkillInventory();
 const skillImporter = new SkillImporter();
 const migrationInventory = new MigrationInventory();
@@ -116,7 +122,12 @@ const collector = new Collector(store, () => {
     r.write(
       "data: " + JSON.stringify({ revision, scan: collector.scan }) + "\n\n",
     );
+  if (collector.scan.phase === "idle" && collector.scan.eventsImported) void search.update();
 });
+const search = new SessionSearch(store, () => collector.configs());
+// Transcripts can disappear without the collector importing anything new.
+const searchTimer = setInterval(() => void search.update(), 60_000);
+searchTimer.unref();
 function collectionSources() {
   const configs = collector.configs();
   const active = new Set(configs.map((source) => source.id));
@@ -156,10 +167,22 @@ function checkAlerts() {
     /* An alert check must never stop collection; retry on the next tick. */
   }
 }
+// Idle time read by the desktop app; without it there are no rest reminders.
+function noteActivity(idleSeconds: unknown) {
+  if (maintenance || shuttingDown) return;
+  if (typeof idleSeconds !== "number" || !Number.isFinite(idleSeconds) || idleSeconds < 0) return;
+  try {
+    if (store.checkBreak(idleSeconds)) revision++;
+  } catch {
+    /* Retried on the next reading. */
+  }
+}
 const alertTimer = setInterval(checkAlerts, 60_000);
 alertTimer.unref();
 // Automatic model prices (network). Off with AIWM_PRICES_DISABLED=1 or the report's switch.
 const priceUpdater = new PriceUpdater(store, () => revision++);
+// New version check (network). The installed desktop app turns it on.
+const updateChecker = new UpdateChecker(store, appVersion, process.env.AIWM_UPDATE_CHECK === "1");
 const quotaScheduler = new QuotaScheduler(store, () => {
   revision++;
   checkAlerts();
@@ -182,6 +205,7 @@ async function pauseMonitorWrites() {
   // the maintenance gate earlier, along with background writers, before backup.
   while (activeApi.size > 1 || manualScans.size || sync.running || collector.scan.phase === "scanning")
     await new Promise((resolve) => setTimeout(resolve, 20));
+  await search.pause();
   store.projectDirty();
 }
 function resumeMonitorWrites() {
@@ -189,6 +213,7 @@ function resumeMonitorWrites() {
   revision++;
   if (!shuttingDown) {
     collector.start();
+    search.resume();
     sync.start();
     if (process.env.AIWM_QUOTA_DISABLED !== "1") {
       quotaScheduler.start();
@@ -263,6 +288,8 @@ const settings = () => ({
   ...defaults,
   ...store.getSetting("preferences", {}),
   alerts: store.alertSettings(),
+  breakReminder: store.breakSettings(),
+  breakStatus: store.breakStatus(),
   hubUrl: sync.pairInfo()?.url ?? "",
   hubStatus: sync.status,
   hooks: hookPreview(
@@ -460,6 +487,10 @@ const server = http.createServer(async (req, res) => {
         return;
       }
 
+      if (p === "/api/processes") {
+        json(res, 200, await processMonitor.report());
+        return;
+      }
       if (p === "/api/overview") {
         json(res, 200, {
           ...store.overview(),
@@ -470,6 +501,15 @@ const server = http.createServer(async (req, res) => {
       }
       if (p === "/api/sessions") {
         json(res, 200, store.sessions(url.searchParams));
+        return;
+      }
+      if (p === "/api/search") {
+        json(res, 200, search.search(url.searchParams));
+        return;
+      }
+      if (p === "/api/search/context") {
+        const found = search.context(url.searchParams.get("session") ?? "", url.searchParams.get("ref") ?? "", url.searchParams.get("q") ?? "");
+        json(res, found ? 200 : 404, found ?? { error: "这条消息已不在索引中，请重新搜索" });
         return;
       }
       const exported = p.match(/^\/api\/sessions\/([^/]+)\/export$/);
@@ -569,6 +609,10 @@ const server = http.createServer(async (req, res) => {
       }
       if (p === "/api/accounts") {
         json(res, 200, store.accounts());
+        return;
+      }
+      if (p === "/api/update") {
+        json(res, 200, updateChecker.status());
         return;
       }
       if (p === "/api/settings") {
@@ -874,6 +918,18 @@ const server = http.createServer(async (req, res) => {
         json(res, 200, store.priceCatalogStatus());
         return;
       }
+      if (p === "/api/update/check") {
+        json(res, 200, await updateChecker.check());
+        return;
+      }
+      if (p === "/api/update/auto") {
+        json(res, 200, updateChecker.setEnabled(v.enabled));
+        return;
+      }
+      if (p === "/api/update/skip") {
+        json(res, 200, updateChecker.skip(v.version));
+        return;
+      }
       if (p === "/api/diagnose") {
         runDiagnostics();
         json(res, 202, { ok: true, running: true });
@@ -975,7 +1031,7 @@ const server = http.createServer(async (req, res) => {
           ...store.getSetting<any>("preferences", {}),
         };
         if (v.expected !== undefined) {
-          const groups = ["pollMs", "staleMs", "notifications", "alerts"].filter((key) =>
+          const groups = ["pollMs", "staleMs", "notifications", "alerts", "breakReminder"].filter((key) =>
             Object.hasOwn(v, key),
           );
           if (
@@ -985,7 +1041,7 @@ const server = http.createServer(async (req, res) => {
           )
             throw Error("需要提供所改设置的原值。");
           // Keep this check and the settings write synchronous within the request.
-          const current = { ...old, alerts: store.alertSettings() };
+          const current = { ...old, alerts: store.alertSettings(), breakReminder: store.breakSettings() };
           if (groups.some((key) => !isDeepStrictEqual(current[key], v.expected[key]))) {
             json(res, 409, { error: "设置已在其他窗口更改，请重新核对。" });
             return;
@@ -1051,6 +1107,11 @@ const server = http.createServer(async (req, res) => {
           const alerts = validAlertSettings(v.alerts, store.alertSettings());
           store.setSetting("alerts", alerts);
           store.audit("alerts-settings", JSON.stringify(alerts));
+        }
+        if (v.breakReminder !== undefined) {
+          const breakReminder = validBreakSettings(v.breakReminder, store.breakSettings());
+          store.setSetting("breakReminder", breakReminder);
+          store.audit("break-settings", JSON.stringify(breakReminder));
         }
         store.setSetting("preferences", next);
         json(res, 200, settings());
@@ -1241,6 +1302,7 @@ const server = http.createServer(async (req, res) => {
       if (session) {
         const id = decodeURIComponent(session[1]);
         store.deleteSession(id);
+        search.deleteSession(id);
         await sync.erase(id);
         json(res, 200, { ok: true });
         return;
@@ -1281,6 +1343,7 @@ const server = http.createServer(async (req, res) => {
         // Stop future collection without deleting provenance used by history,
         // account associations or a scan which was already in flight.
         store.audit("stop-collector-source", id);
+        search.sourcesChanged();
         json(res, 200, { ok: true });
         return;
       }
@@ -1341,12 +1404,14 @@ server.once("listening", () => {
   if (process.send) process.send({ type: "listening", port });
   else console.log(`AI Work Monitor: http://127.0.0.1:${port}/?launch=${launchToken}`);
   collector.start();
+  void search.update();
   sync.start();
   if (process.env.AIWM_QUOTA_DISABLED !== "1") {
     quotaScheduler.start();
     claudeQuota.start();
   }
   if (process.env.AIWM_PRICES_DISABLED !== "1") priceUpdater.start();
+  updateChecker.start();
   if (!fs.existsSync(path.join(dataDir, "diagnostics.json"))) runDiagnostics();
 });
 // The desktop already owns the single-instance lock. Keep the standalone
@@ -1366,7 +1431,9 @@ const shutdown = async () => {
   if (shuttingDown) return;
   shuttingDown = true;
   clearInterval(alertTimer);
+  clearInterval(searchTimer);
   priceUpdater.stop();
+  updateChecker.stop();
   // Let a transaction-backed recovery finish; do not close its live connection
   // halfway through preparing a consistent backup or applying the transaction.
   while (historyRecovery.busy) await new Promise((resolve) => setTimeout(resolve, 20));
@@ -1378,6 +1445,7 @@ const shutdown = async () => {
   await refreshQuota.cancel(store);
   while (activeApi.size || manualScans.size || historyRecovery.busy || sync.running || collector.scan.phase === "scanning")
     await new Promise((resolve) => setTimeout(resolve, 20));
+  await search.close();
   for (const r of viewers) r.end();
   server.close(() => {
     store.close();
@@ -1391,5 +1459,6 @@ process.on("SIGTERM", shutdown);
 process.on("SIGINT", shutdown);
 process.on("message", (message) => {
   if ((message as any)?.type === "shutdown") void shutdown();
+  if ((message as any)?.type === "activity") noteActivity((message as any).idleSeconds);
 });
 process.on("disconnect", () => void shutdown());

@@ -9,19 +9,22 @@ import {
 } from "./api";
 import { Button, Empty, ErrorBox, Icon } from "./components";
 import { SessionBrowser, SessionDetail } from "./sessions";
+import { SessionSearchPage } from "./session-search";
 import { AccountsPage, OverviewPage, SettingsPage, UsagePage } from "./pages";
 import { EmployeeConnector } from "./sync";
 import { EnvironmentPage } from "./environment";
 import { ProjectInstructionsPage } from "./project-instructions";
 import { SkillsPage } from "./skills";
 import { McpPage } from "./mcp";
+import { ProcessesPage } from "./processes";
 import { SessionReferencesPage } from "./session-references";
 import { EnvironmentMigrationPage } from "./environment-migration";
 import { UsageWidget } from "./widget";
+import { UpdateBanner } from "./update";
 import { MyTools, WorkspaceNav, navigation, tools } from "./workspace";
 
 const isMonitor = (id: string) =>
-  id === "history" || navigation.some((item) => item.id === id);
+  id === "history" || id === "search" || navigation.some((item) => item.id === id);
 function readRoute(previousMonitor = "", visitedInstructions = false) {
   const hash = location.hash.slice(1);
   const id = hash.split("?")[0];
@@ -124,6 +127,7 @@ function Platform() {
           localStorage.setItem("aiwm-rail", collapsed ? "full" : "compact");
         }}
       />
+      <UpdateBanner />
       {route.tool === "home" && (
         <div className="platform-content">
           <MyTools monitor={route.monitor} />
@@ -175,6 +179,7 @@ function Monitor({ route, visible, onEnableCompany }: { route: string; visible: 
   // Source settings is part of this task's round trip. Keep its list and page in memory.
   const tasks = taskScope(page) ?? returnToTasks;
   const [revision, setRevision] = useState(0),
+    [recordChanges, setRecordChanges] = useState(0),
     [online, setOnline] = useState(false),
     [selected, setSelected] = useState<string | null>(null),
     [toast, setToast] = useState<{ text: string; error: boolean } | null>(null),
@@ -236,9 +241,16 @@ function Monitor({ route, visible, onEnableCompany }: { route: string; visible: 
     };
   }, [refresh, visible]);
   const current = navigation.find(
-    (n) => n.id === (page === "history" ? "live" : page),
+    (n) => n.id === (page === "history" || page === "search" ? "live" : page),
   )!;
   const props = { revision, notify, onChanged: refresh };
+  const scopeSelector = (
+    <div className="segmented" role="group" aria-label="任务范围">
+      {[["live", "当前"], ["history", "历史"], ["search", "搜索对话"]].map(([id, label]) => (
+        <button key={id} aria-pressed={(tasks ?? page) === id} onClick={() => navigate(id)}>{label}</button>
+      ))}
+    </div>
+  );
   return (
     <div className="monitor-workspace" hidden={!visible}>
       <div className="platform-content">
@@ -341,12 +353,8 @@ function Monitor({ route, visible, onEnableCompany }: { route: string; visible: 
               <SessionBrowser
                 {...props}
                 live={tasks === "live"}
-                scopeSelector={
-                  <div className="segmented" role="group" aria-label="任务范围">
-                    <button aria-pressed={tasks === "live"} onClick={() => navigate("live")}>当前</button>
-                    <button aria-pressed={tasks === "history"} onClick={() => navigate("history")}>历史</button>
-                  </div>
-                }
+                scopeSelector={scopeSelector}
+                onSearchText={(q) => navigate(`search?${new URLSearchParams({ q })}`)}
                 visible={visible && page === tasks}
                 onCheckSource={(id) =>
                   navigate(
@@ -359,9 +367,13 @@ function Monitor({ route, visible, onEnableCompany }: { route: string; visible: 
               />
             </div>
           )}{" "}
+          {page === "search" && (
+            <SessionSearchPage key={search} initialQuery={query.get("q") ?? ""} scopeSelector={scopeSelector} onSelect={openSession} changes={recordChanges} />
+          )}{" "}
           {page === "usage" && (
             <UsagePage revision={revision} accounts={account.data} notify={notify} onOpenSession={openSession} />
           )}{" "}
+          {visible && page === "processes" && <ProcessesPage />}{" "}
           {page === "accounts" &&
             account.data &&
             source.data &&
@@ -394,7 +406,10 @@ function Monitor({ route, visible, onEnableCompany }: { route: string; visible: 
           onClose={closeSession}
           onSelect={openSession}
           notify={notify}
-          onChanged={refresh}
+          onChanged={() => {
+            refresh();
+            setRecordChanges((v) => v + 1);
+          }}
         />
       )}{" "}
       {toast && (

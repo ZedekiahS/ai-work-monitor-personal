@@ -1,0 +1,13 @@
+.update-banner {
+  align-items: center;
+  background: #182923;
+  border-bottom: 1px solid #345044;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 20px;
+  justify-content: space-between;
+  padding: 10px var(--gutter);
+}
+.update-banner > span { color: #a7c7b6; flex: 1 1 320px; font-size: 13px; }
+.update-banner strong { color: var(--text); margin-right: 10px; }
+.update-banner .actions { align-items: center; flex-wrap: wrap; }

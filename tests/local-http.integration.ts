@@ -457,7 +457,19 @@ test(
       );
       const saved = await request("/api/backup", "POST", {});
       assert.equal(saved.status, 200);
+      let found = await request("/api/search?q=private%20prompt");
+      for (let i = 0; i < 50 && found.data.index.state !== "ready"; i++) {
+        await delay(100);
+        found = await request("/api/search?q=private%20prompt");
+      }
+      assert.deepEqual(found.data.items.map((i: any) => i.session.id), ["http-fixture"]);
+      const [excerpt] = found.data.items[0].excerpts;
+      const around = await request(`/api/search/context?session=http-fixture&q=script&ref=${encodeURIComponent(excerpt.ref)}`);
+      assert.equal(around.data.messages.length, 1);
+      assert.equal((await request("/api/search/context?session=http-fixture&ref=none")).status, 404);
+      assert.equal((await fetch(base + "/api/search?q=private")).status, 401);
       await request("/api/sessions/http-fixture", "DELETE");
+      assert.equal((await request("/api/search?q=private")).data.total, 0);
       assert.equal((await request("/api/sessions/http-fixture")).status, 404);
       const restored = await request("/api/restore", "POST", {
         file: saved.data.file,
@@ -465,6 +477,7 @@ test(
       assert.equal(restored.status, 200, JSON.stringify(restored));
       await delay(300);
       assert.equal((await request("/api/sessions/http-fixture")).status, 404);
+      assert.equal((await request("/api/search?q=private")).data.total, 0);
       assert.equal(
         (await request("/api/restore", "POST", { file: "../../source/file" }))
           .status,

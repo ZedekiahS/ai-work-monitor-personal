@@ -238,11 +238,19 @@ export type AlertSettings = {
   quota: boolean;
   forecast: boolean;
   reset?: "off" | "low" | "used";
+  wastePercent?: number | null;
   dailyBudgetUsd: number | null;
   monthlyBudgetUsd: number | null;
 };
+export type BreakSettings = {
+  enabled: boolean;
+  workMinutes: number;
+  restMinutes: number;
+};
 export type Settings = {
   alerts?: AlertSettings;
+  breakReminder?: BreakSettings;
+  breakStatus?: { available: boolean; activeMinutes: number | null };
   backups: string[];
   pollMs: number;
   staleMs: number;
