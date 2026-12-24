@@ -15,6 +15,7 @@ import { EnvironmentPage } from "./environment";
 import { ProjectInstructionsPage } from "./project-instructions";
 import { SkillsPage } from "./skills";
 import { McpPage } from "./mcp";
+import { ProcessesPage } from "./processes";
 import { SessionReferencesPage } from "./session-references";
 import { EnvironmentMigrationPage } from "./environment-migration";
 import { UsageWidget } from "./widget";
@@ -362,6 +363,7 @@ function Monitor({ route, visible, onEnableCompany }: { route: string; visible: 
           {page === "usage" && (
             <UsagePage revision={revision} accounts={account.data} notify={notify} onOpenSession={openSession} />
           )}{" "}
+          {visible && page === "processes" && <ProcessesPage />}{" "}
           {page === "accounts" &&
             account.data &&
             source.data &&

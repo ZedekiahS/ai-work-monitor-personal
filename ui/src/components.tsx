@@ -92,6 +92,12 @@ const paths: Record<string, ReactNode> = {
       <path d="M4 20V10m6 10V4m6 16v-7m6 7V7" />
     </>
   ),
+  processes: (
+    <>
+      <rect x="6" y="6" width="12" height="12" rx="2" />
+      <path d="M10 10h4v4h-4zM9 6V3m6 3V3M9 21v-3m6 3v-3M6 9H3m3 6H3m18-6h-3m3 6h-3" />
+    </>
+  ),
   accounts: (
     <>
       <rect x="3" y="4" width="18" height="13" rx="2" />

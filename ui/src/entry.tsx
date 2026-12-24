@@ -7,6 +7,7 @@ import "./project-instructions.css";
 import "./skills.css";
 import "./mcp.css";
 import "./waste.css";
+import "./processes.css";
 import "./environment-migration.css";
 import "./widget.css";
 

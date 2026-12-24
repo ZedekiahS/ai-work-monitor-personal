@@ -46,8 +46,8 @@ const digest = (v: string | Buffer) => createHash("sha256").update(v).digest("he
 const idOf = (client: McpClient, scope: McpScope, name: string) => JSON.stringify([client, scope, name]);
 const utf8 = new TextDecoder("utf-8", { fatal: true });
 const bom = Buffer.from([0xef, 0xbb, 0xbf]);
-const secretName = /(key|token|secret|passw|pwd|auth|bearer|cookie|credential|session|private)/i;
-const secretValue = /^(sk-|sk_|ghp_|gho_|ghu_|github_pat_|glpat-|xox[abprs]-|AIza|ya29\.|eyJ)|^[A-Za-z0-9+_\-]{32,}={0,2}$/;
+export const secretName = /(key|token|secret|passw|pwd|auth|bearer|cookie|credential|session|private)/i;
+export const secretValue = /^(sk-|sk_|ghp_|gho_|ghu_|github_pat_|glpat-|xox[abprs]-|AIza|ya29\.|eyJ)|^[A-Za-z0-9+_\-]{32,}={0,2}$/;
 const names = { codex: "Codex", "claude-code": "Claude Code", "claude-desktop": "Claude 桌面版" } as const;
 
 function sorted(value: unknown): unknown {
