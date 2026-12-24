@@ -429,3 +429,12 @@ test("store sends the waste alert once and holds it during quiet hours", (t) => 
   assert.deepEqual(store.checkAlerts(at).map((a) => a.title), ["Codex 周额度还剩 70% 没用"]);
   assert.equal(store.checkAlerts(at + 60_000).length, 0);
 });
+
+test("waste alert heeds the forecast of any reading merged into the account", () => {
+  const exhausts = { forecast: { status: "exhausts" } as any };
+  const log = (remaining: number, extra = {}) => weekly(remaining, { accountId: "unknown:log", ...extra });
+  assert.equal(waste([weekly(60), log(45, exhausts)]).length, 0);
+  assert.equal(waste([weekly(60, exhausts), log(45)]).length, 0);
+  // Another known account's forecast is its own.
+  assert.equal(waste([weekly(60), weekly(45, { accountId: "codex:b", ...exhausts })]).length, 1);
+});

@@ -393,13 +393,12 @@ export function wasteAlerts(
     const period = readings.filter((o) => sameWindow(o, q, provider));
     const accounts = new Set(period.filter((o) => confirmed(o.accountId)).map((o) => o.accountId)).size;
     // Remaining only falls within a period, so the lowest reading is the latest.
-    const last = period
-      .filter((o) => o === q || (!confirmed(o.accountId) && accounts <= 1))
-      .reduce((a, b) => (b.remainingPercent! < a.remainingPercent! ? b : a), q);
+    const merged = period.filter((o) => o === q || (!confirmed(o.accountId) && accounts <= 1));
+    const last = merged.reduce((a, b) => (b.remainingPercent! < a.remainingPercent! ? b : a), q);
     const left = Math.min(100, Math.floor(last.remainingPercent!));
     if (left < settings.wastePercent || left <= settings.threshold) continue;
     // On course to run out before the reset: nothing goes to waste.
-    if (q.forecast?.status === "exhausts") continue;
+    if (merged.some((o) => o.forecast?.status === "exhausts")) continue;
     if (kept.some((f) => samePeriod(f, q, provider, accounts))) continue;
     kept = [
       ...kept,
