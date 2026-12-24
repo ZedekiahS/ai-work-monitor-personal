@@ -6,7 +6,7 @@
 // Claude Code's own transcript, and a message whose original is gone is not shown.
 import fs from "node:fs";
 import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { hash, type Session } from "../core/model.js";
 import type { Store } from "../core/store.js";
@@ -162,9 +162,19 @@ export class SessionSearch {
       throw e;
     }
   }
+  /**
+   * Every write goes through here. Writing to the FTS5 table can leave an internal
+   * row id above 2^53 as the connection's last insert id, and Node 26 throws when it
+   * has to return such an id as a number.
+   */
+  private write(sql: string, ...values: SQLInputValue[]) {
+    const statement = this.db.prepare(sql);
+    statement.setReadBigInts(true);
+    return statement.run(...values);
+  }
   private remove(where: string, ...values: string[]) {
-    this.db.prepare(`DELETE FROM words WHERE rowid IN (SELECT id FROM messages WHERE ${where})`).run(...values);
-    return Number(this.db.prepare(`DELETE FROM messages WHERE ${where}`).run(...values).changes);
+    this.write(`DELETE FROM words WHERE rowid IN (SELECT id FROM messages WHERE ${where})`, ...values);
+    return Number(this.write(`DELETE FROM messages WHERE ${where}`, ...values).changes);
   }
   /**
    * Deleted entries of a contentless index only disappear once their segments
@@ -175,10 +185,10 @@ export class SessionSearch {
     if (!purge) return false;
     const changes = () => (this.db.prepare("SELECT total_changes() n").get() as any).n as number;
     const before = changes();
-    this.db.prepare("INSERT INTO words(words,rank) VALUES('merge',?)").run(purge === 1 ? -200 : 200);
+    this.write("INSERT INTO words(words,rank) VALUES('merge',?)", purge === 1 ? -200 : 200);
     // FTS5 reports a merge with nothing left to do as fewer than two changes.
     const more = changes() - before >= 2;
-    this.db.prepare("UPDATE progress SET purge=?").run(more ? 2 : 0);
+    this.write("UPDATE progress SET purge=?", more ? 2 : 0);
     if (!more) this.db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
     return more;
   }
@@ -190,10 +200,9 @@ export class SessionSearch {
     // Codex logs a message both as an event and as a response item, moments apart.
     if (digest && this.db.prepare(`SELECT 1 FROM messages WHERE session_id=? AND digest=? AND abs(julianday(at)-julianday(?))<5.0/86400 LIMIT 1`)
       .get(sessionId, digest, said.at)) return;
-    const added = this.db.prepare("INSERT OR IGNORE INTO messages(session_id,role,at,ref,file,pos,len,digest) VALUES(?,?,?,?,?,?,?,?)")
-      .run(sessionId, said.role, said.at, said.ref, place?.file ?? null, place?.pos ?? null, place?.len ?? null, digest);
+    const added = this.write("INSERT OR IGNORE INTO messages(session_id,role,at,ref,file,pos,len,digest) VALUES(?,?,?,?,?,?,?,?)", sessionId, said.role, said.at, said.ref, place?.file ?? null, place?.pos ?? null, place?.len ?? null, digest);
     if (added.changes)
-      this.db.prepare("INSERT INTO words(rowid,text) VALUES(?,?)").run(added.lastInsertRowid, indexText(said.text));
+      this.write("INSERT INTO words(rowid,text) VALUES(?,?)", added.lastInsertRowid, indexText(said.text));
   }
 
   /** One short slice of work; true while there is more. */
@@ -257,7 +266,7 @@ export class SessionSearch {
         }
         row = rows.at(-1).rowid;
         id = rows.at(-1).id;
-        this.db.prepare("UPDATE progress SET event_row=?,event_id=?").run(row, id);
+        this.write("UPDATE progress SET event_row=?,event_id=?", row, id);
       });
     }
     return { more: row < total, done: row, total };
@@ -287,7 +296,7 @@ export class SessionSearch {
   /** Read the next part of one transcript, only as far as the collector has. False if it cannot be read now. */
   private claudeStep(cursor: Cursor, done?: FileRow): boolean {
     const save = (offset: number, digest: string, restarted: number) =>
-      this.db.prepare("INSERT OR REPLACE INTO files VALUES(?,?,?,?,?)").run(cursor.path, offset, cursor.signature, digest, restarted);
+      this.write("INSERT OR REPLACE INTO files VALUES(?,?,?,?,?)", cursor.path, offset, cursor.signature, digest, restarted);
     if (!done || done.signature !== cursor.signature || done.offset > cursor.offset) {
       this.transaction(() => { this.remove("file=?", cursor.path); save(0, "", 0); });
       return true;
@@ -345,7 +354,7 @@ export class SessionSearch {
       if (known.has(file) && fs.existsSync(file)) continue;
       this.transaction(() => {
         removed += this.remove("file=?", file);
-        this.db.prepare("DELETE FROM files WHERE path=?").run(file);
+        this.write("DELETE FROM files WHERE path=?", file);
       });
     }
     if (removed) this.purge();
@@ -370,7 +379,7 @@ export class SessionSearch {
       // SQLite reuses the highest row numbers once their rows are gone.
       const last = this.store.db.prepare(`SELECT rowid,id FROM events WHERE rowid<=? ORDER BY rowid DESC LIMIT 1`)
         .get((this.db.prepare("SELECT event_row FROM progress").get() as any).event_row) as { rowid: number; id: string } | undefined;
-      this.db.prepare("UPDATE progress SET event_row=?,event_id=?").run(last?.rowid ?? 0, last?.id ?? null);
+      this.write("UPDATE progress SET event_row=?,event_id=?", last?.rowid ?? 0, last?.id ?? null);
       return n;
     });
     if (removed) this.purge();
@@ -411,8 +420,7 @@ export class SessionSearch {
     // Which keywords each message contains, one bit per keyword.
     this.db.exec("DELETE FROM found");
     terms.forEach((term, i) =>
-      this.db.prepare("INSERT INTO found SELECT rowid,? FROM words WHERE words MATCH ? ON CONFLICT(id) DO UPDATE SET terms=terms|excluded.terms")
-        .run(1 << i, ftsTerm(term)));
+      this.write("INSERT INTO found SELECT rowid,? FROM words WHERE words MATCH ? ON CONFLICT(id) DO UPDATE SET terms=terms|excluded.terms", 1 << i, ftsTerm(term)));
     const every = (1 << terms.length) - 1;
     const ranked = (this.db.prepare(`
       SELECT session_id id,count(*) hits,max(terms=${every}) complete,max(at) last,max(file) file
