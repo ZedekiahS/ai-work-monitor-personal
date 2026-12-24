@@ -176,3 +176,22 @@ test("highlighting follows the index's word boundaries and centres long messages
   assert.deepEqual(words(parts), ["关键词"]);
   assert.ok(plain(parts).startsWith("…前") && plain(parts).endsWith("后…") && plain(parts).length < 210);
 });
+
+test("removing a source with many messages cleans the index and indexing goes on", async (t) => {
+  const f = fixture(t);
+  f.addCodex("cx", said("user", "共同话题"));
+  await f.index();
+  // Deleting enough entries makes FTS5 write row ids beyond 2^53, which Node 26 refuses to return as numbers.
+  for (let i = 0; i < 5; i++) {
+    f.addClaude("cc", ...Array.from({ length: 200 }, (_, n) => claudeRow("cc", "user", `共同话题 ${i}-${n}`)));
+    await f.index();
+  }
+  f.store.setSetting("sourceConfigs", [f.codex]);
+  f.state.search.sourcesChanged();
+  await f.state.search.update();
+  assert.deepEqual(f.find("共同话题").index, { state: "ready", percent: 100 });
+  assert.equal((f.state.search as any).db.prepare("SELECT count(*) n FROM messages WHERE file IS NOT NULL").get().n, 0);
+  f.addCodex("later", said("user", "之后的共同话题"));
+  await f.index();
+  assert.deepEqual(f.ids("共同话题").sort(), ["cx", "later"]);
+});
