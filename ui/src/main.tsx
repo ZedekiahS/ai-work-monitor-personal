@@ -20,6 +20,8 @@ import { ProcessesPage } from "./processes";
 import { SessionReferencesPage } from "./session-references";
 import { EnvironmentMigrationPage } from "./environment-migration";
 import { UsageWidget } from "./widget";
+import { PetWindow } from "./pet";
+import { PetPage } from "./pet-page";
 import { UpdateBanner } from "./update";
 import { MyTools, WorkspaceNav, navigation, tools } from "./workspace";
 
@@ -160,6 +162,11 @@ function Platform() {
           <main id="main" tabIndex={-1}><EnvironmentMigrationPage /></main>
         </div>
       )}
+      {route.tool === "pet" && (
+        <div className="platform-content">
+          <main id="main" tabIndex={-1}><PetPage /></main>
+        </div>
+      )}
       {route.tool === "references" && (
         <div className="platform-content">
           <main id="main" tabIndex={-1}><SessionReferencesPage /></main>
@@ -240,6 +247,13 @@ function Monitor({ route, visible, onEnableCompany }: { route: string; visible: 
       if (debounce) clearTimeout(debounce);
     };
   }, [refresh, visible]);
+  const requested = visible && page === "live" ? query.get("session") : null;
+  useEffect(() => {
+    if (!requested) return;
+    openSession(requested);
+    // Used up, so that asking for the same task again opens it again.
+    location.replace("#live");
+  }, [requested]);
   const current = navigation.find(
     (n) => n.id === (page === "history" || page === "search" ? "live" : page),
   )!;
@@ -457,10 +471,13 @@ class ErrorBoundary extends React.Component<
   }
 }
 export function App() {
+  const query = new URLSearchParams(location.search), view = query.get("view");
   return (
     <ErrorBoundary>
-      {new URLSearchParams(location.search).get("view") === "widget" ? (
+      {view === "widget" ? (
         <UsageWidget />
+      ) : view === "pet" ? (
+        <PetWindow id={query.get("pet") === "claude" ? "claude" : "codex"} />
       ) : (
         <Platform />
       )}

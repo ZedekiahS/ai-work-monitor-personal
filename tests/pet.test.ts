@@ -1,0 +1,248 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { execFileSync } from "node:child_process";
+import { EventEmitter } from "node:events";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { petStatus, toolMood, type PetQuota, type PetSession } from "../core/pet.js";
+import { Store } from "../core/store.js";
+import type { Event } from "../core/model.js";
+import { ClaudeWaits } from "../server/claude-waits.js";
+import { PetSkins } from "../server/pet-skins.js";
+const { createPet, petBounds, validatePetPreferences } = createRequire(import.meta.url)("../desktop/pet.cjs");
+
+const now = Date.parse("2026-12-24T10:00:00Z");
+const ago = (seconds: number) => new Date(now - seconds * 1000).toISOString();
+const session = (id: string, state: string, seconds: number, extra: Partial<PetSession> = {}): PetSession => ({
+  id, title: id, provider: "codex", state, stateAt: ago(seconds), child: false,
+  lastEventAt: ago(seconds), lastModelAt: null, tool: null, ...extra,
+});
+const status = (sessions: PetSession[], extra: Partial<Parameters<typeof petStatus>[1]> = {}, id: "codex" | "claude" = "codex") =>
+  petStatus(id, { sessions, quotas: [], lowThreshold: 15, ...extra }, now);
+const temp = (t: { after(fn: () => void): void }) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aiwm-pet-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+};
+
+test("each pet follows its own AI, and waiting outranks failure, completion and work", () => {
+  const sessions = [
+    session("work", "running", 5),
+    session("done", "completed", 10),
+    session("wait", "waiting_approval", 300),
+    session("other", "running", 5, { provider: "claude-code" }),
+  ];
+  const codex = status(sessions);
+  assert.equal(codex.mood, "waiting_approval");
+  assert.equal(codex.sessionId, "wait");
+  assert.deepEqual(codex.tasks.map((x) => [x.id, x.mood]), [["wait", "waiting_approval"], ["work", "thinking"]]);
+  assert.deepEqual(status(sessions, {}, "claude").tasks.map((x) => x.id), ["other"]);
+  assert.equal(status(sessions.slice(0, 2)).mood, "done");
+  assert.equal(status([sessions[0], session("done", "completed", 60)]).mood, "thinking");
+  // A failure gives way to other work after a moment, but stays when nothing else happens.
+  assert.equal(status([sessions[0], session("bad", "failed", 120)]).mood, "thinking");
+  assert.equal(status([session("bad", "failed", 120)]).mood, "failed");
+  assert.equal(status([session("sub", "completed", 5, { child: true })]).mood, "idle");
+});
+
+test("an answered request stops waving once the model goes on", () => {
+  const waiting = { lastEventAt: ago(1), lastModelAt: ago(60) };
+  assert.equal(status([session("a", "waiting_approval", 60, waiting)]).mood, "waiting_approval");
+  assert.equal(status([session("a", "waiting_approval", 60, { ...waiting, lastModelAt: ago(20) })]).mood, "thinking");
+});
+
+test("tools choose the work, long commands are not mistaken for silence, and questions count as waiting", () => {
+  assert.deepEqual(["apply_patch", "Edit", "Bash", "write_stdin", "exec_command", "Read", "mcp__x__search", "Agent"].map(toolMood),
+    ["coding", "coding", "command", "command", "command", "reading", "reading", "thinking"]);
+  const tool = (name: string, seconds: number, open: boolean) =>
+    status([session("a", "running", seconds, { tool: { name, at: ago(seconds), open } })]).mood;
+  assert.equal(tool("Bash", 20 * 60, true), "command");
+  assert.equal(tool("Bash", 20 * 60, false), "sleep");
+  assert.equal(tool("Bash", 60, false), "thinking");
+  assert.equal(tool("AskUserQuestion", 3600, true), "waiting_user");
+});
+
+test("Claude's own report of waiting ends with the tool's result", () => {
+  const claude = (extra: Partial<PetSession>) =>
+    status([session("a", "running", 100, { provider: "claude-code", reportedWaitAt: ago(60), ...extra })], {}, "claude").mood;
+  assert.equal(claude({ tool: { name: "Bash", at: ago(66), open: true } }), "waiting_approval");
+  assert.equal(claude({ tool: { name: "Bash", at: ago(66), open: false }, lastEventAt: ago(3) }), "thinking");
+  assert.equal(claude({ tool: { name: "Read", at: ago(5), open: true }, lastEventAt: ago(5) }), "reading");
+});
+
+test("quota, reset and rest reminders show only when nothing more urgent does", () => {
+  const quota = (remainingPercent: number, extra: Partial<PetQuota> = {}): PetQuota => ({
+    provider: "codex", group: "a", window: "300", remainingPercent, resetsAt: null, observedAt: ago(5), fresh: true, ...extra,
+  });
+  const quotas = [quota(60), quota(8, { window: "10080" }), quota(1, { group: "old", observedAt: ago(90) }), quota(0, { fresh: false })];
+  const idle = [session("a", "completed", 100)];
+  const low = status(idle, { quotas });
+  assert.equal(low.mood, "tired");
+  assert.deepEqual([low.quota?.remaining, low.quota?.low], [8, true]);
+  assert.equal(status([session("b", "running", 5)], { quotas }).mood, "thinking");
+  assert.equal(status(idle, { quotas, resetAt: ago(30) }).mood, "reset");
+  assert.equal(status([session("b", "running", 5)], { breakAt: ago(30) }).mood, "break");
+  assert.equal(status(idle, { breakAt: ago(600) }).mood, "idle");
+  assert.equal(status([]).mood, "sleep");
+});
+
+test("the store hands the pets recent sessions with their open tool", (t) => {
+  const dir = temp(t), store = new Store(dir);
+  const at = Date.now();
+  const event = (n: number, kind: string, data: Event["data"]): Event => {
+    const time = new Date(at - 5000 + n).toISOString();
+    return {
+      id: "e" + n, upstreamId: null, provider: "codex", deviceId: "d", environmentId: "e", sourceId: "s", sessionId: "task",
+      turnId: "turn", agentId: "task", accountId: null, projectId: "p", kind, occurredAt: time, observedAt: time, receivedAt: time,
+      sequence: n, schemaVersion: 2, evidence: "confirmed", data,
+    };
+  };
+  store.insert(event(1, "session_meta", { title: "修复登录" }));
+  store.insert(event(2, "turn_started", {}));
+  store.insert(event(3, "tool_started", { name: "apply_patch", callId: "c" }));
+  store.projectDirty();
+  assert.equal(store.pets(at)[0].mood, "coding");
+  assert.equal(store.pets(at)[0].title, "修复登录");
+  store.insert(event(4, "tool_finished", { callId: "c" }));
+  store.projectDirty();
+  assert.equal(store.pets(at + 60_000)[0].mood, "thinking");
+  assert.equal(store.pets(at)[1].mood, "sleep");
+  store.db.close();
+});
+
+test("the Claude switch adds one hook, keeps everything else, and removes only its own", (t) => {
+  const dir = temp(t), home = path.join(dir, "home"), data = path.join(dir, "data");
+  const file = path.join(home, ".claude", "settings.json");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const before = { model: "opus", hooks: { Notification: [{ hooks: [{ type: "command", command: "beep" }] }], Stop: [{ hooks: [] }] } };
+  fs.writeFileSync(file, JSON.stringify(before));
+  const waits = new ClaudeWaits(data, home, {});
+  assert.equal(waits.status().enabled, false);
+  assert.equal(waits.configure(true).enabled, true);
+  waits.configure(true);
+  const saved = JSON.parse(fs.readFileSync(file, "utf8"));
+  assert.equal(saved.hooks.Notification.length, 2);
+  assert.deepEqual(saved.hooks.Notification[0], before.hooks.Notification[0]);
+  const [hook] = saved.hooks.Notification[1].hooks;
+  const report = (input: unknown) => execFileSync(hook.command, hook.args, { input: JSON.stringify(input), encoding: "utf8" });
+  assert.equal(report({ session_id: "abc-1", message: "PRIVATE" }), "");
+  report({ session_id: "../escape" });
+  assert.deepEqual([...waits.read().keys()], ["claude-code:abc-1"]);
+  assert.doesNotMatch(fs.readFileSync(path.join(data, "claude-waits", "abc-1"), "utf8"), /PRIVATE/);
+  assert.equal(waits.read(Date.now() + 25 * 3_600_000).size, 0);
+  waits.configure(false);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), before);
+  assert.ok(fs.readdirSync(path.join(data, "hook-backups")).length >= 2);
+  fs.writeFileSync(file, "{ // comment\n}");
+  assert.throws(() => waits.configure(true), /未做修改/);
+  assert.equal(fs.readFileSync(file, "utf8"), "{ // comment\n}");
+});
+
+test("skins are read in the Codex format and cannot point outside their folder", (t) => {
+  const home = temp(t);
+  const pet = (root: string, id: string, manifest: unknown, files = ["spritesheet.webp"]) => {
+    const dir = path.join(home, root, "pets", id);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "pet.json"), JSON.stringify(manifest));
+    for (const name of files) fs.writeFileSync(path.join(dir, name), name);
+  };
+  const actions = { spritesheetPath: "a.png", actions: [{ name: "tired", frames: 6 }] };
+  pet(".codex", "gpt", { displayName: "GPT 娘", aiWorkMonitor: actions }, ["spritesheet.webp", "a.png"]);
+  pet(".codex", "typo", { aiWorkMonitor: { ...actions, actions: [{ name: "tierd", frames: 6 }] } }, ["spritesheet.webp", "a.png"]);
+  pet(".codex", "escape", { spritesheetPath: "../gpt/spritesheet.webp" });
+  pet(".codex", "script", { spritesheetPath: "x.svg" }, ["x.svg"]);
+  pet(".petdex", "gpt", {});
+  pet(".petdex", "boba", {});
+  const skins = new PetSkins(home, {});
+  const found = skins.list().skins;
+  assert.deepEqual(found.map((s) => s.id), ["codex:gpt", "codex:typo", "petdex:boba"]);
+  assert.deepEqual(found[0].actions, [{ name: "tired", frames: 6, ms: 150 }]);
+  assert.match(found[1].problem!, /tierd/);
+  assert.equal(path.basename(skins.sheet("codex:gpt")!.file), "spritesheet.webp");
+  assert.equal(path.basename(skins.sheet("codex:gpt", true)!.file), "a.png");
+  for (const id of ["codex:..", "codex:../pets/gpt", "other:gpt", "codex:escape", ""]) assert.equal(skins.sheet(id), null);
+});
+
+const area = { x: 0, y: 0, width: 1280, height: 760 };
+const screen = {
+  getPrimaryDisplay: () => ({ workArea: area }),
+  getDisplayNearestPoint: () => ({ workArea: area }),
+};
+test("pets start on the taskbar, keep their feet in place when resized, and stay on screen", () => {
+  const base = validatePetPreferences({});
+  const codex = petBounds("codex", base, screen), claude = petBounds("claude", base, screen);
+  assert.equal(codex.y + codex.height, 760);
+  assert.equal(codex.x + codex.width, claude.x);
+  const placed = { ...base, codexX: 600, codexFeet: 500 };
+  for (const scale of [0.6, 1, 2]) {
+    const b = petBounds("codex", { ...placed, scale }, screen);
+    assert.ok(Math.abs(b.x + b.width / 2 - 600) <= 1);
+    assert.equal(b.y + b.height, 500);
+  }
+  const far = petBounds("codex", { ...base, codexX: 9000, codexFeet: -900 }, screen);
+  assert.ok(far.x + far.width <= 1280 && far.y >= 0);
+  assert.deepEqual([validatePetPreferences({ codex: false, claude: false }).codex, validatePetPreferences({ scale: 9 }).scale], [true, 1]);
+});
+
+test("each pet has its own window; dragging moves one, and only our pages may command them", async (t) => {
+  const dir = temp(t), windows: any[] = [], opened: string[] = [];
+  let command: any, menu: any[] = [], cursor = { x: 0, y: 0 };
+  class Window extends EventEmitter {
+    webContents: any = { setWindowOpenHandler() {}, on() {}, send() {} };
+    visible = false;
+    bounds: any;
+    constructor(options: any) { super(); this.bounds = options; windows.push(this); }
+    isDestroyed() { return false; }
+    getBounds() { return this.bounds; }
+    setBounds(b: any) { this.bounds = b; }
+    setOpacity() {}
+    setAlwaysOnTop() {}
+    async loadURL(url: string) { this.webContents.mainFrame = { url: url.replace(/&launch.*/, "") }; }
+    showInactive() { this.visible = true; }
+    hide() { this.visible = false; }
+    destroy() {}
+  }
+  const pet = createPet({
+    electron: {
+      BrowserWindow: Window, screen: { ...screen, getCursorScreenPoint: () => cursor },
+      Menu: { buildFromTemplate: (items: any[]) => ({ popup: () => (menu = items) }) },
+      ipcMain: { handle: (_: string, handler: any) => (command = handler) },
+    },
+    base: "http://127.0.0.1:4318", launchToken: "test-only", userData: dir, monitor: () => null,
+    showMonitor: async (page: string) => opened.push(page), isQuitting: () => false,
+    reportError: (code: string) => assert.fail(code),
+  });
+  await Promise.all([pet.show(), pet.show()]);
+  assert.equal(windows.length, 2);
+  const [codex, claude] = windows;
+  const from = (w: any) => ({ sender: w.webContents, senderFrame: w.webContents.mainFrame });
+  const start = { ...codex.bounds }, still = { ...claude.bounds };
+  await command(from(codex), "dragStart");
+  cursor = { x: -200, y: -100 };
+  await command(from(claude), "dragMove");
+  await command(from(codex), "dragMove");
+  await command(from(codex), "dragEnd");
+  assert.deepEqual([codex.bounds.x, codex.bounds.y], [start.x - 200, start.y - 100]);
+  assert.equal(claude.bounds.x, still.x);
+  const saved = JSON.parse(fs.readFileSync(path.join(dir, "desktop-pet.json"), "utf8"));
+  assert.equal(saved.codexFeet, 660);
+  assert.equal(saved.claudeX, undefined);
+  await command(from(codex), "tasks", [{ id: "a b", label: "R&D" }, { id: "c", label: "x".repeat(99) }]);
+  assert.equal(menu[0].label, "R&&D");
+  assert.equal(menu[1].label.length, 60);
+  menu[0].click();
+  await new Promise(setImmediate);
+  assert.deepEqual(opened, ["live?session=a%20b"]);
+  await command(from(codex), "claude", false);
+  assert.deepEqual([codex.visible, claude.visible], [true, false]);
+  await assert.rejects(command(from(codex), "codex", false), /至少保留一只/);
+  await assert.rejects(command(from(codex), "scale", 5));
+  await assert.rejects(command({ sender: {}, senderFrame: {} }, "hide"));
+  await assert.rejects(command({ ...from(codex), senderFrame: { url: "http://127.0.0.1:4318/" } }, "hide"));
+  codex.webContents.mainFrame.url = "https://other.example/";
+  await assert.rejects(command(from(codex), "hide"));
+  await pet.hide();
+  assert.equal(codex.visible, false);
+});

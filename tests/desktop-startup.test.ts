@@ -29,6 +29,7 @@ async function runStartup(
     minimized?: boolean;
     widgetDefault?: boolean;
     widgetSecond?: boolean;
+    petVisible?: boolean;
     widgetPage?: string;
     activate?: boolean;
     outsideApplications?: boolean;
@@ -145,6 +146,9 @@ async function runStartup(
           return { state: () => ({ visible: false }), show: async () => { actions.push("widget:show"); }, close() {},
             trusted: (event: { trusted: boolean }) => event.trusted };
         },
+      };
+      if (name === "./pet.cjs") return {
+        createPet: () => ({ state: () => ({ visible: options.petVisible ?? false }), show: async () => { actions.push("pet:show"); } }),
       };
       if (name === "electron")
         return {
@@ -474,3 +478,8 @@ for (const [fault, code] of [
     );
   });
 }
+
+test("pets left on the desktop come back with the app, and stay away otherwise", async () => {
+  assert.ok((await runStartup({ petVisible: true })).actions.includes("pet:show"));
+  assert.ok(!(await runStartup()).actions.includes("pet:show"));
+});

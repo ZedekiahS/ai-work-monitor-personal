@@ -1,0 +1,161 @@
+import { useEffect, useState } from "react";
+import type { PetId, PetMood, PetStatus } from "../../core/pet";
+import { date, mutate, useResource } from "./api";
+import { Button, ErrorBox, Panel } from "./components";
+import { desktopBridge, type PetPreferences } from "./desktop";
+import { quotaWindow } from "./observation";
+import { defaultPets, moodNames, petNames, PetCharacter, petTools, quietPet, quotaText, type PetSkins } from "./pet";
+import type { PetPose } from "./pet-art";
+
+const ids = ["codex", "claude"] as const;
+type Waits = { enabled: boolean; outdated: boolean; file: string; lastAt: string | null; error: string | null };
+const previews: [PetPose, string][] = [
+  ["idle", "待机"], ["thinking", "思考"], ["coding", "写代码"], ["command", "跑命令"], ["reading", "查资料"],
+  ["waiting_approval", "等你批准"], ["waiting_user", "等你回答"], ["done", "完成"], ["failed", "失败"],
+  ["tired", "额度不足"], ["reset", "额度恢复"], ["break", "休息提醒"],
+  ["petted", "摸头"], ["stretch", "伸懒腰"], ["play", "喝茶"], ["sleep", "睡觉"],
+];
+const errorText = (error: unknown) => (error instanceof Error ? error.message : "操作失败，请重试。")
+  // Electron puts the channel name in front of what the desktop side said.
+  .replace(/^Error invoking remote method '[^']+': (Error: )?/, "");
+
+function doing(status: PetStatus) {
+  const { tasks, mood, title } = status;
+  if (tasks.length > 1) return `${moodNames[mood]} · 共 ${tasks.length} 个任务`;
+  return title ? `${moodNames[mood]} · ${title}` : moodNames[mood];
+}
+
+function Character({ id, status, preferences, skins, preview, disabled, onChange }: {
+  id: PetId; status: PetStatus; preferences: PetPreferences; skins: PetSkins | null; preview: PetPose | null;
+  disabled: boolean; onChange: (action: string, value: string | boolean) => void;
+}) {
+  const [broken, setBroken] = useState<{ skin: string; sheet: string } | null>(null);
+  const chosen = preferences[`${id}Skin`], skin = skins?.skins.find((s) => s.id === chosen);
+  const problem = chosen && skins && !skin ? "找不到之前选的形象，正在用内置形象。"
+    : skin && broken?.skin === chosen && broken.sheet === "standard" ? "这张图不是 8 列、9 或 11 行的宠物图，正在用内置形象。"
+    : skin?.problem ? `${skin.problem}，扩展动作暂用标准动作代替。`
+    : skin && broken?.skin === chosen ? `扩展动作图的尺寸不对，应为 1536×${208 * skin.actions.length}，暂用标准动作代替。` : "";
+  return <section className="panel pet-card" aria-label={petNames[id]}>
+    <div className="pet-card-stage"><PetCharacter id={id} pose={preview ?? (status.mood as PetMood)} skin={skin}
+      onBroken={(sheet) => setBroken({ skin: chosen, sheet })} /></div>
+    <div className="pet-card-body">
+      <h2>{petNames[id]}</h2>
+      <p className="muted">跟随 {petTools[id]} · {doing(status)}</p>
+      <p className="muted">{status.quota
+        ? `${quotaWindow(status.quota.window)}剩余 ${quotaText(status.quota.remaining)}`
+        : id === "claude" ? "没有最新额度，打开一次 Claude 桌面版的托盘用量面板后更新" : "没有最新额度"}</p>
+      <label className="check"><input type="checkbox" checked={preferences[id]} disabled={disabled}
+        onChange={(e) => onChange(id, e.target.checked)} />在桌面显示</label>
+      <label className="pet-skin">形象
+        <select value={skin ? chosen : ""} disabled={disabled} onChange={(e) => onChange(`${id}Skin`, e.target.value)}>
+          <option value="">内置占位形象</option>
+          {skins?.skins.map((s) => <option key={s.id} value={s.id}>{s.name}{s.source === "petdex" ? "（Petdex）" : ""}</option>)}
+        </select>
+      </label>
+      {problem && <p className="amber" role="status">{problem}</p>}
+    </div>
+  </section>;
+}
+
+function ClaudeWaits() {
+  const { data, error, refresh } = useResource<Waits>("/api/pet/claude-waits");
+  const [busy, setBusy] = useState(false), [failed, setFailed] = useState("");
+  async function set(enabled: boolean) {
+    setBusy(true);
+    setFailed("");
+    try { await mutate("/api/pet/claude-waits", { enabled }); }
+    catch (e) { setFailed(errorText(e)); }
+    finally { setBusy(false); refresh(); }
+  }
+  return <Panel title="Claude 等你批准时提醒"
+    subtitle="Claude 的日志里不会写它在等你批准，需要在 Claude Code 的设置里加一条通知钩子才能知道。">
+    <div className="pet-settings">
+      {(failed || error || data?.error) && <ErrorBox message={failed || error || data!.error!} />}
+      {data && <>
+        <label className="check"><input type="checkbox" checked={data.enabled} disabled={busy || !!data.error}
+          onChange={(e) => set(e.target.checked)} />启用 Claude 批准提醒</label>
+        {data.outdated && <p className="amber" role="status">程序位置变了，提醒暂时收不到。
+          <Button disabled={busy} onClick={() => set(true)}>更新钩子</Button></p>}
+        <p className="muted">打开时会先备份再修改 <code>{data.file}</code>，关闭时只移除这一条。它只记下哪个会话在等你和时间，不能替你批准，也不读取对话内容。</p>
+        <p className="muted">新开的 Claude Code 会话生效，等待约 6 秒后提醒。批准之后，要等那一步执行完桌宠才会切换动作。
+          {data.enabled && (data.lastAt ? ` 最近一次收到：${date(data.lastAt, true)}。` : " 还没有收到过。")}</p>
+      </>}
+      <p className="muted">Codex 等你批准的提醒，在 <a className="pet-link" href="#settings">监控设置</a> 的「增强实时状态」中开启。</p>
+    </div>
+  </Panel>;
+}
+
+export function PetPage() {
+  const bridge = desktopBridge();
+  const desktop = !!bridge?.pet;
+  const [revision, setRevision] = useState(0);
+  const [preferences, setPreferences] = useState(defaultPets);
+  const [ready, setReady] = useState(false);
+  const [error, setError] = useState("");
+  const [preview, setPreview] = useState<PetPose | null>(null);
+  const pets = useResource<{ pets: PetStatus[] }>("/api/pet", revision);
+  const skins = useResource<PetSkins>("/api/pet/skins");
+  useEffect(() => {
+    const timer = setInterval(() => { if (!document.hidden) setRevision((v) => v + 1); }, 5000);
+    if (!bridge?.pet) return () => clearInterval(timer);
+    bridge.pet("state").then((state) => { setPreferences(state); setReady(true); }).catch((e) => setError(errorText(e)));
+    const unsubscribe = bridge.onPetState?.(setPreferences);
+    return () => { clearInterval(timer); unsubscribe?.(); };
+  }, [bridge]);
+  async function send(action: string, value?: string | boolean | number) {
+    setError("");
+    try { setPreferences(await bridge!.pet!(action, value)); }
+    catch (e) { setError(errorText(e)); }
+  }
+  const disabled = !desktop || !ready;
+  const slider = (key: "scale" | "opacity", label: string, min: number, max: number) => <label className="pet-slider">
+    <span>{label}</span>
+    <input type="range" min={min} max={max} step={5} disabled={disabled} value={Math.round(preferences[key] * 100)}
+      onChange={(e) => send(key, Number(e.target.value) / 100)} />
+    <output>{Math.round(preferences[key] * 100)}%</output>
+  </label>;
+  return <div className="pet-page">
+    <header className="page-heading"><div><h1>桌宠</h1>
+      <p>每个 AI 一只，在桌面上演出它正在做什么。点一下打开对应任务，右键有更多选项。</p></div>
+      <div className="actions">
+        <Button variant={preferences.visible ? "" : "primary"} disabled={disabled}
+          onClick={() => send(preferences.visible ? "hide" : "show")}>{preferences.visible ? "收起桌宠" : "放到桌面"}</Button>
+      </div>
+    </header>
+    {!desktop && <p className="notice">现在是在浏览器里打开的，只能预览。请从 AI Work Monitor 桌面程序打开这一页，再把桌宠放到桌面。</p>}
+    {error && <ErrorBox message={error} />}
+    {pets.error && <ErrorBox message={pets.error} onRetry={pets.refresh} />}
+    <div className="pet-cards">
+      {ids.map((id) => <Character key={id} id={id} preview={preview} preferences={preferences} skins={skins.data} disabled={disabled}
+        status={pets.data?.pets.find((p) => p.id === id) ?? quietPet(id)} onChange={send} />)}
+    </div>
+    <Panel title="动作预览" subtitle="点一个动作，在上面看效果。再点一次回到实时状态。">
+      <div className="pet-previews" role="group" aria-label="动作预览">
+        {previews.map(([pose, label]) => <button key={pose} aria-pressed={preview === pose}
+          onClick={() => setPreview(preview === pose ? null : pose)}>{label}</button>)}
+      </div>
+    </Panel>
+    <Panel title="外观与行为">
+      <div className="pet-settings">
+        {slider("scale", "大小", 60, 200)}
+        {slider("opacity", "不透明度", 30, 100)}
+        <label className="check"><input type="checkbox" checked={preferences.pinned} disabled={disabled}
+          onChange={(e) => send("pinned", e.target.checked)} />始终置顶</label>
+        <label className="check"><input type="checkbox" checked={preferences.lively} disabled={disabled}
+          onChange={(e) => send("lively", e.target.checked)} />没有任务时偶尔做点小动作</label>
+        <p className="muted">额度快用完的提醒线和休息提醒，沿用 <a className="pet-link" href="#settings">监控设置</a> 里的选项。</p>
+      </div>
+    </Panel>
+    <ClaudeWaits />
+    <Panel title="换形象" action={<Button icon="refresh" disabled={skins.loading} onClick={skins.refresh}>重新读取</Button>}>
+      <div className="pet-settings">
+        {skins.error && <ErrorBox message={skins.error} />}
+        <p className="muted">支持 Codex 宠物格式。把宠物文件夹放进 <code>{skins.data?.folder ?? "~/.codex/pets"}</code>，点「重新读取」，再在上面选择。
+          {skins.data && ` 目前找到 ${skins.data.skins.length} 个。`}</p>
+        <p className="muted">图片只在本机读取，不会复制或上传，版权归各自作者。自己画的话，看 <a className="pet-link" target="_blank" rel="noreferrer"
+          href="https://github.com/ZedekiahS/ai-work-monitor-personal/blob/main/docs/PET_SKINS.md">图片格式说明</a>。</p>
+        <p className="muted">内置形象是本项目自己画的占位图，参考社区流传的 GPT 娘和 Claude 娘，原设 ZipZipPipe。这是非官方同人，与 OpenAI、Anthropic 无关。</p>
+      </div>
+    </Panel>
+  </div>;
+}

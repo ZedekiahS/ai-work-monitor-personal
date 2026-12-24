@@ -11,6 +11,7 @@ import "./session-search.css";
 import "./processes.css";
 import "./environment-migration.css";
 import "./widget.css";
+import "./pet.css";
 import "./update.css";
 
 createRoot(document.getElementById("root")!).render(

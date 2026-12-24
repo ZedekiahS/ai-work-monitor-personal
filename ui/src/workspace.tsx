@@ -52,6 +52,12 @@ export const tools = [
     icon: "archive",
     description: "迁移项目指令、Skills 和 MCP 清单",
   },
+  {
+    id: "pet",
+    title: "桌宠",
+    icon: "pet",
+    description: "让 GPT 娘和 Claude 娘在桌面演出 AI 的状态",
+  },
 ] as const;
 
 const home = { id: "home", title: "我的工具", icon: "tools" };

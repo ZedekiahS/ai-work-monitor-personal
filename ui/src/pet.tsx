@@ -1,0 +1,184 @@
+import { useEffect, useRef, useState } from "react";
+import type { PetId, PetMood, PetStatus, PetTask } from "../../core/pet";
+import type { PetSkin } from "../../server/pet-skins";
+import { useResource } from "./api";
+import { desktopBridge, type PetCommandValue, type PetPreferences } from "./desktop";
+import { quotaWindow } from "./observation";
+import { PetFigure, type PetPose } from "./pet-art";
+import { PetSprite } from "./pet-sprite";
+
+export const petNames: Record<PetId, string> = { codex: "GPT 娘", claude: "Claude 娘" };
+export const petTools: Record<PetId, string> = { codex: "Codex", claude: "Claude" };
+/** What the pet says above its head; quiet moods say nothing. */
+export const moodNames: Record<PetMood, string> = {
+  waiting_approval: "等你批准",
+  waiting_user: "等你回答",
+  failed: "任务失败了",
+  done: "做完啦",
+  break: "起来活动一下",
+  coding: "写代码中",
+  command: "跑命令中",
+  reading: "查资料中",
+  thinking: "思考中",
+  reset: "额度恢复了",
+  tired: "额度快用完了",
+  idle: "待机",
+  sleep: "睡着了",
+};
+const quiet = new Set<PetMood>(["idle", "sleep"]);
+export const defaultPets: PetPreferences = {
+  visible: false, pinned: true, lively: true, scale: 1, opacity: 1,
+  codex: true, claude: true, codexSkin: "", claudeSkin: "",
+};
+export type PetSkins = { skins: PetSkin[]; folder: string };
+
+export const quotaText = (value: number) => (value > 0 && value < 1 ? "<1" : String(Math.floor(value))) + "%";
+export const quietPet = (id: PetId): PetStatus => ({ id, mood: "idle", sessionId: null, title: null, tasks: [], quota: null });
+
+/** What a click offers: the task the pet is talking about first, then the others. */
+export function petTasks(status: PetStatus): PetTask[] {
+  const { sessionId, tasks } = status;
+  if (!sessionId) return tasks;
+  const current = tasks.find((task) => task.id === sessionId) ?? { id: sessionId, title: status.title ?? "", mood: status.mood };
+  return [current, ...tasks.filter((task) => task !== current)];
+}
+const menuItems = (tasks: PetTask[]) => tasks.slice(0, 20).map((task) => ({ id: task.id, label: `${moodNames[task.mood]} · ${task.title}` }));
+
+/** The user's own skin when it can be shown, otherwise the built-in drawing. */
+export function PetCharacter({ id, pose, skin, facing, onBroken }: {
+  id: PetId; pose: PetPose; skin?: PetSkin; facing?: "left" | "right"; onBroken?: (sheet: "standard" | "extra") => void;
+}) {
+  const [broken, setBroken] = useState("");
+  return skin && broken !== skin.id
+    ? <PetSprite key={skin.id} skin={skin} pose={pose} facing={facing} onBroken={(sheet) => {
+      if (sheet === "standard") setBroken(skin.id);
+      onBroken?.(sheet);
+    }} />
+    : <PetFigure id={id} pose={pose} />;
+}
+
+export function Pet({ status, skin, pose, facing, onOpen, onTasks, onPet }: {
+  status: PetStatus; skin?: PetSkin; pose: PetPose; facing?: "left" | "right";
+  onOpen: (sessionId: string) => void; onTasks: (tasks: PetTask[]) => void; onPet: () => void;
+}) {
+  const { quota } = status, tasks = petTasks(status);
+  const hint = tasks.length > 1 ? "点击选择要打开的任务" : tasks.length ? "点击打开任务" : "";
+  return <button className="pet"
+    aria-label={[petNames[status.id], moodNames[status.mood], status.title, hint].filter(Boolean).join("，")}
+    title={[status.title, hint].filter(Boolean).join("\n") || undefined}
+    onClick={() => (tasks.length > 1 ? onTasks(tasks) : tasks.length ? onOpen(tasks[0].id) : onPet())}>
+    <span className={`pet-bubble mood-${status.mood}`} hidden={quiet.has(status.mood)}>{moodNames[status.mood]}</span>
+    <span className="pet-stage"><PetCharacter id={status.id} pose={pose} skin={skin} facing={facing} /></span>
+    {status.tasks.length > 1 && <span className="pet-count" title={`${status.tasks.length} 个任务`}>{status.tasks.length}</span>}
+    {quota && <span className={`pet-quota ${quota.low ? "low" : ""}`}
+      title={`${petTools[status.id]} ${quotaWindow(quota.window)}剩余 ${quotaText(quota.remaining)}`}>
+      <i style={{ width: quota.remaining + "%" }} /><b>{quotaText(quota.remaining)}</b>
+    </span>}
+  </button>;
+}
+
+const pastimes: PetPose[] = ["stretch", "play", "reading"];
+/** Now and then an idle pet does something for itself. */
+function usePastime(enabled: boolean) {
+  const [pose, setPose] = useState<PetPose | null>(null);
+  useEffect(() => {
+    if (!enabled) {
+      setPose(null);
+      return;
+    }
+    const timer = pose
+      ? setTimeout(() => setPose(null), 4000)
+      : setTimeout(() => setPose(pastimes[Math.floor(Math.random() * pastimes.length)]), 20_000 + Math.random() * 40_000);
+    return () => clearTimeout(timer);
+  }, [enabled, pose]);
+  return enabled ? pose : null;
+}
+
+/** One pet's transparent desktop window. */
+export function PetWindow({ id }: { id: PetId }) {
+  const [preferences, setPreferences] = useState(defaultPets);
+  const [revision, setRevision] = useState(0);
+  const [petted, setPetted] = useState(0);
+  const [dragging, setDragging] = useState<"left" | "right" | null>(null);
+  const press = useRef<{ x: number; y: number; moved: boolean } | null>(null);
+  const suppressClick = useRef(false);
+  const pets = useResource<{ pets: PetStatus[] }>("/api/pet", revision);
+  const chosen = preferences[`${id}Skin`];
+  const skins = useResource<PetSkins>(chosen ? "/api/pet/skins" : null);
+  const status = (!pets.error && pets.data?.pets.find((p) => p.id === id)) || quietPet(id);
+  const pastime = usePastime(preferences.lively && status.mood === "idle");
+  const send = (action: string, value?: PetCommandValue) => void desktopBridge()?.pet?.(action, value).catch(() => {});
+
+  useEffect(() => {
+    document.body.classList.add("pet-mode");
+    document.documentElement.classList.add("pet-mode");
+    document.title = petNames[id];
+    const bridge = desktopBridge();
+    bridge?.pet?.("state").then(setPreferences).catch(() => {});
+    const unsubscribe = bridge?.onPetState?.(setPreferences);
+    let events: EventSource | null = null, soon: ReturnType<typeof setTimeout> | null = null;
+    const refresh = () => setRevision((v) => v + 1);
+    const timer = setInterval(() => { if (!document.hidden) refresh(); }, 3000);
+    const visibility = () => {
+      events?.close();
+      events = null;
+      if (document.hidden) return;
+      refresh();
+      events = new EventSource("/api/events", { withCredentials: true });
+      events.onmessage = () => { soon ??= setTimeout(() => { soon = null; refresh(); }, 400); };
+    };
+    document.addEventListener("visibilitychange", visibility);
+    visibility();
+    return () => {
+      events?.close();
+      clearInterval(timer);
+      if (soon) clearTimeout(soon);
+      unsubscribe?.();
+      document.removeEventListener("visibilitychange", visibility);
+      document.body.classList.remove("pet-mode");
+      document.documentElement.classList.remove("pet-mode");
+    };
+  }, [id]);
+  useEffect(() => {
+    if (!petted) return;
+    const timer = setTimeout(() => setPetted(0), 1800);
+    return () => clearTimeout(timer);
+  }, [petted]);
+
+  const release = () => {
+    if (press.current?.moved) {
+      send("dragEnd");
+      setDragging(null);
+      suppressClick.current = true;
+      // The click that follows a drag arrives in this same turn, or not at all.
+      setTimeout(() => (suppressClick.current = false));
+    }
+    press.current = null;
+  };
+  const pose: PetPose = dragging ? "dragged" : petted ? "petted" : pastime ?? status.mood;
+  return <main className="pet-window" style={{ zoom: preferences.scale }}
+    onContextMenu={(e) => { e.preventDefault(); send("menu", menuItems(petTasks(status))); }}
+    onClickCapture={(e) => { if (suppressClick.current) { e.stopPropagation(); e.preventDefault(); } }}
+    onPointerDown={(e) => {
+      if (e.button === 0) press.current = { x: e.screenX, y: e.screenY, moved: false };
+    }}
+    onPointerMove={(e) => {
+      const start = press.current;
+      if (!start) return;
+      if (!start.moved) {
+        if (Math.hypot(e.screenX - start.x, e.screenY - start.y) < 5) return;
+        start.moved = true;
+        setDragging(e.screenX < start.x ? "left" : "right");
+        e.currentTarget.setPointerCapture?.(e.pointerId);
+        send("dragStart");
+      } else if (Math.abs(e.screenX - start.x) > 2) setDragging(e.screenX < start.x ? "left" : "right");
+      start.x = e.screenX;
+      send("dragMove");
+    }}
+    onPointerUp={release} onPointerCancel={release}>
+    <Pet status={status} skin={skins.data?.skins.find((s) => s.id === chosen)} pose={pose} facing={dragging ?? undefined}
+      onOpen={(sessionId) => send("open", sessionId)}
+      onTasks={(tasks) => send("tasks", menuItems(tasks))}
+      onPet={() => setPetted((n) => n + 1)} />
+  </main>;
+}
