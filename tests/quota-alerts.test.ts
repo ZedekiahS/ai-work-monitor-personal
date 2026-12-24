@@ -9,6 +9,7 @@ import {
   quotaAlerts,
   resetAlerts,
   validAlertSettings,
+  wasteAlerts,
   type FiredAlert,
   type QuotaAlertInput,
 } from "../core/quota-alerts.js";
@@ -151,7 +152,10 @@ test("budget alerts at 80% and 100% once per day and month", () => {
 
 test("alert settings validate and keep unspecified fields", () => {
   const old = validAlertSettings({});
-  assert.deepEqual(old, { quota: true, forecast: true, reset: "used", dailyBudgetUsd: null, monthlyBudgetUsd: null });
+  assert.deepEqual(old, { quota: true, forecast: true, reset: "used", wastePercent: 30, dailyBudgetUsd: null, monthlyBudgetUsd: null });
+  assert.equal(validAlertSettings({ wastePercent: null }).wastePercent, null);
+  assert.equal(validAlertSettings({}, { ...old, wastePercent: null }).wastePercent, null);
+  assert.throws(() => validAlertSettings({ wastePercent: 100 }));
   assert.equal(validAlertSettings({ reset: "low" }).reset, "low");
   assert.equal(validAlertSettings({}, { quota: true, forecast: true, dailyBudgetUsd: null, monthlyBudgetUsd: null } as any).reset, "used");
   assert.throws(() => validAlertSettings({ reset: "sometimes" }));
@@ -348,4 +352,80 @@ test("an unconfirmed reset does not silence several known accounts", () => {
   r = resetAlerts([], used, r.state, resetAt + 1000);
   r = resetAlerts([quota(20, { resetsAt: iso(resetAt) })], used, r.state, resetAt + 60_000);
   assert.equal(r.alerts.length, 0);
+});
+
+const weekly = (remaining: number, extra: Partial<QuotaAlertInput> = {}) =>
+  quota(remaining, { window: "10080", resetsAt: iso(now + 23 * 3600_000), ...extra });
+const wasteRules = { wastePercent: 30, threshold: 15 };
+const waste = (qs: QuotaAlertInput[], rules = wasteRules) => wasteAlerts(qs, rules, [], now).alerts;
+
+test("unused weekly quota alerts once in the last day before its reset", () => {
+  const q = weekly(62);
+  let r = wasteAlerts([q], wasteRules, [], now - 2 * 3600_000);
+  assert.equal(r.alerts.length, 0);
+  r = wasteAlerts([q], wasteRules, r.fired, now);
+  assert.equal(r.alerts.length, 1);
+  assert.equal(r.alerts[0].title, "Codex 周额度还剩 62% 没用");
+  assert.match(r.alerts[0].body, /7 天窗口将重置：.*（约 23 小时后）/);
+  assert.doesNotMatch(r.alerts[0].body, /读数/);
+  // The same reset reported a few seconds apart is still the same period.
+  r = wasteAlerts([weekly(60, { resetsAt: iso(now + 23 * 3600_000 + 5000) })], wasteRules, r.fired, now + 60_000);
+  assert.equal(r.alerts.length, 0);
+  const later = now + 7 * 86400_000;
+  r = wasteAlerts([weekly(50, { resetsAt: iso(later + 23 * 3600_000), observedAt: iso(later) })], wasteRules, r.fired, later);
+  assert.equal(r.alerts.length, 1);
+});
+
+test("waste alert skips quotas that are short, low, undated, ending or on course to run out", () => {
+  assert.equal(waste([weekly(30)]).length, 1);
+  assert.equal(waste([weekly(29.9)]).length, 0);
+  assert.equal(waste([weekly(40)], { wastePercent: 30, threshold: 50 }).length, 0);
+  assert.equal(waste([quota(90)]).length, 0);
+  assert.equal(waste([weekly(90, { resetsAt: null, provider: "claude-code", pool: "claude-code" })]).length, 0);
+  assert.equal(waste([weekly(90, { resetsAt: iso(now + 20 * 60_000) })]).length, 0);
+  assert.equal(waste([weekly(90, { resetsAt: iso(now - 1000) })]).length, 0);
+  assert.equal(waste([weekly(90, { forecast: { status: "exhausts" } as any })]).length, 0);
+  assert.equal(wasteAlerts([weekly(90)], { wastePercent: null, threshold: 15 }, [], now).alerts.length, 0);
+});
+
+test("waste alert uses an old reading, says so, and prefers the known account", () => {
+  const log = (remaining: number, extra = {}) =>
+    weekly(remaining, { accountId: "unknown:log", observedAt: iso(now - 20 * 3600_000), ...extra });
+  assert.match(waste([log(80)])[0].body, /剩余量为 .* 的读数/);
+  // One alert for the account, and a lower log reading of the period counts.
+  assert.deepEqual(waste([log(80), weekly(50)]).map((a) => a.title), ["Codex 周额度还剩 50% 没用"]);
+  assert.equal(waste([log(20), weekly(50)]).length, 0);
+  // The known account has since moved on to another period.
+  assert.equal(waste([log(80), weekly(99, { resetsAt: iso(now + 6 * 86400_000) })]).length, 0);
+  // Two known accounts are separate, whatever an unconfirmed log says.
+  assert.equal(waste([log(20), weekly(50), weekly(70, { accountId: "codex:b" })]).length, 2);
+});
+
+test("store sends the waste alert once and holds it during quiet hours", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "aiwm-waste-"));
+  const store = new Store(dir);
+  t.after(() => {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const at = Date.now(),
+    hour = new Date(at).getHours();
+  store.addQuota({
+    id: "q-waste",
+    accountId: "codex:a",
+    pool: "codex",
+    window: "10080",
+    remainingPercent: 70,
+    resetsAt: iso(at + 20 * 3600_000),
+    observedAt: iso(at - 1000),
+    freshness: "fresh",
+    sourceId: "probe",
+  });
+  store.setSetting("preferences", { notifications: { quietStart: hour, quietEnd: (hour + 1) % 24 } });
+  assert.equal(store.checkAlerts(at).length, 0);
+  store.setSetting("preferences", { notifications: { quietStart: 0, quietEnd: 0 } });
+  // Settings saved before this option existed get the default.
+  store.setSetting("alerts", { quota: false, forecast: false, reset: "off", dailyBudgetUsd: null, monthlyBudgetUsd: null });
+  assert.deepEqual(store.checkAlerts(at).map((a) => a.title), ["Codex 周额度还剩 70% 没用"]);
+  assert.equal(store.checkAlerts(at + 60_000).length, 0);
 });
