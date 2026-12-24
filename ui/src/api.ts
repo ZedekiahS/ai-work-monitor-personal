@@ -238,6 +238,7 @@ export type AlertSettings = {
   quota: boolean;
   forecast: boolean;
   reset?: "off" | "low" | "used";
+  wastePercent?: number | null;
   dailyBudgetUsd: number | null;
   monthlyBudgetUsd: number | null;
 };

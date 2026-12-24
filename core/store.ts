@@ -11,9 +11,11 @@ import {
   emptyResetState,
   quotaAlerts,
   resetAlerts,
+  wasteAlerts,
   type Alert,
   type AlertSettings,
   type FiredAlert,
+  type FiredReset,
   type ResetState,
 } from "./quota-alerts.js";
 import { breakReminder, defaultBreakSettings, type BreakSettings, type UseStretch } from "./break-reminder.js";
@@ -416,6 +418,9 @@ export class Store {
     const reset = resetAlerts(quotas, { reset: settings.reset, threshold }, this.getSetting<ResetState>("quotaResetState", emptyResetState), now);
     this.setSetting("quotaResetState", reset.state);
     out.push(...reset.alerts);
+    const waste = wasteAlerts(quotas, { wastePercent: settings.wastePercent, threshold }, this.getSetting<FiredReset[]>("quotaWasteFired", []), now);
+    this.setSetting("quotaWasteFired", waste.fired);
+    out.push(...waste.alerts);
     if (settings.dailyBudgetUsd || settings.monthlyBudgetUsd) {
       const d = new Date(now);
       const pad = (n: number) => String(n).padStart(2, "0");
