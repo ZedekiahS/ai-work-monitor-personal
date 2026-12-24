@@ -112,6 +112,29 @@ test("the store hands the pets recent sessions with their open tool", (t) => {
   store.db.close();
 });
 
+test("a question left behind by an interrupted turn does not hold up the next one", (t) => {
+  const dir = temp(t), store = new Store(dir);
+  const at = Date.now();
+  const insert = (n: number, turnId: string, kind: string, data: Event["data"] = {}) => {
+    const time = new Date(at - 60_000 + n * 1000).toISOString();
+    store.insert({
+      id: "e" + n, upstreamId: null, provider: "claude-code", deviceId: "d", environmentId: "e", sourceId: "s", sessionId: "task",
+      turnId, agentId: "task", accountId: null, projectId: "p", kind, occurredAt: time, observedAt: time, receivedAt: time,
+      sequence: n, schemaVersion: 2, evidence: "confirmed", data,
+    });
+    store.projectDirty();
+  };
+  insert(1, "first", "turn_started");
+  insert(2, "first", "tool_started", { name: "AskUserQuestion", callId: "c" });
+  assert.equal(store.pets(at)[1].mood, "waiting_user");
+  insert(3, "first", "turn_cancelled");
+  insert(4, "second", "turn_started");
+  assert.equal(store.pets(at)[1].mood, "thinking");
+  insert(5, "second", "tool_started", { name: "Edit", callId: "d" });
+  assert.equal(store.pets(at)[1].mood, "coding");
+  store.db.close();
+});
+
 test("the Claude switch adds one hook, keeps everything else, and removes only its own", (t) => {
   const dir = temp(t), home = path.join(dir, "home"), data = path.join(dir, "data");
   const file = path.join(home, ".claude", "settings.json");

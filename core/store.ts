@@ -474,13 +474,18 @@ export class Store {
   }
   /** What each desktop pet should act out now. Polled, so it only looks at recent sessions. */
   pets(now = Date.now(), claudeWaits = new Map<string, string>()): PetStatus[] {
+    const since = new Date(now - 12 * 3_600_000).toISOString();
     const rows = this.db
-      .prepare("SELECT id,title,project,state,state_at,relation FROM sessions WHERE updated_at>=? ORDER BY updated_at DESC LIMIT 200")
-      .all(new Date(now - 12 * 3_600_000).toISOString()) as any[];
+      .prepare("SELECT id,title,project,state,state_at,turn_id,relation FROM sessions WHERE updated_at>=? ORDER BY updated_at DESC LIMIT 200")
+      .all(since) as any[];
     const last = (kinds: string[]) => this.db.prepare(
       `SELECT json,occurred_at FROM events WHERE session_id=? ${kinds.length ? `AND kind IN (${kinds.map((k) => `'${k}'`).join(",")})` : ""} ORDER BY occurred_at DESC,id DESC LIMIT 1`,
     );
-    const any = last([]), model = last(["agent_message", "tool_started"]), tool = last(["tool_started"]);
+    const any = last([]), model = last(["agent_message", "tool_started"]);
+    // An interrupted turn can leave a tool without a result; it says nothing about the next turn.
+    const tool = this.db.prepare(
+      "SELECT json,occurred_at FROM events WHERE session_id=? AND occurred_at>=? AND kind='tool_started' AND turn_id IS ? ORDER BY occurred_at DESC,id DESC LIMIT 1",
+    );
     const result = this.db.prepare(
       "SELECT 1 FROM events WHERE session_id=? AND occurred_at>=? AND kind='tool_finished' AND json_extract(json,'$.data.callId') IS ? LIMIT 1",
     );
@@ -489,7 +494,7 @@ export class Store {
       const event = any.get(r.id) as any;
       if (!event) continue;
       const active = ["running", "waiting_user", "waiting_approval"].includes(r.state);
-      const started = active ? (tool.get(r.id) as any) : null;
+      const started = active ? (tool.get(r.id, since, r.turn_id) as any) : null;
       const call = started ? JSON.parse(started.json).data : null;
       sessions.push({
         id: r.id,
