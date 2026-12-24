@@ -4,7 +4,7 @@ import type { PetId, PetMood } from "../../core/pet";
 // The built-in pets: simple chibi drawings of our own after the community's GPT
 // and Claude characters. They are placeholders for finished art, which can be
 // swapped in as a Codex-format pet (see pet-sprite.tsx).
-export type PetPose = PetMood | "petted" | "dragged" | "stretch" | "play";
+export type PetPose = PetMood | "petted" | "dragged" | "dizzy" | "greet" | "wake" | "stretch" | "play";
 
 type Look = {
   hair: string; hairShade: string; hairLight: string; iris: string; irisDark: string;
@@ -22,7 +22,7 @@ const looks: Record<PetId, Look> = {
 };
 const skin = "#ffe6da";
 
-type Face = "open" | "closed" | "happy" | "sad" | "worried" | "focus";
+type Face = "open" | "closed" | "happy" | "sad" | "worried" | "focus" | "dizzy";
 type Arms = "rest" | "tea" | "type" | "think" | "wave" | "cheer" | "book" | "stretch";
 const poses: Record<PetPose, { face: Face; arms: Arms }> = {
   idle: { face: "open", arms: "rest" },
@@ -42,6 +42,9 @@ const poses: Record<PetPose, { face: Face; arms: Arms }> = {
   play: { face: "happy", arms: "tea" },
   petted: { face: "happy", arms: "rest" },
   dragged: { face: "worried", arms: "cheer" },
+  dizzy: { face: "dizzy", arms: "rest" },
+  greet: { face: "happy", arms: "wave" },
+  wake: { face: "open", arms: "stretch" },
 };
 /** Hand positions, left then right, on a 160 x 180 drawing. */
 const hands: Record<Arms, [number, number, number, number]> = {
@@ -62,6 +65,9 @@ function Eyes({ face, look }: { face: Face; look: Look }) {
       <path d={`M56 79 q8 ${bend} 15 0`} /><path d={`M89 79 q7 ${bend} 15 0`} />
     </g>;
   }
+  if (face === "dizzy") return <g fill="none" stroke={look.line} strokeWidth="2.2" strokeLinecap="round">
+    {[64, 96].map((x) => <path key={x} d={`M${x} 78 a2.5 2.5 0 0 1 5 0 a5 5 0 0 1 -10 0 a7 7 0 0 1 13 -4`} />)}
+  </g>;
   const looking = face === "focus" ? 2.2 : 0;
   return <g className="pet-eyes">
     {[64, 96].map((x) => <g key={x}>
@@ -76,7 +82,7 @@ function Eyes({ face, look }: { face: Face; look: Look }) {
   </g>;
 }
 function Brows({ face, look }: { face: Face; look: Look }) {
-  const d = face === "sad" || face === "worried" ? ["M56 65 l12 -4", "M104 65 l-12 -4"]
+  const d = face === "sad" || face === "worried" || face === "dizzy" ? ["M56 65 l12 -4", "M104 65 l-12 -4"]
     : face === "focus" ? ["M57 62 l11 2.5", "M103 62 l-11 2.5"] : ["M57 63 q6 -3 11 -1", "M103 63 q-6 -3 -11 -1"];
   return <g fill="none" stroke={look.hairShade} strokeWidth="2" strokeLinecap="round">{d.map((x) => <path key={x} d={x} />)}</g>;
 }
@@ -88,6 +94,7 @@ function Mouth({ face }: { face: Face }) {
     happy: <path d="M74 89.5 q6 1.5 12 0 q-1 7 -6 7 t-6 -7Z" fill="#c65b5e" />,
     sad: <path d="M75 94 q5 -5 10 0" />,
     worried: <path d="M75 92 q2.5 -3 5 0 t5 0" />,
+    dizzy: <path d="M73 92 q2 -3 4 0 t4 0 t4 0" />,
   };
   return mouths[face];
 }
@@ -176,7 +183,7 @@ function Sign({ pose }: { pose: PetPose }) {
     <circle cx="124" cy="46" r="3" /><circle cx="133" cy="37" r="4.5" /><circle cx="145" cy="25" r="6.5" /></g>;
   if (pose === "sleep") return <g className="pet-zzz" fill="none" stroke="#7d8fc4" strokeWidth="3" strokeLinejoin="round" strokeLinecap="round">
     <path d="M124 44 h9 l-9 10 h9" /><path d="M137 24 h12 l-12 13 h12" /></g>;
-  if (pose === "done" || pose === "reset") return <g className="pet-sparks" fill="#ffd166" stroke="#c98d1d" strokeWidth="1">
+  if (pose === "done" || pose === "reset" || pose === "dizzy") return <g className="pet-sparks" fill="#ffd166" stroke="#c98d1d" strokeWidth="1">
     {["translate(20 40)", "translate(143 34) scale(1.25)", "translate(134 66) scale(.7)"].map((transform) =>
       <path key={transform} transform={transform} d="M0 -9 L2.4 -2.4 L9 0 L2.4 2.4 L0 9 L-2.4 2.4 L-9 0 L-2.4 -2.400Z" />)}</g>;
   if (pose === "petted") return <path className="pet-sign" d="M138 46 c-12 -9 -11 -18 -5 -19 q4 0 5 5 q1 -5 5 -5 c6 1 7 10 -5 19Z" fill="#f2798f" stroke="#fff" strokeWidth="2" />;

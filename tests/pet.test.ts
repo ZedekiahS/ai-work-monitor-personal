@@ -178,11 +178,28 @@ test("skins are read in the Codex format and cannot point outside their folder",
   pet(".codex", "script", { spritesheetPath: "x.svg" }, ["x.svg"]);
   pet(".petdex", "gpt", {});
   pet(".petdex", "boba", {});
-  const skins = new PetSkins(home, {});
+  const picked = { spritesheetPath: "a.png", columns: 3 };
+  const idle = { name: "idle", cells: [0, 2, 0], ms: [1500, 120, 400] };
+  pet("own", "partial", { aiWorkMonitor: { ...picked, actions: [idle, { name: "sleep", cells: [11], motion: "sway" }] } }, ["a.png"]);
+  pet("own", "no-idle", { aiWorkMonitor: { ...picked, actions: [{ name: "sleep", cells: [11] }] } }, ["a.png"]);
+  pet("own", "uneven", { aiWorkMonitor: { ...picked, actions: [{ ...idle, ms: [1500, 120] }] } }, ["a.png"]);
+  pet("own", "spin", { aiWorkMonitor: { ...picked, actions: [{ ...idle, motion: "spin" }] } }, ["a.png"]);
+  const skins = new PetSkins(path.join(home, "own", "pets"), home, {});
   const found = skins.list().skins;
-  assert.deepEqual(found.map((s) => s.id), ["codex:gpt", "codex:typo", "petdex:boba"]);
-  assert.deepEqual(found[0].actions, [{ name: "tired", frames: 6, ms: 150 }]);
-  assert.match(found[1].problem!, /tierd/);
+  assert.deepEqual(found.map((s) => s.id),
+    ["platform:no-idle", "platform:partial", "platform:spin", "platform:uneven", "codex:gpt", "codex:typo", "petdex:boba"]);
+  const by = (id: string) => found.find((s) => s.id === id)!;
+  assert.deepEqual(by("codex:gpt").actions, [{ name: "tired", cells: [0, 1, 2, 3, 4, 5], ms: Array(6).fill(150), motion: null }]);
+  assert.match(by("codex:typo").problem!, /tierd/);
+  // A pet without the standard sheet is fine as long as it can stand idle.
+  assert.deepEqual([by("platform:partial").standard, by("platform:partial").columns, by("platform:partial").problem], [false, 3, null]);
+  assert.deepEqual(by("platform:partial").actions[0], { ...idle, motion: null });
+  assert.equal(by("platform:partial").actions[1].motion, "sway");
+  assert.match(by("platform:no-idle").problem!, /idle/);
+  assert.match(by("platform:uneven").problem!, /ms/);
+  assert.match(by("platform:spin").problem!, /motion/);
+  assert.equal(skins.sheet("platform:partial"), null);
+  assert.equal(path.basename(skins.sheet("platform:partial", true)!.file), "a.png");
   assert.equal(path.basename(skins.sheet("codex:gpt")!.file), "spritesheet.webp");
   assert.equal(path.basename(skins.sheet("codex:gpt", true)!.file), "a.png");
   for (const id of ["codex:..", "codex:../pets/gpt", "other:gpt", "codex:escape", ""]) assert.equal(skins.sheet(id), null);
@@ -213,11 +230,13 @@ test("each pet has its own window; dragging moves one, and only our pages may co
   const dir = temp(t), windows: any[] = [], opened: string[] = [];
   let command: any, menu: any[] = [], cursor = { x: 0, y: 0 };
   class Window extends EventEmitter {
-    webContents: any = { setWindowOpenHandler() {}, on() {}, send() {} };
+    greeted = 0;
+    webContents: any = { setWindowOpenHandler() {}, on() {}, send: (channel: string) => { if (channel === "aiwm-pet-greet") this.greeted++; } };
     visible = false;
     bounds: any;
     constructor(options: any) { super(); this.bounds = options; windows.push(this); }
     isDestroyed() { return false; }
+    isVisible() { return this.visible; }
     getBounds() { return this.bounds; }
     setBounds(b: any) { this.bounds = b; }
     setOpacity() {}
@@ -232,7 +251,9 @@ test("each pet has its own window; dragging moves one, and only our pages may co
       BrowserWindow: Window, screen: { ...screen, getCursorScreenPoint: () => cursor },
       Menu: { buildFromTemplate: (items: any[]) => ({ popup: () => (menu = items) }) },
       ipcMain: { handle: (_: string, handler: any) => (command = handler) },
+      shell: { openPath: async (folder: string) => { opened.push(path.basename(folder)); return ""; } },
     },
+    skinFolder: path.join(dir, "pets"),
     base: "http://127.0.0.1:4318", launchToken: "test-only", userData: dir, monitor: () => null,
     showMonitor: async (page: string) => opened.push(page), isQuitting: () => false,
     reportError: (code: string) => assert.fail(code),
@@ -252,6 +273,15 @@ test("each pet has its own window; dragging moves one, and only our pages may co
   const saved = JSON.parse(fs.readFileSync(path.join(dir, "desktop-pet.json"), "utf8"));
   assert.equal(saved.codexFeet, 660);
   assert.equal(saved.claudeX, undefined);
+  // Put next to each other, they greet; far apart, they do not.
+  assert.deepEqual([codex.greeted, claude.greeted], [0, 0]);
+  await command(from(codex), "dragStart");
+  cursor = { x: 0, y: 0 };
+  await command(from(codex), "dragEnd");
+  assert.deepEqual([codex.greeted, claude.greeted], [1, 1]);
+  await command(from(codex), "folder");
+  assert.ok(fs.statSync(path.join(dir, "pets")).isDirectory());
+  assert.equal(opened.pop(), "pets");
   await command(from(codex), "tasks", [{ id: "a b", label: "R&D" }, { id: "c", label: "x".repeat(99) }]);
   assert.equal(menu[0].label, "R&&D");
   assert.equal(menu[1].label.length, 60);

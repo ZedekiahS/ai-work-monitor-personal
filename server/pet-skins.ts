@@ -1,6 +1,7 @@
 // Pets the user already has on this computer, in the Codex pet format:
-// <folder>/pet.json plus a spritesheet of 192x208 cells in 8 columns. They are
-// read in place and never copied, changed or shared; the art belongs to its authors.
+// <folder>/pet.json plus a spritesheet of 192x208 cells in 8 columns, or only our
+// own actions while the art is unfinished. They are read in place and never
+// copied, changed or shared; the art belongs to its authors.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -8,23 +9,40 @@ import path from "node:path";
 export interface PetSkin {
   id: string;
   name: string;
-  source: "codex" | "petdex";
-  /** Our own actions from the optional second sheet, one row each. See docs/PET_SKINS.md. */
-  actions: { name: string; frames: number; ms: number }[];
+  source: "platform" | "codex" | "petdex";
+  /** Whether it has the nine standard rows. Without them, undrawn actions show the idle one. */
+  standard: boolean;
+  /** Our own actions from the optional second sheet. See docs/PET_SKINS.md. */
+  actions: PetAction[];
+  /** Cells per row of that sheet. */
+  columns: number;
   /** Why the second sheet is ignored, in words for the user. */
   problem: string | null;
 }
+export interface PetAction {
+  name: string;
+  /** Cells to play in order, counted from 0, left to right and then down. */
+  cells: number[];
+  /** How long each of them stays. */
+  ms: number[];
+  motion: (typeof motions)[number] | null;
+}
+/** Movement the app adds to an action, so that a single drawing need not look frozen. */
+export const motions = ["hop", "swing", "wobble", "sway"] as const;
 export const actionNames = [
   "tired", "reset", "break", "sleep", "petted", "thinking", "reading", "coding", "command",
   "waiting_approval", "waiting_user", "done", "stretch", "play", "handoff_give", "handoff_take",
+  "idle", "dragged", "dizzy", "greet", "wake",
 ];
 const types: Record<string, string> = { ".png": "image/png", ".webp": "image/webp" };
 const maxSheet = 32 * 1024 * 1024;
+const whole = (value: unknown, min: number, max: number) => Number.isInteger(value) && Number(value) >= min && Number(value) <= max;
 
 export class PetSkins {
   private roots: Record<PetSkin["source"], string>;
-  constructor(home = os.homedir(), env: NodeJS.ProcessEnv = process.env) {
+  constructor(own: string, home = os.homedir(), env: NodeJS.ProcessEnv = process.env) {
     this.roots = {
+      platform: own,
       codex: path.join(path.resolve(env.CODEX_HOME || path.join(home, ".codex")), "pets"),
       petdex: path.join(home, ".petdex", "pets"),
     };
@@ -41,23 +59,39 @@ export class PetSkins {
     }
   }
   private extra(dir: string, value: any) {
-    const none = (problem: string | null) => ({ extra: null, actions: [], problem });
+    const none = (problem: string | null) => ({ extra: null, actions: [], columns: 8, problem });
     if (value === undefined) return none(null);
     const list: any[] = Array.isArray(value?.actions) ? value.actions : [];
-    const seen = new Set<string>();
-    for (const action of list) {
+    // With `columns` the sheet is a set of drawings that actions pick from;
+    // without it, each action has a row of its own.
+    const picked = value?.columns !== undefined, columns = picked ? value.columns : 8;
+    if (!whole(columns, 1, 16)) return none("aiWorkMonitor 的 columns 需为 1–16");
+    const seen = new Set<string>(), actions: PetAction[] = [];
+    for (const [row, action] of list.entries()) {
       const name = String(action?.name);
       if (!actionNames.includes(name)) return none(`扩展动作里有不认识的名字「${name.slice(0, 40)}」`);
       if (seen.has(name)) return none(`扩展动作「${name}」写了两次`);
       seen.add(name);
-      if (!Number.isInteger(action.frames) || action.frames < 1 || action.frames > 8) return none(`扩展动作「${name}」的 frames 需为 1–8`);
-      if (action.ms !== undefined && !(Number.isInteger(action.ms) && action.ms >= 60 && action.ms <= 2000))
-        return none(`扩展动作「${name}」的 ms 需为 60–2000`);
+      let cells: number[];
+      if (picked) {
+        cells = action.cells;
+        if (!Array.isArray(cells) || !whole(cells.length, 1, 40) || !cells.every((cell) => whole(cell, 0, 255)))
+          return none(`扩展动作「${name}」的 cells 需为 1–40 个格子编号`);
+      } else {
+        if (!whole(action.frames, 1, 8)) return none(`扩展动作「${name}」的 frames 需为 1–8`);
+        cells = Array.from({ length: action.frames }, (_, i) => row * 8 + i);
+      }
+      const ms = Array.isArray(action.ms) ? action.ms : cells.map(() => action.ms ?? 150);
+      if (ms.length !== cells.length || !ms.every((time: unknown) => whole(time, 60, 5000)))
+        return none(`扩展动作「${name}」的 ms 需为 60–5000，写成一串时每帧一个`);
+      if (action.motion !== undefined && !motions.includes(action.motion))
+        return none(`扩展动作「${name}」的 motion 只能是 ${motions.join("、")}`);
+      actions.push({ name, cells, ms, motion: action.motion ?? null });
     }
     if (!list.length) return none("pet.json 的 aiWorkMonitor 里没有 actions");
     const extra = this.picture(dir, value.spritesheetPath);
     if (!extra) return none("没有找到扩展动作图，或它不是 32 MB 以内的 PNG / WebP");
-    return { extra, actions: list.map((a) => ({ name: a.name as string, frames: a.frames as number, ms: (a.ms ?? 150) as number })), problem: null };
+    return { extra, actions, columns: columns as number, problem: null };
   }
   private read(source: PetSkin["source"], folder: string) {
     try {
@@ -66,16 +100,21 @@ export class PetSkins {
       if (fs.statSync(manifestFile).size > 256 * 1024) return null;
       const manifest = JSON.parse(fs.readFileSync(manifestFile, "utf8").replace(/^\uFEFF/, ""));
       const sheet = this.picture(dir, manifest.spritesheetPath || "spritesheet.webp");
-      if (!sheet) return null;
+      const own = this.extra(dir, manifest.aiWorkMonitor);
+      if (!sheet) {
+        if (manifest.aiWorkMonitor === undefined) return null;
+        if (!own.problem && !own.actions.some((action) => action.name === "idle"))
+          Object.assign(own, { actions: [], problem: "没有标准图时，扩展动作里至少要有 idle" });
+      }
       const name = typeof manifest.displayName === "string" && manifest.displayName.trim();
-      return { name: (name || folder).slice(0, 80), sheet, ...this.extra(dir, manifest.aiWorkMonitor) };
+      return { name: (name || folder).slice(0, 80), sheet, ...own };
     } catch {
       return null;
     }
   }
   list(): { skins: PetSkin[]; folder: string } {
     const skins: PetSkin[] = [];
-    for (const source of ["codex", "petdex"] as const) {
+    for (const source of ["platform", "codex", "petdex"] as const) {
       let folders: string[] = [];
       try {
         folders = fs.readdirSync(this.roots[source]).sort();
@@ -84,13 +123,16 @@ export class PetSkins {
         const skin = this.read(source, folder);
         // Petdex can install the same pet for Codex as well; list it once.
         if (skin && !(source === "petdex" && skins.some((s) => s.id === "codex:" + folder)))
-          skins.push({ id: `${source}:${folder}`, name: skin.name, source, actions: skin.actions, problem: skin.problem });
+          skins.push({
+            id: `${source}:${folder}`, name: skin.name, source, standard: !!skin.sheet,
+            actions: skin.actions, columns: skin.columns, problem: skin.problem,
+          });
       }
     }
-    return { skins, folder: this.roots.codex };
+    return { skins, folder: this.roots.platform };
   }
   sheet(id: string, extra = false) {
-    const [, source, folder] = /^(codex|petdex):([^/\\]+)$/.exec(id) ?? [];
+    const [, source, folder] = /^(platform|codex|petdex):([^/\\]+)$/.exec(id) ?? [];
     if (!folder || folder === "." || folder === "..") return null;
     const skin = this.read(source as PetSkin["source"], folder);
     return (extra ? skin?.extra : skin?.sheet) ?? null;

@@ -6,6 +6,7 @@ import { desktopBridge, type PetPreferences } from "./desktop";
 import { quotaWindow } from "./observation";
 import { defaultPets, moodNames, petNames, PetCharacter, petTools, quietPet, quotaText, type PetSkins } from "./pet";
 import type { PetPose } from "./pet-art";
+import type { PetSkin } from "../../server/pet-skins";
 
 const ids = ["codex", "claude"] as const;
 type Waits = { enabled: boolean; outdated: boolean; file: string; lastAt: string | null; error: string | null };
@@ -13,8 +14,12 @@ const previews: [PetPose, string][] = [
   ["idle", "待机"], ["thinking", "思考"], ["coding", "写代码"], ["command", "跑命令"], ["reading", "查资料"],
   ["waiting_approval", "等你批准"], ["waiting_user", "等你回答"], ["done", "完成"], ["failed", "失败"],
   ["tired", "额度不足"], ["reset", "额度恢复"], ["break", "休息提醒"],
-  ["petted", "摸头"], ["stretch", "伸懒腰"], ["play", "喝茶"], ["sleep", "睡觉"],
+  ["petted", "摸头"], ["dragged", "被拎起"], ["dizzy", "晃晕"], ["greet", "打招呼"], ["wake", "睡醒"],
+  ["stretch", "伸懒腰"], ["play", "喝茶"], ["sleep", "睡觉"],
 ];
+/** What an unfinished pet cannot act out yet; it stands idle under the words instead. */
+const missing = (skin: PetSkin) => (skin.standard || !skin.actions.length ? [] : previews
+  .filter(([pose]) => !skin.actions.some((action) => action.name === pose)).map(([, label]) => label));
 const errorText = (error: unknown) => (error instanceof Error ? error.message : "操作失败，请重试。")
   // Electron puts the channel name in front of what the desktop side said.
   .replace(/^Error invoking remote method '[^']+': (Error: )?/, "");
@@ -31,10 +36,13 @@ function Character({ id, status, preferences, skins, preview, disabled, onChange
 }) {
   const [broken, setBroken] = useState<{ skin: string; sheet: string } | null>(null);
   const chosen = preferences[`${id}Skin`], skin = skins?.skins.find((s) => s.id === chosen);
+  const instead = skin?.standard ? "暂用标准动作代替" : "正在用内置形象";
+  const undrawn = skin ? missing(skin) : [];
   const problem = chosen && skins && !skin ? "找不到之前选的形象，正在用内置形象。"
     : skin && broken?.skin === chosen && broken.sheet === "standard" ? "这张图不是 8 列、9 或 11 行的宠物图，正在用内置形象。"
-    : skin?.problem ? `${skin.problem}，扩展动作暂用标准动作代替。`
-    : skin && broken?.skin === chosen ? `扩展动作图的尺寸不对，应为 1536×${208 * skin.actions.length}，暂用标准动作代替。` : "";
+    : skin?.problem ? `${skin.problem}，${instead}。`
+    : skin && broken?.skin === chosen ? `扩展动作图的尺寸不对：按 ${skin.columns} 列算，每格要是 192×208 的比例，并放得下写到的每一格。${instead}。`
+    : "";
   return <section className="panel pet-card" aria-label={petNames[id]}>
     <div className="pet-card-stage"><PetCharacter id={id} pose={preview ?? (status.mood as PetMood)} skin={skin}
       onBroken={(sheet) => setBroken({ skin: chosen, sheet })} /></div>
@@ -52,7 +60,8 @@ function Character({ id, status, preferences, skins, preview, disabled, onChange
           {skins?.skins.map((s) => <option key={s.id} value={s.id}>{s.name}{s.source === "petdex" ? "（Petdex）" : ""}</option>)}
         </select>
       </label>
-      {problem && <p className="amber" role="status">{problem}</p>}
+      {problem ? <p className="amber" role="status">{problem}</p>
+        : undrawn.length > 0 && <p className="muted">还没画：{undrawn.join("、")}。先用待机姿势代替，状态看头上的文字。</p>}
     </div>
   </section>;
 }
@@ -147,10 +156,13 @@ export function PetPage() {
       </div>
     </Panel>
     <ClaudeWaits />
-    <Panel title="换形象" action={<Button icon="refresh" disabled={skins.loading} onClick={skins.refresh}>重新读取</Button>}>
+    <Panel title="换形象" action={<div className="actions">
+      {desktop && <Button disabled={disabled} onClick={() => send("folder")}>打开形象文件夹</Button>}
+      <Button icon="refresh" disabled={skins.loading} onClick={skins.refresh}>重新读取</Button>
+    </div>}>
       <div className="pet-settings">
         {skins.error && <ErrorBox message={skins.error} />}
-        <p className="muted">支持 Codex 宠物格式。把宠物文件夹放进 <code>{skins.data?.folder ?? "~/.codex/pets"}</code>，点「重新读取」，再在上面选择。
+        <p className="muted">把宠物文件夹放进 <code>{skins.data?.folder ?? "数据目录里的 pets"}</code>，点「重新读取」，再在上面选择。已经装在 Codex 或 Petdex 里的宠物会自动列出来。
           {skins.data && ` 目前找到 ${skins.data.skins.length} 个。`}</p>
         <p className="muted">图片只在本机读取，不会复制或上传，版权归各自作者。自己画的话，看 <a className="pet-link" target="_blank" rel="noreferrer"
           href="https://github.com/ZedekiahS/ai-work-monitor-personal/blob/main/docs/PET_SKINS.md">图片格式说明</a>。</p>

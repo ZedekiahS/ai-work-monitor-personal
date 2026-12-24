@@ -61,9 +61,9 @@ function petBounds(id, preferences, screen) {
 }
 
 function createPet({
-  electron, base, launchToken, userData, icon, monitor, showMonitor, isQuitting, reportError,
+  electron, base, launchToken, userData, skinFolder, icon, monitor, showMonitor, isQuitting, reportError,
 }) {
-  const { BrowserWindow, Menu, ipcMain, screen } = electron;
+  const { BrowserWindow, Menu, ipcMain, screen, shell } = electron;
   const file = path.join(userData, "desktop-pet.json");
   let preferences = { ...defaults };
   if (fs.existsSync(file)) {
@@ -237,6 +237,12 @@ function createPet({
         if (action === "dragEnd") {
           drag = null;
           save({ [id + "X"]: bounds.x + bounds.width / 2, [id + "Feet"]: bounds.y + bounds.height });
+          const friend = windowOf(ids.find((other) => other !== id));
+          if (friend?.isVisible()) {
+            const near = friend.getBounds();
+            if (Math.hypot(near.x - bounds.x, near.y - bounds.y) < bounds.width * 1.2)
+              for (const target of [window, friend]) target.webContents.send("aiwm-pet-greet");
+          }
         }
       }
       return state();
@@ -252,6 +258,12 @@ function createPet({
         if (typeof value !== "string" || value.length > 500) throw Error("无效的任务");
         await openTask(value);
         return state();
+      case "folder": {
+        fs.mkdirSync(skinFolder, { recursive: true });
+        const problem = await shell.openPath(skinFolder);
+        if (problem) throw Error("打不开形象文件夹：" + skinFolder);
+        return state();
+      }
       case "pinned":
       case "lively":
       case "codex":

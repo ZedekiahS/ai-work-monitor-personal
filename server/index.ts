@@ -88,7 +88,7 @@ await receiveDesktopKey();
 const store = new Store(dataDir);
 const projectInstructions = new ProjectInstructions(dataDir);
 const mcpManager = new McpManager(dataDir);
-const petSkins = new PetSkins();
+const petSkins = new PetSkins(path.join(dataDir, "pets"));
 const claudeWaits = new ClaudeWaits(dataDir);
 const processMonitor = new ProcessMonitor(async () => (await mcpManager.scan()).servers.flatMap(
   ({ client, name, command, args }) => command ? [{ client, name, command, args }] : []));

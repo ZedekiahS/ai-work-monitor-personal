@@ -344,6 +344,7 @@ ready
       base,
       launchToken,
       userData: app.getPath("userData"),
+      skinFolder: path.join(data, "pets"),
       icon: appIcon,
       monitor: () => win,
       showMonitor: openMonitor,

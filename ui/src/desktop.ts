@@ -30,6 +30,8 @@ declare global {
       /** Missing in desktop builds older than the pets. */
       pet?(action: string, value?: PetCommandValue): Promise<PetPreferences>;
       onPetState?(callback: (state: PetPreferences) => void): () => void;
+      /** The user has just put the two pets next to each other. */
+      onPetGreet?(callback: () => void): () => void;
       onWidgetError(callback: (message: string) => void): () => void;
     };
   }
