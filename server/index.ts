@@ -14,6 +14,7 @@ import { Store } from "../core/store.js";
 import { validPrices } from "../core/usage-report.js";
 import { PriceUpdater } from "../collector/price-updater.js";
 import { validAlertSettings } from "../core/quota-alerts.js";
+import { validBreakSettings } from "../core/break-reminder.js";
 import { claudeTranscriptEvents, renderSessionHtml } from "../core/session-export.js";
 import { maxRequestInput, wasteRanking } from "../core/waste-ranking.js";
 import { diagnoseTranscript } from "../collector/waste-transcript.js";
@@ -156,6 +157,16 @@ function checkAlerts() {
     /* An alert check must never stop collection; retry on the next tick. */
   }
 }
+// Idle time read by the desktop app; without it there are no rest reminders.
+function noteActivity(idleSeconds: unknown) {
+  if (maintenance || shuttingDown) return;
+  if (typeof idleSeconds !== "number" || !Number.isFinite(idleSeconds) || idleSeconds < 0) return;
+  try {
+    if (store.checkBreak(idleSeconds)) revision++;
+  } catch {
+    /* Retried on the next reading. */
+  }
+}
 const alertTimer = setInterval(checkAlerts, 60_000);
 alertTimer.unref();
 // Automatic model prices (network). Off with AIWM_PRICES_DISABLED=1 or the report's switch.
@@ -263,6 +274,8 @@ const settings = () => ({
   ...defaults,
   ...store.getSetting("preferences", {}),
   alerts: store.alertSettings(),
+  breakReminder: store.breakSettings(),
+  breakStatus: store.breakStatus(),
   hubUrl: sync.pairInfo()?.url ?? "",
   hubStatus: sync.status,
   hooks: hookPreview(
@@ -975,7 +988,7 @@ const server = http.createServer(async (req, res) => {
           ...store.getSetting<any>("preferences", {}),
         };
         if (v.expected !== undefined) {
-          const groups = ["pollMs", "staleMs", "notifications", "alerts"].filter((key) =>
+          const groups = ["pollMs", "staleMs", "notifications", "alerts", "breakReminder"].filter((key) =>
             Object.hasOwn(v, key),
           );
           if (
@@ -985,7 +998,7 @@ const server = http.createServer(async (req, res) => {
           )
             throw Error("需要提供所改设置的原值。");
           // Keep this check and the settings write synchronous within the request.
-          const current = { ...old, alerts: store.alertSettings() };
+          const current = { ...old, alerts: store.alertSettings(), breakReminder: store.breakSettings() };
           if (groups.some((key) => !isDeepStrictEqual(current[key], v.expected[key]))) {
             json(res, 409, { error: "设置已在其他窗口更改，请重新核对。" });
             return;
@@ -1051,6 +1064,11 @@ const server = http.createServer(async (req, res) => {
           const alerts = validAlertSettings(v.alerts, store.alertSettings());
           store.setSetting("alerts", alerts);
           store.audit("alerts-settings", JSON.stringify(alerts));
+        }
+        if (v.breakReminder !== undefined) {
+          const breakReminder = validBreakSettings(v.breakReminder, store.breakSettings());
+          store.setSetting("breakReminder", breakReminder);
+          store.audit("break-settings", JSON.stringify(breakReminder));
         }
         store.setSetting("preferences", next);
         json(res, 200, settings());
@@ -1391,5 +1409,6 @@ process.on("SIGTERM", shutdown);
 process.on("SIGINT", shutdown);
 process.on("message", (message) => {
   if ((message as any)?.type === "shutdown") void shutdown();
+  if ((message as any)?.type === "activity") noteActivity((message as any).idleSeconds);
 });
 process.on("disconnect", () => void shutdown());
