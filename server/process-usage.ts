@@ -47,21 +47,22 @@ export function programLabel(row: ProcessRow) {
   if (claudeVersion.test(row.exe)) return "claude";
   const program = stem(row.exe);
   if (!runtimes.test(program) && !shells.test(program)) return program;
-  let skip = false;
+  let skip = false, launching = !shells.test(program);
   for (const token of tokens(row)) {
     if (skip) { skip = false; continue; }
     if (/^-/.test(token)) {
-      if (!shells.test(program) && /^(-e|-p|-c|--eval|--print)$/.test(token)) return program;
+      if (launching && /^(-e|-p|-c|--eval|--print)$/.test(token)) return program;
       skip = secretName.test(token) && !token.includes("=");
       continue;
     }
     const file = token.replace(/\\/g, "/");
     if (/^\/\w$/.test(file) || verbs.test(token) || /\/(npm|npx)-cli\.js$|\/bin\/(npm|npx)$/.test(file)) continue;
-    if (shells.test(stem(file)) || runtimes.test(stem(file))) continue;
+    if (runtimes.test(stem(file))) { launching = true; continue; }
+    if (shells.test(stem(file))) continue;
+    // A shell's argument is usually an inline command, so only name a plain script file.
+    if (!launching && !/^\S+\.(sh|bash|zsh|ps1|cmd|bat)$/i.test(file)) return program;
     // Anything else, such as a URL or inline script, is not a name.
     if (!/^[\p{L}\p{N}@._:/+~ -]{1,400}$/u.test(file) || file.includes("://")) continue;
-    // In "sh -c source x && ..." a bare word is shell syntax or another command.
-    if (shells.test(program) && !/[/.@-]/.test(file)) return program;
     const installed = /.*\/node_modules\/((?:@[^/]+\/)?[^/]+)/.exec(file)?.[1];
     if (installed && installed !== ".bin") return installed;
     if (file.startsWith("@")) return file.replace(/(.)@[^/@]*$/, "$1");
@@ -89,11 +90,16 @@ function toolOf(row: ProcessRow, label: string, unified: string[], electron: Set
 }
 
 function knownService(row: ProcessRow, known: KnownMcp[], tool: ToolId | null) {
-  const program = stem(row.exe), line = row.command.replace(/\\/g, "/").toLowerCase();
+  const pythonless = (name: string) => /^py(thonw?[\d.]*)?$/.test(name) ? "python" : name.replace(/-cli\.js$/, "");
+  const program = pythonless(stem(row.exe));
+  // Only a shell or runtime can be running another launcher; elsewhere its name is just an argument.
+  const launchers = new Set([program, ...(shells.test(program) || runtimes.test(program)
+    ? tokens(row).flatMap(token => token.split(/\s+/)).map(token => pythonless(stem(token))) : [])]);
+  const line = row.command.replace(/\\/g, "/").toLowerCase();
   const matches = known.filter(({ command, args }) => {
-    const wanted = stem(command);
+    const wanted = pythonless(stem(command));
     // npx renames its own process to "npm exec <package>".
-    const started = program === wanted || line.includes(wanted) || (wanted === "npx" && line.startsWith("npm exec"));
+    const started = launchers.has(wanted) || (wanted === "npx" && line.startsWith("npm exec"));
     // Masked arguments cannot be compared.
     const visible = args.filter(arg => !arg.includes("•")).map(arg => arg.replace(/\\/g, "/").toLowerCase());
     const distinctive = visible.filter(arg => !arg.startsWith("-") && arg.length > 5 && /[/@.-]/.test(arg));

@@ -96,7 +96,7 @@ test("配置中的 MCP 用配置名显示，参数不符或只是读取该文件
     row(22, 1, "C:\\bin\\codex.exe"),
     row(30, 22, node, `"${node}" C:\\srv\\docs.js sk-secret`),
     row(31, 22, node, `"${node}" C:\\srv\\other.js`),
-    row(32, 22, "C:\\bin\\cat.exe", "cat C:\\srv\\docs.js"),
+    row(32, 22, "C:\\bin\\cat.exe", "cat C:\\srv\\docs.js C:\\node_modules\\node"),
   ], { known });
   assert.deepEqual(result.groups.find(g => g.id === "mcp")!.entries.map(e => [e.name, e.processes[0].pid]), [["docs", 30]]);
 });
@@ -109,6 +109,12 @@ test("名称不泄露命令行中的密钥、网址和内联脚本", () => {
   assert.equal(label("npx sk-abcdef", "npx"), "npx");
   assert.equal(label("/bin/zsh -c 'curl -H \"Authorization: Bearer abc\"'", "/bin/zsh"), "zsh");
   assert.equal(label("/bin/bash -c source /x/env.sh && eval ls", "/bin/bash"), "bash");
+  for (const inline of ["echo sk-abcdef", "echo x/sk-abcdef", "./a.sh sk-abcdef", "U0stYWJjZGVm"]) {
+    assert.equal(label(`/bin/bash -lc "${inline}"`, "/bin/bash"), "bash");
+    assert.equal(label(`powershell.exe -EncodedCommand "${inline}"`, "powershell.exe"), "powershell");
+  }
+  assert.equal(label('cmd.exe /d /s /c "npx.cmd" -y @playwright/mcp@latest', "cmd.exe"), "@playwright/mcp");
+  assert.equal(label("bash /srv/run.sh sk-abcdef", "bash"), "run.sh");
   assert.equal(label("node /srv/files/dist/index.js"), "files/index.js");
   assert.equal(label("uvx mcp-server-git@1.2", "uvx"), "mcp-server-git");
 });
