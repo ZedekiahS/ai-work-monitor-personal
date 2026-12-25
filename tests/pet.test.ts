@@ -1,4 +1,4 @@
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
@@ -179,7 +179,7 @@ test("skins are read in the Codex format and cannot point outside their folder",
   };
   const actions = { spritesheetPath: "a.png", actions: [{ name: "tired", frames: 6 }] };
   pet(".codex", "gpt", { displayName: "GPT 娘", aiWorkMonitor: actions }, ["spritesheet.webp", "a.png"]);
-  pet(".codex", "typo", { aiWorkMonitor: { ...actions, actions: [{ name: "tierd", frames: 6 }] } }, ["spritesheet.webp", "a.png"]);
+  pet(".codex", "typo", { aiWorkMonitor: { ...actions, actions: [{ name: "tierd", frames: 6 }, { name: "walk", frames: 2 }] } }, ["spritesheet.webp", "a.png"]);
   pet(".codex", "escape", { spritesheetPath: "../gpt/spritesheet.webp" });
   pet(".codex", "script", { spritesheetPath: "x.svg" }, ["x.svg"]);
   pet(".petdex", "gpt", {});
@@ -196,7 +196,9 @@ test("skins are read in the Codex format and cannot point outside their folder",
     ["platform:no-idle", "platform:partial", "platform:spin", "platform:uneven", "codex:gpt", "codex:typo", "petdex:boba"]);
   const by = (id: string) => found.find((s) => s.id === id)!;
   assert.deepEqual(by("codex:gpt").actions, [{ name: "tired", cells: [0, 1, 2, 3, 4, 5], ms: Array(6).fill(150), motion: null }]);
+  // An unknown name costs only that action; the others keep their rows.
   assert.match(by("codex:typo").problem!, /tierd/);
+  assert.deepEqual(by("codex:typo").actions.map(({ name, cells }) => [name, cells]), [["walk", [8, 9]]]);
   // A pet without the standard sheet is fine as long as it can stand idle.
   assert.deepEqual([by("platform:partial").standard, by("platform:partial").columns, by("platform:partial").problem], [false, 3, null]);
   assert.deepEqual(by("platform:partial").actions[0], { ...idle, motion: null });
@@ -211,11 +213,22 @@ test("skins are read in the Codex format and cannot point outside their folder",
   for (const id of ["codex:..", "codex:../pets/gpt", "other:gpt", "codex:escape", ""]) assert.equal(skins.sheet(id), null);
 });
 
+type Area = { x: number; y: number; width: number; height: number };
 const area = { x: 0, y: 0, width: 1280, height: 760 };
-const screen = {
-  getPrimaryDisplay: () => ({ workArea: area }),
-  getDisplayNearestPoint: () => ({ workArea: area }),
-};
+/** Screens with a taskbar of 40 at the bottom. */
+function screens(...areas: Area[]) {
+  const displays = areas.map((workArea, id) => ({ id, workArea, bounds: { ...workArea, height: workArea.height + 40 } }));
+  const away = ({ bounds: b }: (typeof displays)[0], { x, y }: { x: number; y: number }) =>
+    Math.hypot(Math.max(b.x - x, 0, x - b.x - b.width), Math.max(b.y - y, 0, y - b.y - b.height));
+  return Object.assign(new EventEmitter(), {
+    cursor: { x: 0, y: 0 },
+    getCursorScreenPoint() { return this.cursor; },
+    getAllDisplays: () => displays,
+    getPrimaryDisplay: () => displays[0],
+    getDisplayNearestPoint: (point: { x: number; y: number }) => displays.reduce((best, one) => (away(one, point) < away(best, point) ? one : best)),
+  });
+}
+const screen = screens(area);
 test("a conversation is found in Codex by its id and in Claude desktop by its record", (t) => {
   const dir = temp(t), sessions = path.join(dir, "claude-code-sessions", "account", "org");
   const id = "11111111-2222-4333-8444-555555555555", other = id.replace(/^1/, "2"), replaced = id.replace(/^1/, "3");
@@ -243,6 +256,9 @@ test("pets start on the taskbar, keep their feet in place when resized, and stay
     assert.ok(Math.abs(b.x + b.width / 2 - 600) <= 1);
     assert.equal(b.y + b.height, 500);
   }
+  // In the lowest third they stand on the taskbar, unless they are to stay where they were put.
+  const low = { ...base, codexX: 600, codexFeet: 640 }, feet = (value: unknown) => { const b = petBounds("codex", value, screen); return b.y + b.height; };
+  assert.deepEqual([feet(low), feet({ ...low, fixed: true })], [760, 640]);
   const far = petBounds("codex", { ...base, codexX: 9000, codexFeet: -900 }, screen);
   assert.ok(far.x + far.width <= 1280 && far.y >= 0);
   assert.deepEqual([validatePetPreferences({ codex: false, claude: false }).codex, validatePetPreferences({ codexScale: 9 }).codexScale], [true, 1]);
@@ -254,17 +270,18 @@ test("pets start on the taskbar, keep their feet in place when resized, and stay
   assert.deepEqual([big.width, small.width, small.x + small.width], [272, 136, big.x]);
 });
 
-test("each pet has its own window; dragging moves one, and only our pages may command them", async (t) => {
+/** The pets' windows on made-up screens. */
+function desktop(t: { after(fn: () => void): void }, on = screens(area)) {
   const dir = temp(t), windows: any[] = [], opened: string[] = [];
-  let command: any, menu: any[] = [], cursor = { x: 0, y: 0 };
+  const menu: { items: any[] } = { items: [] };
+  let handler: any;
   class Window extends EventEmitter {
-    greeted = 0;
-    webContents: any = { setWindowOpenHandler() {}, on() {}, send: (channel: string) => { if (channel === "aiwm-pet-greet") this.greeted++; } };
+    sent: [string, any][] = [];
+    webContents: any = { setWindowOpenHandler() {}, on() {}, send: (channel: string, value: unknown) => { this.sent.push([channel, value]); } };
     visible = false;
     bounds: any;
     constructor(options: any) { super(); this.bounds = options; windows.push(this); }
     destroyed = false;
-    places: any[] = [];
     isDestroyed() { return this.destroyed; }
     setIgnoreMouseEvents() {}
     isVisible() { return this.visible; }
@@ -278,12 +295,20 @@ test("each pet has its own window; dragging moves one, and only our pages may co
     showInactive() { this.visible = true; this.minimized = false; }
     hide() { this.visible = false; }
     destroy() { this.destroyed = true; this.visible = false; }
+    /** What it was told on a channel since the last time. */
+    heard(channel: string) {
+      const said = this.sent.filter(([name]) => name === channel).map(([, value]) => value);
+      this.sent = this.sent.filter(([name]) => name !== channel);
+      return said;
+    }
+    get feet() { return this.bounds.y + this.bounds.height; }
+    get x() { return this.bounds.x + this.bounds.width / 2; }
   }
   const pet = createPet({
     electron: {
-      BrowserWindow: Window, screen: { ...screen, getCursorScreenPoint: () => cursor },
-      Menu: { buildFromTemplate: (items: any[]) => ({ popup: () => (menu = items) }) },
-      ipcMain: { handle: (_: string, handler: any) => (command = handler) },
+      BrowserWindow: Window, screen: on,
+      Menu: { buildFromTemplate: (items: any[]) => ({ popup: () => (menu.items = items) }) },
+      ipcMain: { handle: (_: string, value: any) => (handler = value) },
       shell: {
         openPath: async (folder: string) => { opened.push(path.basename(folder)); return ""; },
         openExternal: async (url: string) => { opened.push(url); },
@@ -295,38 +320,53 @@ test("each pet has its own window; dragging moves one, and only our pages may co
     showMonitor: async (page: string) => opened.push(page), isQuitting: () => false,
     reportError: (code: string) => assert.fail(code),
   });
+  const from = (w: any) => ({ sender: w.webContents, senderFrame: w.webContents.mainFrame });
+  const command = (event: any, ...rest: unknown[]) => handler(event, ...rest);
+  const saved = () => JSON.parse(fs.readFileSync(path.join(dir, "desktop-pet.json"), "utf8"));
+  /** Picks a pet up and lets it go with its feet at this place. */
+  const drop = async (w: any, x: number, feet: number) => {
+    const start = { x: w.x, feet: w.feet };
+    on.cursor = { x: 0, y: 0 };
+    await command(from(w), "dragStart");
+    on.cursor = { x: x - start.x, y: feet - start.feet };
+    return command(from(w), "dragEnd");
+  };
+  return { dir, pet, windows, opened, menu, screen: on, from, command, saved, drop };
+}
+
+test("each pet has its own window; dragging moves one, and only our pages may command them", async (t) => {
+  const { dir, pet, windows, opened, menu, screen, from, command, saved } = desktop(t);
   await Promise.all([pet.show(), pet.show()]);
   assert.equal(windows.length, 3);
   const [codex, claude, talk] = windows;
-  const from = (w: any) => ({ sender: w.webContents, senderFrame: w.webContents.mainFrame });
   const start = { ...codex.bounds }, still = { ...claude.bounds };
   await command(from(codex), "dragStart");
-  cursor = { x: -200, y: -100 };
+  screen.cursor = { x: -200, y: -300 };
   await command(from(claude), "dragMove");
   await command(from(codex), "dragMove");
   await command(from(codex), "dragEnd");
-  assert.deepEqual([codex.bounds.x, codex.bounds.y], [start.x - 200, start.y - 100]);
+  assert.deepEqual([codex.bounds.x, codex.bounds.y], [start.x - 200, start.y - 300]);
   assert.equal(claude.bounds.x, still.x);
-  const saved = JSON.parse(fs.readFileSync(path.join(dir, "desktop-pet.json"), "utf8"));
-  assert.equal(saved.codexFeet, 660);
-  assert.equal(saved.claudeX, undefined);
+  assert.equal(saved().codexFeet, 460);
+  assert.equal(saved().claudeX, undefined);
   // Put next to each other, they greet; far apart, they do not.
-  assert.deepEqual([codex.greeted, claude.greeted], [0, 0]);
+  const greeted = () => windows.slice(0, 2).map((w) => w.heard("aiwm-pet-greet"));
+  assert.deepEqual(greeted(), [[], []]);
   await command(from(codex), "dragStart");
-  cursor = { x: 0, y: 0 };
+  screen.cursor = { x: 0, y: 0 };
   await command(from(codex), "dragEnd");
-  assert.deepEqual([codex.greeted, claude.greeted], [1, 1]);
+  assert.deepEqual(greeted(), [[{ side: "right", visit: false }], [{ side: "left", visit: false }]]);
   await command(from(codex), "folder");
   assert.ok(fs.statSync(path.join(dir, "pets")).isDirectory());
   assert.equal(opened.pop(), "pets");
   await command(from(codex), "tasks", [{ id: "a b", label: "R&D" }, { id: "c", label: "x".repeat(99) }]);
-  assert.equal(menu[0].label, "R&&D");
-  assert.equal(menu[1].label.length, 60);
+  assert.equal(menu.items[0].label, "R&&D");
+  assert.equal(menu.items[1].label.length, 60);
   // A task opens in its own app; without a link or without the app, on the platform's page.
   const thread = "11111111-2222-4333-8444-555555555555";
   let link: string | null = null;
   const asked = t.mock.method(globalThis, "fetch", async () => new Response(JSON.stringify({ url: link })));
-  menu[0].click();
+  menu.items[0].click();
   await new Promise((done) => setTimeout(done, 20));
   assert.deepEqual(opened.splice(0), ["live?session=a%20b"]);
   assert.equal(String(asked.mock.calls[0].arguments[0]), "http://127.0.0.1:4318/api/pet/link?pet=codex&session=a+b");
@@ -343,11 +383,11 @@ test("each pet has its own window; dragging moves one, and only our pages may co
   assert.equal(talk.bounds.y + talk.bounds.height, codex.bounds.y + 30);
   const over = talk.bounds.x - codex.bounds.x;
   await command(from(codex), "dragStart");
-  cursor = { x: -300, y: -50 };
+  screen.cursor = { x: -300, y: -50 };
   await command(from(codex), "dragMove");
   assert.equal(talk.bounds.x - codex.bounds.x, over);
   assert.equal(talk.bounds.y + talk.bounds.height, codex.bounds.y + 30);
-  cursor = { x: 0, y: 0 };
+  screen.cursor = { x: 0, y: 0 };
   await command(from(codex), "dragEnd");
   await assert.rejects(command(from(codex), "say", { id: "codex", gap: 0 }));
   await assert.rejects(command(from(talk), "say", { id: "other", gap: 0 }));
@@ -359,9 +399,9 @@ test("each pet has its own window; dragging moves one, and only our pages may co
   // The size menu changes only the pet it was opened on.
   const size = { ...codex.bounds };
   await command(from(claude), "menu", []);
-  menu.find((item) => item.label === "大小").submenu.at(-1).click();
+  menu.items.find((item) => item.label === "大小").submenu.at(-1).click();
   await new Promise(setImmediate);
-  assert.deepEqual([claude.bounds.width, claude.bounds.height, codex.bounds], [238, 329, size]);
+  assert.deepEqual([claude.bounds.width, claude.bounds.height, codex.bounds], [238, 305, size]);
   // Minimized by another program, a pet comes back by itself; without a taskbar button nobody could fetch it.
   t.mock.timers.enable({ apis: ["setTimeout"] });
   for (const w of [codex, claude]) { w.minimized = true; w.emit("minimize"); }
@@ -387,4 +427,127 @@ test("each pet has its own window; dragging moves one, and only our pages may co
   await assert.rejects(command(from(codex), "hide"));
   await pet.hide();
   assert.equal(codex.visible, false);
+});
+
+/** Pets on screens where time and chance are up to the test. */
+async function outside(t: TestContext, ...areas: Area[]) {
+  t.mock.timers.enable({ apis: ["setInterval", "setTimeout", "Date"] });
+  const chances: number[] = [];
+  t.mock.method(Math, "random", () => chances.shift() ?? 0.9);
+  const place = desktop(t, screens(...areas));
+  await place.pet.show();
+  const [codex, claude] = place.windows;
+  /** Lets time pass in the steps of the real thing, and tells every place a pet was at. */
+  const pass = (ms: number, w = codex) => {
+    const way: { x: number; feet: number }[] = [];
+    for (let gone = 0; gone < ms; gone += 16) {
+      t.mock.timers.tick(16);
+      way.push({ x: w.x, feet: w.feet });
+    }
+    return way;
+  };
+  const stroll = async (w: any, ...luck: number[]) => {
+    chances.splice(0, chances.length, ...luck);
+    await place.command(place.from(w), "stroll");
+  };
+  return { ...place, codex, claude, pass, stroll };
+}
+
+test("let go low down, a pet falls onto the taskbar; higher up it stays in the air", async (t) => {
+  const { codex, claude, drop, pass, saved, command, from, stroll } = await outside(t, area);
+  codex.heard("aiwm-pet-motion");
+  assert.equal((await drop(codex, 300, 600)).levels.codex, "ground");
+  const fall = pass(1000);
+  assert.ok(fall.some(({ feet }) => feet > 610 && feet < 750) && fall.every(({ x, feet }) => x === 300 && feet <= 760));
+  assert.deepEqual([codex.feet, saved().codexFeet, codex.heard("aiwm-pet-motion")], [760, 760, ["fall", null]]);
+  for (const [feet, level] of [[460, "middle"], [200, "high"]] as const) {
+    assert.equal((await drop(codex, 300, feet)).levels.codex, level);
+    pass(500);
+    assert.equal(codex.feet, feet);
+  }
+  // With a single screen there is nowhere to fly to.
+  await stroll(codex, 0, 0, 0.5);
+  pass(500);
+  assert.deepEqual([codex.x, codex.feet], [300, 200]);
+  // Fixed in place, it stays wherever it is put and does not walk off.
+  await command(from(claude), "fixed", true);
+  await drop(codex, 300, 640);
+  await stroll(codex);
+  pass(500);
+  assert.deepEqual([codex.x, codex.feet], [300, 640]);
+  // Released, it stands on the ground again.
+  await command(from(claude), "fixed", false);
+  assert.equal(codex.feet, 760);
+});
+
+test("an idle pet strolls along the taskbar, stops when needed, and visits the other one", async (t) => {
+  const { codex, claude, windows, drop, pass, saved, command, from, stroll, screen } = await outside(t, area);
+  await drop(codex, 300, 760);
+  codex.heard("aiwm-pet-motion");
+  await stroll(codex, 0.9, 0.9, 0.9);
+  const way = pass(6000);
+  assert.ok(way.every(({ x, feet }, i) => feet === 760 && (!i || (x >= way[i - 1].x && x - way[i - 1].x < 5))));
+  assert.deepEqual([codex.x, saved().codexX, codex.heard("aiwm-pet-motion")], [715, 715, ["right", null]]);
+  // Nobody walks off from under a hand.
+  screen.cursor = { x: 715, y: 700 };
+  await stroll(codex, 0.9, 0.1, 0.9);
+  assert.equal(pass(500).at(-1)!.x, 715);
+  screen.cursor = { x: 0, y: 0 };
+  // Work, or something to say, stops it on its way.
+  await stroll(codex, 0.9, 0.1, 0.9);
+  pass(1000);
+  await command(from(codex), "stand");
+  const stopped = codex.x;
+  assert.ok(stopped < 715 && stopped > 300);
+  await stroll(codex, 0.9, 0.9, 0.9);
+  pass(500);
+  await command(from(windows[2]), "say", { id: "codex", gap: 30 });
+  const speaking = codex.x;
+  assert.ok(speaking > stopped);
+  await stroll(codex);
+  assert.equal(pass(500).at(-1)!.x, speaking);
+  await command(from(windows[2]), "hush");
+  // Over to the other pet: both hear of it.
+  claude.heard("aiwm-pet-greet");
+  codex.heard("aiwm-pet-greet");
+  await stroll(codex, 0.1);
+  pass(9000);
+  assert.ok(claude.x - codex.x > 90 && claude.x - codex.x < 136);
+  assert.deepEqual([codex.heard("aiwm-pet-greet"), claude.heard("aiwm-pet-greet")], [[{ side: "right", visit: true }], [{ side: "left", visit: true }]]);
+  await command(from(codex), "walk", false);
+  const there = codex.x;
+  await stroll(codex);
+  assert.equal(pass(500).at(-1)!.x, there);
+});
+
+test("pets go on to the next screen, on foot or through the air, and back when it is unplugged", async (t) => {
+  // The second screen reaches lower, the third one only half as far down.
+  const second = { x: 1280, y: -200, width: 1920, height: 1040 }, third = { x: 3200, y: -700, width: 1280, height: 1100 };
+  const { codex, claude, drop, pass, command, from, stroll, screen } = await outside(t, area, second, third);
+  await drop(codex, 1100, 760);
+  await stroll(codex, 0.9, 0.1, 0, 0.5);
+  const walked = pass(16_000);
+  assert.deepEqual([codex.x, codex.feet], [2240, 840]);
+  assert.ok(walked.every(({ x, feet }) => (x < 1280 ? feet === 760 : feet <= 840)));
+  assert.ok(walked.every(({ feet }, i) => !i || Math.abs(feet - walked[i - 1].feet) < 20), "no leaps");
+  // As high as before, where that is still in the air.
+  await drop(claude, 1000, 400);
+  await stroll(claude, 0.1, 0, 0.5);
+  pass(9000, claude);
+  assert.deepEqual([claude.x, claude.feet, (await command(from(claude), "state")).levels.claude], [2240, 400, "middle"]);
+  // Low on the third screen, so it comes down there. Both screens show it while it passes from one to the other.
+  await stroll(claude, 0.1, 0.9, 0.5);
+  const flown = pass(12_000, claude);
+  assert.deepEqual([claude.x, claude.feet, (await command(from(claude), "state")).levels.claude], [3840, 400, "ground"]);
+  assert.ok(flown.every(({ feet }) => feet <= 400));
+  // Unless they are to stay on their screen.
+  await command(from(claude), "cross", false);
+  await drop(claude, 3840, 0);
+  await stroll(claude, 0, 0, 0.5);
+  pass(500, claude);
+  assert.equal(claude.x, 3840);
+  screen.getAllDisplays().splice(1);
+  screen.emit("display-removed");
+  pass(1000);
+  assert.deepEqual([codex.feet, codex.x, claude.x], [760, 1212, 1212]);
 });

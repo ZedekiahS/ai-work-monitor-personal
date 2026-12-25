@@ -2,10 +2,11 @@ import { useEffect, useState } from "react";
 import type { PetId, PetMood, PetStatus } from "../../core/pet";
 import { date, mutate, useResource } from "./api";
 import { Button, ErrorBox, Panel } from "./components";
-import { desktopBridge, type PetPreferences } from "./desktop";
+import { desktopBridge, type PetLevel, type PetPreferences } from "./desktop";
 import { quotaWindow } from "./observation";
 import { defaultPets, moodNames, petNames, PetCharacter, petTools, quietPet, type PetSkins } from "./pet";
 import { quotaText } from "./pet-chatter";
+import { PetScene } from "./pet-ride";
 import type { PetPose } from "./pet-art";
 import type { PetSkin } from "../../server/pet-skins";
 
@@ -16,8 +17,14 @@ const previews: [PetPose, string][] = [
   ["waiting_approval", "等你批准"], ["waiting_user", "等你回答"], ["done", "完成"], ["failed", "失败"],
   ["tired", "额度不足"], ["reset", "额度恢复"], ["break", "休息提醒"],
   ["petted", "摸头"], ["dragged", "被拎起"], ["dizzy", "晃晕"], ["greet", "打招呼"], ["wake", "睡醒"],
-  ["stretch", "伸懒腰"], ["play", "喝茶"], ["sleep", "睡觉"],
+  ["walk", "走动"], ["stretch", "伸懒腰"], ["play", "喝茶"], ["yawn", "打哈欠"], ["sleep", "睡觉"],
+  ["hover_start", "升空"], ["hover", "悬停"], ["high", "高处"], ["fly", "飞行"], ["scared", "恐高"], ["look_down", "向下看"],
+  ["high_five", "击掌"], ["wait", "安静等候"],
 ];
+/** Shown up in the air, as they are on the desktop. */
+const levels: Partial<Record<PetPose, PetLevel>> = {
+  hover_start: "middle", hover: "middle", fly: "middle", high: "high", scared: "high", look_down: "high",
+};
 /** What an unfinished pet cannot act out yet; it stands idle under the words instead. */
 const missing = (skin: PetSkin) => (skin.standard || !skin.actions.length ? [] : previews
   .filter(([pose]) => !skin.actions.some((action) => action.name === pose)).map(([, label]) => label));
@@ -50,16 +57,18 @@ function Character({ id, status, preferences, skins, preview, disabled, onChange
 }) {
   const [broken, setBroken] = useState<{ skin: string; sheet: string } | null>(null);
   const chosen = preferences[`${id}Skin`], skin = skins?.skins.find((s) => s.id === chosen);
+  const pose = preview ?? (status.mood as PetMood);
   const instead = skin?.standard ? "暂用标准动作代替" : "正在用内置形象";
   const undrawn = skin ? missing(skin) : [];
   const problem = chosen && skins && !skin ? "找不到之前选的形象，正在用内置形象。"
     : skin && broken?.skin === chosen && broken.sheet === "standard" ? "这张图不是 8 列、9 或 11 行的宠物图，正在用内置形象。"
-    : skin?.problem ? `${skin.problem}，${instead}。`
+    : skin?.problem ? `${skin.problem}${skin.actions.length ? "" : "，" + instead}。`
     : skin && broken?.skin === chosen ? `扩展动作图的尺寸不对：按 ${skin.columns} 列算，每格要是 192×208 的比例，并放得下写到的每一格。${instead}。`
     : "";
   return <section className="panel pet-card" aria-label={petNames[id]}>
-    <div className="pet-card-stage"><PetCharacter id={id} pose={preview ?? (status.mood as PetMood)} skin={skin}
-      onBroken={(sheet) => setBroken({ skin: chosen, sheet })} /></div>
+    <div className="pet-card-stage"><PetScene id={id} level={levels[pose] ?? "ground"} pose={pose} skin={skin}>
+      <PetCharacter id={id} pose={pose} skin={skin} onBroken={(sheet) => setBroken({ skin: chosen, sheet })} />
+    </PetScene></div>
     <div className="pet-card-body">
       <h2>{petNames[id]}</h2>
       <p className="muted">跟随 {petTools[id]} · {doing(status)}</p>
@@ -77,7 +86,7 @@ function Character({ id, status, preferences, skins, preview, disabled, onChange
         </select>
       </label>
       {problem ? <p className="amber" role="status">{problem}</p>
-        : undrawn.length > 0 && <p className="muted">还没画：{undrawn.join("、")}。先用待机姿势代替，状态看头上的文字。</p>}
+        : undrawn.length > 0 && <p className="muted">还没画：{undrawn.join("、")}。先用相近的姿势或待机代替，状态看头上的文字。</p>}
     </div>
   </section>;
 }
@@ -162,11 +171,19 @@ export function PetPage() {
           onChange={(e) => send("pinned", e.target.checked)} />始终置顶</label>
         <label className="check"><input type="checkbox" checked={preferences.lively} disabled={disabled}
           onChange={(e) => send("lively", e.target.checked)} />没有任务时偶尔做点小动作</label>
+        <label className="check"><input type="checkbox" checked={preferences.walk && !preferences.fixed} disabled={disabled || preferences.fixed}
+          onChange={(e) => send("walk", e.target.checked)} />没有任务时到处走动</label>
+        <label className="check"><input type="checkbox" checked={preferences.cross && preferences.walk && !preferences.fixed}
+          disabled={disabled || preferences.fixed || !preferences.walk}
+          onChange={(e) => send("cross", e.target.checked)} />可以去旁边的屏幕（在地上就走过去，在空中就飞过去）</label>
+        <label className="check"><input type="checkbox" checked={preferences.fixed} disabled={disabled}
+          onChange={(e) => send("fixed", e.target.checked)} />固定在原处，不下落也不走动</label>
+        <p className="muted">放在屏幕下面三分之一会落到任务栏上；放在中间会停在空中，GPT 娘扇翅膀，Claude 娘踩着魔法飞盘；放到最上面会先害怕几秒，再慢慢缓过来。</p>
         <label className="pet-talk">说话
           <select value={preferences.talk} disabled={disabled} onChange={(e) => send("talk", e.target.value)}>
             <option value="off">不说话</option><option value="some">偶尔</option><option value="often">经常</option>
           </select>
-          <span className="muted">台词是写好的，不联网，也不消耗额度。两位都闲着时会互相聊几句。</span>
+          <span className="muted">台词是写好的，不联网，也不消耗额度。两位都闲着时会互相聊几句，只有一位时会自言自语。</span>
         </label>
         <p className="muted">额度快用完的提醒线和休息提醒，沿用 <a className="pet-link" href="#settings">监控设置</a> 里的选项。</p>
       </div>

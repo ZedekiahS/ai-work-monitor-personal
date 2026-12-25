@@ -16,7 +16,7 @@ export interface PetSkin {
   actions: PetAction[];
   /** Cells per row of that sheet. */
   columns: number;
-  /** Why the second sheet is ignored, in words for the user. */
+  /** What is wrong with the second sheet, in words for the user. Unless some actions are left, it is not used. */
   problem: string | null;
 }
 export interface PetAction {
@@ -32,7 +32,8 @@ export const motions = ["hop", "swing", "wobble", "sway"] as const;
 export const actionNames = [
   "tired", "reset", "break", "sleep", "petted", "thinking", "reading", "coding", "command",
   "waiting_approval", "waiting_user", "done", "stretch", "play", "handoff_give", "handoff_take",
-  "idle", "dragged", "dizzy", "greet", "wake",
+  "idle", "dragged", "dizzy", "greet", "wake", "walk",
+  "hover", "hover_start", "fly", "high", "scared", "look_down", "yawn", "high_five", "wait", "prop_hover", "prop_high",
 ];
 const types: Record<string, string> = { ".png": "image/png", ".webp": "image/webp" };
 const maxSheet = 32 * 1024 * 1024;
@@ -67,9 +68,14 @@ export class PetSkins {
     const picked = value?.columns !== undefined, columns = picked ? value.columns : 8;
     if (!whole(columns, 1, 16)) return none("aiWorkMonitor 的 columns 需为 1–16");
     const seen = new Set<string>(), actions: PetAction[] = [];
+    let problem: string | null = null;
     for (const [row, action] of list.entries()) {
       const name = String(action?.name);
-      if (!actionNames.includes(name)) return none(`扩展动作里有不认识的名字「${name.slice(0, 40)}」`);
+      // A misspelt name, or one that only a later version knows, costs just that action.
+      if (!actionNames.includes(name)) {
+        problem ??= `跳过了不认识的扩展动作「${name.slice(0, 40)}」`;
+        continue;
+      }
       if (seen.has(name)) return none(`扩展动作「${name}」写了两次`);
       seen.add(name);
       let cells: number[];
@@ -91,7 +97,7 @@ export class PetSkins {
     if (!list.length) return none("pet.json 的 aiWorkMonitor 里没有 actions");
     const extra = this.picture(dir, value.spritesheetPath);
     if (!extra) return none("没有找到扩展动作图，或它不是 32 MB 以内的 PNG / WebP");
-    return { extra, actions, columns: columns as number, problem: null };
+    return { extra, actions, columns: columns as number, problem };
   }
   private read(source: PetSkin["source"], folder: string) {
     try {
@@ -103,7 +109,7 @@ export class PetSkins {
       const own = this.extra(dir, manifest.aiWorkMonitor);
       if (!sheet) {
         if (manifest.aiWorkMonitor === undefined) return null;
-        if (!own.problem && !own.actions.some((action) => action.name === "idle"))
+        if (own.extra && !own.actions.some((action) => action.name === "idle"))
           Object.assign(own, { actions: [], problem: "没有标准图时，扩展动作里至少要有 idle" });
       }
       const name = typeof manifest.displayName === "string" && manifest.displayName.trim();

@@ -13,8 +13,13 @@ contextBridge.exposeInMainWorld("aiwmDesktop", {
     ipcRenderer.on("aiwm-pet-talk", listener);
     return () => ipcRenderer.removeListener("aiwm-pet-talk", listener);
   },
+  onPetMotion: (callback) => {
+    const listener = (_event, motion) => callback(motion);
+    ipcRenderer.on("aiwm-pet-motion", listener);
+    return () => ipcRenderer.removeListener("aiwm-pet-motion", listener);
+  },
   onPetGreet: (callback) => {
-    const listener = () => callback();
+    const listener = (_event, meeting) => callback(meeting);
     ipcRenderer.on("aiwm-pet-greet", listener);
     return () => ipcRenderer.removeListener("aiwm-pet-greet", listener);
   },

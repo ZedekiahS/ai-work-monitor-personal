@@ -19,8 +19,19 @@ const rows = {
   running: { row: 7, frames: 6, ms: 120, last: 220 },
   review: { row: 8, frames: 6, ms: 150, last: 280 },
 } satisfies Record<string, Row>;
+/** Things without a pet, which it stands on in the air. */
+export type PetProp = "prop_hover" | "prop_high";
 const poseRows: Record<PetPose, Row> = {
   idle: rows.idle,
+  hover: rows.idle,
+  high: rows.idle,
+  fly: rows.idle,
+  look_down: rows.idle,
+  wait: rows.idle,
+  hover_start: rows.waving,
+  high_five: rows.waving,
+  yawn: rows.waving,
+  scared: rows.failed,
   // Asleep is the calm row slowed right down; the format has no sleeping row.
   sleep: { ...rows.idle, ms: 700, last: 1600 },
   thinking: rows.review,
@@ -38,23 +49,53 @@ const poseRows: Record<PetPose, Row> = {
   dragged: rows.right,
   stretch: rows.waving,
   play: rows.waving,
+  walk: rows.right,
   greet: rows.waving,
   wake: rows.waving,
   dizzy: rows.failed,
 };
 
-type Clip = { extra: boolean; columns: number; cells: number[]; ms: number[]; motion: string | null };
-const standardClip = ({ row, frames, ms, last }: Row): Clip => ({
-  extra: false, columns: 8, motion: null,
+/** For newer actions that a pet has no drawing of: its own actions that come close, and a movement that tells them apart. */
+const standIns: Partial<Record<PetPose, { like: PetPose[]; motion?: string }>> = {
+  walk: { like: [], motion: "waddle" },
+  hover: { like: ["idle"] },
+  high: { like: ["hover", "idle"] },
+  fly: { like: ["hover", "idle"] },
+  look_down: { like: ["high", "hover", "idle"], motion: "peek" },
+  wait: { like: ["idle"] },
+  hover_start: { like: ["greet"], motion: "hop" },
+  scared: { like: ["dragged"], motion: "tremble" },
+  yawn: { like: ["stretch"] },
+  high_five: { like: ["greet"], motion: "clap" },
+};
+/** Drawn to the right, and shown in a mirror for the left. */
+const sided = new Set<PetPose>(["walk", "fly", "high_five", "wait"]);
+
+/** `action`: which of the pet's own actions this is, if any. */
+type Clip = { action?: string; extra: boolean; columns: number; cells: number[]; ms: number[]; motion: string | null; mirrored: boolean };
+const standardClip = ({ row, frames, ms, last }: Row, motion: string | null): Clip => ({
+  extra: false, columns: 8, motion, mirrored: false,
   cells: Array.from({ length: frames }, (_, i) => row * 8 + i),
   ms: Array.from({ length: frames }, (_, i) => (i === frames - 1 ? last : ms)),
 });
-/** What to play: the pet's own action, else the standard row, else its idle action. */
-export function petClip(skin: PetSkin, pose: PetPose, facing: "left" | "right" = "right", extraWorks = true): Clip | null {
-  const own = (name: string) => (extraWorks ? skin.actions.find((action) => action.name === name) : undefined);
-  const action = own(pose) ?? (skin.standard ? undefined : own("idle"));
-  if (action) return { extra: true, columns: skin.columns, cells: action.cells, ms: action.ms, motion: action.motion };
-  return skin.standard ? standardClip(pose === "dragged" ? rows[facing] : poseRows[pose]) : null;
+export const ownAction = (skin: PetSkin, name: PetPose | PetProp) => skin.actions.find((action) => action.name === name);
+/** What to play: the pet's own action, else a similar one or the standard row, else its idle action. */
+export function petClip(skin: PetSkin, pose: PetPose | PetProp, facing: "left" | "right" = "right", extraWorks = true): Clip | null {
+  const own = (name: PetPose | PetProp) => (extraWorks ? ownAction(skin, name) : undefined);
+  const play = (action: PetSkin["actions"][number], motion: string | null = action.motion): Clip => ({
+    action: action.name, extra: true, columns: skin.columns, cells: action.cells, ms: action.ms, motion,
+    mirrored: action.name === pose && sided.has(pose as PetPose) && facing === "left",
+  });
+  const drawn = own(pose);
+  if (drawn) return play(drawn);
+  if (pose === "prop_hover" || pose === "prop_high") return null;
+  const { like = [], motion } = standIns[pose] ?? {};
+  const close = like.map(own).find((action) => action);
+  if (close) return play(close, motion);
+  // The standard sheet has a row for running to each side.
+  if (skin.standard) return pose === "dragged" || pose === "walk" ? standardClip(rows[facing], null) : standardClip(poseRows[pose], motion ?? null);
+  const idle = own("idle");
+  return idle ? play(idle, motion) : null;
 }
 
 /** How long an action takes from its first cell to its last. */
@@ -94,11 +135,13 @@ function useSheet(url: string | null, rowsOf: (width: number, height: number) =>
   return sheet?.url === url ? sheet : null;
 }
 
-const effects: Partial<Record<PetPose, string>> = { petted: "♥♥♥", greet: "✦✦✦", dizzy: "★★★", sleep: "zz" };
+const effects: Partial<Record<PetPose | PetProp, string>> = {
+  petted: "♥♥♥", greet: "✦✦✦", high_five: "✦✦✦", hover_start: "✦✦✦", dizzy: "★★★", sleep: "zz", failed: "?", scared: "💧💧",
+};
 
 /** `onBroken` says which sheet has the wrong size or cannot be read. */
 export function PetSprite({ skin, pose, facing = "right", onBroken }: {
-  skin: PetSkin; pose: PetPose; facing?: "left" | "right"; onBroken?: (sheet: "standard" | "extra") => void;
+  skin: PetSkin; pose: PetPose | PetProp; facing?: "left" | "right"; onBroken?: (sheet: "standard" | "extra") => void;
 }) {
   const standard = useSheet(skin.standard ? skinUrl(skin.id, false) : null, standardRows, () => onBroken?.("standard"));
   const last = Math.max(0, ...skin.actions.flatMap((action) => action.cells));
@@ -118,7 +161,7 @@ export function PetSprite({ skin, pose, facing = "right", onBroken }: {
   }, [current, clip]);
   const sheet = clip?.extra ? extra : standard, cell = clip?.cells[current] ?? 0;
   const place = (index: number, count: number) => `${(index / Math.max(1, count - 1)) * 100}%`;
-  return <div className="pet-sprite" aria-hidden="true">
+  return <div className={`pet-sprite to-${facing} ${clip?.mirrored ? "mirrored" : ""}`} aria-hidden="true">
     {/* The key restarts the movement together with the action. */}
     <div key={pose} className={`pet-cell ${clip?.motion ? `motion-${clip.motion}` : ""}`} style={sheet && clip ? {
       backgroundImage: `url("${sheet.url}")`,

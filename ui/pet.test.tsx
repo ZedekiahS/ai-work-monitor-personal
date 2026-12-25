@@ -7,6 +7,7 @@ import type { PetSkin } from "../server/pet-skins";
 import { Chatter, type Company, type PetReport } from "./src/pet-chatter";
 import { chats, lines } from "./src/pet-lines";
 import { Pet, petTasks, pressAt, trackShake, useNews } from "./src/pet";
+import { needsRide } from "./src/pet-ride";
 import { petClip, sheetRows, standardRows } from "./src/pet-sprite";
 
 Object.assign(globalThis, { React, IS_REACT_ACT_ENVIRONMENT: true });
@@ -58,6 +59,21 @@ test("an undrawn action falls back to the standard row, or to idle in an unfinis
   assert.equal(petClip(skin(false), "coding", "right", false), null);
   assert.deepEqual([petClip(skin(true), "coding")!.extra, petClip(skin(true), "coding")!.cells[0]], [false, 56]);
   assert.equal(petClip(skin(true), "dragged", "left")!.cells[0], 16);
+  // Newer actions borrow a similar one, with a movement of their own.
+  const seen = (value: PetSkin, ...rest: [Parameters<typeof petClip>[1], ("left" | "right")?]) => {
+    const { cells, motion, mirrored } = petClip(value, ...rest)!;
+    return [cells[0], motion, mirrored];
+  };
+  assert.deepEqual(seen(skin(true), "walk", "left"), [16, null, false]);
+  assert.deepEqual(seen(skin(false), "walk", "left"), [0, "waddle", false]);
+  const rich = { ...skin(true), actions: [action("dragged", [9]), action("hover", [30]), action("walk", [40]), action("wait", [66])] };
+  assert.deepEqual(seen(rich, "scared"), [9, "tremble", false]);
+  assert.deepEqual(seen(rich, "fly", "left"), [30, null, false]);
+  assert.deepEqual([seen(rich, "walk", "left"), seen(rich, "walk")], [[40, null, true], [40, null, false]]);
+  assert.equal(petClip(rich, "prop_hover"), null);
+  // Up in the air she needs something to stand on, unless the drawing shows it.
+  assert.deepEqual([needsRide("ground", "idle"), needsRide("middle", "coding"), needsRide("high", "scared")], [false, true, false]);
+  assert.deepEqual([needsRide("middle", "hover", skin(true)), needsRide("high", "high", rich), needsRide("high", "coding", rich)], [true, false, true]);
 });
 
 test("only quick turns from side to side make a pet dizzy", () => {
@@ -122,7 +138,7 @@ function listen(chatter: Chatter, reports: PetReport[], from: number, seconds: n
   return said;
 }
 const report = (id: "codex" | "claude", mood: PetStatus["mood"], extra: Partial<PetStatus> = {}, act: PetReport["act"] = null): PetReport =>
-  ({ id, act, status: status({ id, mood, ...extra }) });
+  ({ id, act, lift: 0, aloft: false, status: status({ id, mood, ...extra }) });
 const quota = (remaining: number) => ({ remaining, window: "7d", resetsAt: null, low: false });
 
 test("a pet says one line for what happens, and not again right away", () => {
@@ -168,10 +184,18 @@ test("they keep quiet while the user is needed, asleep, or when a number is unkn
   assert.ok(idle.length > 20);
   assert.ok(idle.every((text) => !/[{}]|\d|null|undefined/.test(text)), idle.join("\n"));
   assert.ok(all(["idle", "idle"], {}, { codex: 3, claude: 8 }).some((text) => text.includes("8 个任务")));
-  // One that was put away still reports, but nobody talks to it.
-  const alone = new Chatter(() => 0);
-  listen(alone, [report("codex", "idle"), report("claude", "idle")], noon, 20);
-  assert.deepEqual(listen(alone, [report("codex", "idle"), report("claude", "idle")], noon + 20_000, 3600, { ...both(), claude: false }), []);
+  // One that was put away still reports, but nobody talks to it. The other one talks to herself.
+  const alone = (aloft: boolean) => {
+    let seed = 7;
+    const chatter = new Chatter(() => (seed = (seed * 16807) % 2147483647) / 2147483647);
+    const pets = [{ ...report("codex", "idle"), aloft }, report("claude", "idle")];
+    listen(chatter, pets, noon, 20);
+    return listen(chatter, pets, noon + 20_000, 3 * 3600, { ...both(), claude: false });
+  };
+  const muttered = alone(false);
+  assert.ok(muttered.length > 10 && muttered.every(([id, text]) => id === "codex" && !lines.codex.aloft.includes(text)));
+  assert.ok(new Set(muttered.map(([, text]) => text)).size > 6);
+  assert.ok(alone(true).some(([, text]) => lines.codex.aloft.includes(text)));
   assert.ok(all(["sleep", "coding"]).includes("嘘……她睡着了，我们小声一点。"));
 });
 

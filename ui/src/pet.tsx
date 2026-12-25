@@ -2,10 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import type { PetId, PetMood, PetStatus, PetTask } from "../../core/pet";
 import type { PetSkin } from "../../server/pet-skins";
 import { useResource } from "./api";
-import { desktopBridge, type PetCommandValue, type PetPreferences } from "./desktop";
+import { desktopBridge, type PetCommandValue, type PetLevel, type PetMeeting, type PetMotion, type PetPreferences } from "./desktop";
 import { quotaWindow } from "./observation";
 import { PetFigure, type PetPose } from "./pet-art";
-import { quotaText } from "./pet-chatter";
+import { quotaText, works } from "./pet-chatter";
+import { needsRide, PetScene } from "./pet-ride";
 import { petClipTime, PetSprite } from "./pet-sprite";
 import { usePetReport } from "./pet-talk";
 
@@ -29,7 +30,7 @@ export const moodNames: Record<PetMood, string> = {
 };
 const quiet = new Set<PetMood>(["idle", "sleep"]);
 export const defaultPets: PetPreferences = {
-  visible: false, pinned: true, lively: true, talk: "some", opacity: 1,
+  visible: false, pinned: true, lively: true, walk: true, cross: true, fixed: false, talk: "some", opacity: 1,
   codex: true, claude: true, codexScale: 1, claudeScale: 1, codexSkin: "", claudeSkin: "",
 };
 export type PetSkins = { skins: PetSkin[]; folder: string };
@@ -58,21 +59,23 @@ export function PetCharacter({ id, pose, skin, facing, onBroken }: {
       if (sheet === "standard" || !skin.standard) setBroken(skin.id);
       onBroken?.(sheet);
     }} />
-    : <PetFigure id={id} pose={pose} />;
+    : <PetFigure id={id} pose={pose} facing={facing} />;
 }
 
-export function Pet({ status, skin, pose, facing, onOpen, onTasks, onPet }: {
-  status: ShownStatus; skin?: PetSkin; pose: PetPose; facing?: "left" | "right";
+export function Pet({ status, skin, pose, facing, level = "ground", onOpen, onTasks, onPet }: {
+  status: ShownStatus; skin?: PetSkin; pose: PetPose; facing?: "left" | "right"; level?: PetLevel;
   onOpen: (sessionId: string) => void; onTasks: (tasks: PetTask[]) => void; onPet: () => void;
 }) {
   const { quota } = status, tasks = petTasks(status);
   const hint = tasks.length > 1 ? "点击选择要打开的对话" : tasks.length ? "点击打开对话" : "";
-  return <button className="pet"
+  return <button className={`pet ${quota ? "on-quota" : ""}`}
     aria-label={[petNames[status.id], moodNames[status.mood], status.title, hint].filter(Boolean).join("，")}
     title={[status.title, hint].filter(Boolean).join("\n") || undefined}
     onClick={() => (tasks.length > 1 ? onTasks(tasks) : tasks.length ? onOpen(tasks[0].id) : onPet())}>
     <span className={`pet-bubble mood-${status.mood}`} hidden={quiet.has(status.mood)}>{moodNames[status.mood]}</span>
-    <span className="pet-stage"><PetCharacter id={status.id} pose={pose} skin={skin} facing={facing} /></span>
+    <span className="pet-stage"><PetScene id={status.id} level={level} pose={pose} facing={facing} skin={skin}>
+      <PetCharacter id={status.id} pose={pose} skin={skin} facing={facing} />
+    </PetScene></span>
     {status.tasks.length > 1 && <span className="pet-count" title={`${status.tasks.length} 个任务`}>{status.tasks.length}</span>}
     {quota && <span className={`pet-quota ${quota.low ? "low" : ""}`}
       title={`${petTools[status.id]} ${quotaWindow(quota.window)}剩余 ${quotaText(quota.remaining)}`}>
@@ -81,20 +84,33 @@ export function Pet({ status, skin, pose, facing, onOpen, onTasks, onPet }: {
   </button>;
 }
 
-const pastimes: PetPose[] = ["stretch", "play", "reading"];
-/** Now and then an idle pet does something for itself. */
-function usePastime(enabled: boolean) {
+const pastimes: Record<PetLevel, PetPose[]> = {
+  ground: ["stretch", "play", "reading"],
+  middle: ["stretch", "play", "reading", "look_down"],
+  high: ["look_down", "look_down", "look_down", "stretch", "play", "reading"],
+};
+/** Now and then an idle pet does something for itself, or goes for a walk. */
+export function usePastime({ idle, lively, level, stroll }: {
+  idle: boolean; lively: boolean; level: PetLevel; stroll: (() => void) | null;
+}) {
   const [pose, setPose] = useState<PetPose | null>(null);
+  const [round, setRound] = useState(0);
+  const latest = useRef({ stroll, level });
+  latest.current = { stroll, level };
+  const walks = !!stroll, enabled = idle && (lively || walks);
   useEffect(() => {
     if (!enabled) {
       setPose(null);
       return;
     }
-    const timer = pose
-      ? setTimeout(() => setPose(null), 4000)
-      : setTimeout(() => setPose(pastimes[Math.floor(Math.random() * pastimes.length)]), 20_000 + Math.random() * 40_000);
+    const timer = pose ? setTimeout(() => setPose(null), 4000) : setTimeout(() => {
+      const { stroll, level } = latest.current, choices = pastimes[level];
+      if (stroll && (!lively || Math.random() < 0.6)) stroll();
+      else setPose(choices[Math.floor(Math.random() * choices.length)]);
+      setRound((n) => n + 1);
+    }, (walks ? 12_000 : 20_000) + Math.random() * (walks ? 28_000 : 40_000));
     return () => clearTimeout(timer);
-  }, [enabled, pose]);
+  }, [enabled, lively, walks, pose, round]);
   return enabled ? pose : null;
 }
 
@@ -140,18 +156,41 @@ export function trackShake(press: Press, x: number, time: number) {
   return press.shaken;
 }
 
-/** Short answers to what the user does with a pet, and how long they last. */
-const reactions = { petted: 1800, greet: 1750, wake: 1350, dizzy: 2650 };
-type Reaction = keyof typeof reactions;
+/** Short things a pet does in answer to something, and how long they last. */
+const reactions = {
+  petted: 1800, greet: 1750, wake: 1350, dizzy: 2650, scared: 3500, hover_start: 1100, high_five: 1000, yawn: 2400,
+};
+type Reaction = {
+  pose: keyof typeof reactions;
+  /** She has nothing to say about it. */
+  quiet?: boolean;
+};
 const awakeFor = 2 * 60_000;
+/** How long a pet stands by while the other one works. */
+const patience = 90_000;
+
+/** What the pet does of its own accord, in the order it does it. */
+function useReactions() {
+  const [queue, setQueue] = useState<Reaction[]>([]);
+  const current = queue.at(0) ?? null;
+  useEffect(() => {
+    if (!current) return;
+    const timer = setTimeout(() => setQueue(([, ...rest]) => rest), reactions[current.pose]);
+    return () => clearTimeout(timer);
+  }, [current]);
+  return [current, (...next: Reaction[]) => setQueue(next)] as const;
+}
 
 /** One pet's transparent desktop window. */
 export function PetWindow({ id }: { id: PetId }) {
   const [preferences, setPreferences] = useState(defaultPets);
   const [revision, setRevision] = useState(0);
-  const [reaction, setReaction] = useState<{ pose: Reaction } | null>(null);
+  const [reaction, play] = useReactions();
   const [dragging, setDragging] = useState<"left" | "right" | null>(null);
   const [shaken, setShaken] = useState(false);
+  const [motion, setMotion] = useState<PetMotion | null>(null);
+  const [friendSide, setFriendSide] = useState<PetMeeting["side"]>("right");
+  const [waiting, setWaiting] = useState(false);
   const press = useRef<Press | null>(null);
   const awakeUntil = useRef(0);
   const suppressClick = useRef(false);
@@ -164,9 +203,19 @@ export function PetWindow({ id }: { id: PetId }) {
   const { status: real, told } = useNews(latest, (skin && petClipTime(skin, latest.mood)) || 1000);
   // Touching a sleeping pet wakes it for a while.
   const status = real.mood === "sleep" && Date.now() < awakeUntil.current ? { ...real, mood: "idle" as const } : real;
-  const busy = known.some((p) => p.mood === "waiting_approval" || p.mood === "waiting_user");
-  const pastime = usePastime(preferences.lively && status.mood === "idle");
-  const send = (action: string, value?: PetCommandValue) => void desktopBridge()?.pet?.(action, value).catch(() => {});
+  const { mood } = status;
+  const friend = known.find((p) => p.id !== id);
+  const friendWorks = !!friend && works.has(friend.mood);
+  const level = preferences.levels?.[id] ?? "ground";
+  const send = (action: string, value?: PetCommandValue) => desktopBridge()?.pet?.(action, value).catch(() => null);
+
+  const waits = waiting && friendWorks && mood === "idle";
+  const free = mood === "idle" && !reaction && !dragging && !waits;
+  const roams = preferences.walk && !preferences.fixed && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const pastime = usePastime({ idle: free && !motion, lively: preferences.lively, level, stroll: roams ? () => void send("stroll") : null });
+  const walking = motion === "left" || motion === "right" ? motion : null;
+  // Work, a question or being touched: she stops where she is.
+  useEffect(() => { if (walking && !free) void send("stand"); }, [walking, free]);
 
   useEffect(() => {
     document.body.classList.add("pet-mode");
@@ -174,7 +223,7 @@ export function PetWindow({ id }: { id: PetId }) {
     document.title = petNames[id];
     const bridge = desktopBridge();
     bridge?.pet?.("state").then(setPreferences).catch(() => {});
-    const unsubscribe = bridge?.onPetState?.(setPreferences);
+    const unsubscribe = [bridge?.onPetState?.(setPreferences), bridge?.onPetMotion?.(setMotion)];
     let events: EventSource | null = null, soon: ReturnType<typeof setTimeout> | null = null;
     const refresh = () => setRevision((v) => v + 1);
     const timer = setInterval(() => { if (!document.hidden) refresh(); }, 3000);
@@ -192,31 +241,66 @@ export function PetWindow({ id }: { id: PetId }) {
       events?.close();
       clearInterval(timer);
       if (soon) clearTimeout(soon);
-      unsubscribe?.();
+      for (const stop of unsubscribe) stop?.();
       document.removeEventListener("visibilitychange", visibility);
       document.body.classList.remove("pet-mode");
       document.documentElement.classList.remove("pet-mode");
     };
   }, [id]);
-  const react = (pose: Reaction) => {
-    awakeUntil.current = Date.now() + awakeFor;
-    setReaction({ pose });
-  };
-  useEffect(() => {
-    if (!reaction) return;
-    const timer = setTimeout(() => setReaction(null), reactions[reaction.pose]);
-    return () => clearTimeout(timer);
-  }, [reaction]);
-  useEffect(() => desktopBridge()?.onPetGreet?.(() => {
-    // Nobody chats while one of them needs the user.
-    if (!busy) setReaction((now) => (now?.pose === "dizzy" ? now : { pose: "greet" }));
-    awakeUntil.current = Date.now() + awakeFor;
-  }), [busy]);
 
+  const before = useRef(mood);
+  useEffect(() => {
+    // Nobody falls asleep in an instant, and new work wakes her at once.
+    if (before.current === "idle" && mood === "sleep") play({ pose: "yawn" });
+    if (before.current === "sleep" && works.has(mood)) play({ pose: "wake", quiet: true });
+    before.current = mood;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mood]);
+
+  const meet = ({ side, visit }: PetMeeting) => {
+    setFriendSide(side);
+    const asleep = [mood, friend?.mood].includes("sleep");
+    // Nobody chats while one of them needs the user, and a visitor lets the other one sleep.
+    if (known.some((p) => p.mood === "waiting_approval" || p.mood === "waiting_user") || (visit && asleep)) return;
+    awakeUntil.current = Date.now() + awakeFor;
+    // One at work goes on with it, and the other sits down quietly beside her.
+    if (works.has(mood)) return;
+    setWaiting(friendWorks);
+    if (reaction?.pose === "dizzy") return;
+    if (friendWorks) play({ pose: "greet", quiet: true });
+    else play({ pose: "greet" }, { pose: "high_five", quiet: true });
+  };
+  const met = useRef(meet);
+  met.current = meet;
+  useEffect(() => desktopBridge()?.onPetGreet?.((meeting) => met.current(meeting)), []);
+  useEffect(() => {
+    if (!waiting) return;
+    if (!friendWorks) {
+      setWaiting(false);
+      if (friend?.mood === "done" && mood === "idle") play({ pose: "high_five", quiet: true });
+      return;
+    }
+    const timer = setTimeout(() => setWaiting(false), patience);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [waiting, friendWorks]);
+
+  const touch = (pose: "petted" | "wake") => {
+    awakeUntil.current = Date.now() + awakeFor;
+    play({ pose });
+  };
+  /** Let go in the air, she first has to find her balance there. */
+  const settle = (from: PetLevel, to: PetLevel, dizzy: boolean) => {
+    const start: Reaction[] = [];
+    if (dizzy) start.push({ pose: "dizzy" });
+    else if (to === "high" && from !== "high") start.push({ pose: "scared" });
+    if (to !== "ground" && to !== from) start.push({ pose: "hover_start", quiet: true });
+    if (start.length) play(...start);
+  };
   const release = () => {
     if (press.current?.moved) {
-      if (press.current.shaken) react("dizzy");
-      send("dragEnd");
+      const dizzy = press.current.shaken;
+      void send("dragEnd")?.then((state) => settle(level, state?.levels?.[id] ?? "ground", dizzy));
       setDragging(null);
       setShaken(false);
       suppressClick.current = true;
@@ -225,12 +309,19 @@ export function PetWindow({ id }: { id: PetId }) {
     }
     press.current = null;
   };
-  const act = dragging ? (shaken ? "dizzy" : "dragged") : reaction?.pose ?? null;
-  const pose: PetPose = act ?? pastime ?? (told ? "idle" : status.mood);
-  usePetReport(pets.data && !pets.error ? { id, status, act } : null);
+  const held = dragging ? (shaken ? "dizzy" : "dragged") : null;
+  const resting: PetPose = level === "high" ? "high" : level === "middle" ? "hover" : "idle";
+  const pose: PetPose = held ?? (motion === "fall" ? "dragged" : reaction?.pose)
+    ?? (walking ? (level === "ground" ? "walk" : "fly") : waits ? "wait" : pastime ?? (told || mood === "idle" ? resting : mood));
+  const said = reaction && !reaction.quiet && reaction.pose !== "hover_start" && reaction.pose !== "high_five" ? reaction.pose : null;
+  usePetReport(pets.data && !pets.error ? {
+    id, status, act: held ?? said, aloft: level !== "ground",
+    lift: (status.quota ? 15 : 0) + (needsRide(level, pose, skin) ? 14 : 0),
+  } : null);
   return <main className="pet-window" style={{ zoom: preferences[`${id}Scale`] }}
-    onContextMenu={(e) => { e.preventDefault(); send("menu", menuItems(petTasks(status))); }}
+    onContextMenu={(e) => { e.preventDefault(); void send("menu", menuItems(petTasks(status))); }}
     onClickCapture={(e) => { if (suppressClick.current) { e.stopPropagation(); e.preventDefault(); } }}
+    onPointerEnter={() => { if (walking) void send("stand"); }}
     onPointerDown={(e) => {
       if (e.button === 0) press.current = pressAt(e.screenX, e.screenY);
     }}
@@ -242,17 +333,18 @@ export function PetWindow({ id }: { id: PetId }) {
         start.moved = true;
         awakeUntil.current = Date.now() + awakeFor;
         setDragging(e.screenX < start.x ? "left" : "right");
+        setWaiting(false);
         e.currentTarget.setPointerCapture?.(e.pointerId);
-        send("dragStart");
+        void send("dragStart");
       } else if (Math.abs(e.screenX - start.x) > 2) setDragging(e.screenX < start.x ? "left" : "right");
       start.x = e.screenX;
       if (trackShake(start, e.screenX, e.timeStamp)) setShaken(true);
-      send("dragMove");
+      void send("dragMove");
     }}
     onPointerUp={release} onPointerCancel={release}>
-    <Pet status={status} skin={skin} pose={pose} facing={dragging ?? undefined}
-      onOpen={(sessionId) => send("open", sessionId)}
-      onTasks={(tasks) => send("tasks", menuItems(tasks))}
-      onPet={() => react(status.mood === "sleep" ? "wake" : "petted")} />
+    <Pet status={status} skin={skin} pose={pose} level={level} facing={dragging ?? walking ?? friendSide}
+      onOpen={(sessionId) => void send("open", sessionId)}
+      onTasks={(tasks) => void send("tasks", menuItems(tasks))}
+      onPet={() => touch(mood === "sleep" ? "wake" : "petted")} />
   </main>;
 }
