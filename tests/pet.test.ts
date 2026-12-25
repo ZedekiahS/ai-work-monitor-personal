@@ -217,13 +217,16 @@ test("pets start on the taskbar, keep their feet in place when resized, and stay
   assert.equal(codex.x + codex.width, claude.x);
   const placed = { ...base, codexX: 600, codexFeet: 500 };
   for (const scale of [0.6, 1, 2]) {
-    const b = petBounds("codex", { ...placed, scale }, screen);
+    const b = petBounds("codex", { ...placed, codexScale: scale }, screen);
     assert.ok(Math.abs(b.x + b.width / 2 - 600) <= 1);
     assert.equal(b.y + b.height, 500);
   }
   const far = petBounds("codex", { ...base, codexX: 9000, codexFeet: -900 }, screen);
   assert.ok(far.x + far.width <= 1280 && far.y >= 0);
-  assert.deepEqual([validatePetPreferences({ codex: false, claude: false }).codex, validatePetPreferences({ scale: 9 }).scale], [true, 1]);
+  assert.deepEqual([validatePetPreferences({ codex: false, claude: false }).codex, validatePetPreferences({ codexScale: 9 }).codexScale], [true, 1]);
+  // Of different sizes, they still stand side by side at first.
+  const mixed = { ...base, claudeScale: 2 }, big = petBounds("claude", mixed, screen), small = petBounds("codex", mixed, screen);
+  assert.deepEqual([big.width, small.width, small.x + small.width], [272, 136, big.x]);
 });
 
 test("each pet has its own window; dragging moves one, and only our pages may command them", async (t) => {
@@ -290,6 +293,12 @@ test("each pet has its own window; dragging moves one, and only our pages may co
   menu[0].click();
   await new Promise(setImmediate);
   assert.deepEqual(opened, ["live?session=a%20b"]);
+  // The size menu changes only the pet it was opened on.
+  const size = { ...codex.bounds };
+  await command(from(claude), "menu", []);
+  menu.find((item) => item.label === "大小").submenu.at(-1).click();
+  await new Promise(setImmediate);
+  assert.deepEqual([claude.bounds.width, claude.bounds.height, codex.bounds], [238, 329, size]);
   // Minimized by another program, a pet comes back by itself; without a taskbar button nobody could fetch it.
   t.mock.timers.enable({ apis: ["setTimeout"] });
   for (const w of [codex, claude]) { w.minimized = true; w.emit("minimize"); }
@@ -308,7 +317,7 @@ test("each pet has its own window; dragging moves one, and only our pages may co
   t.mock.timers.reset();
   assert.deepEqual([codex.visible, claude.visible], [true, false]);
   await assert.rejects(command(from(codex), "codex", false), /至少保留一只/);
-  await assert.rejects(command(from(codex), "scale", 5));
+  await assert.rejects(command(from(codex), "codexScale", 5));
   await assert.rejects(command({ sender: {}, senderFrame: {} }, "hide"));
   await assert.rejects(command({ ...from(codex), senderFrame: { url: "http://127.0.0.1:4318/" } }, "hide"));
   codex.webContents.mainFrame.url = "https://other.example/";

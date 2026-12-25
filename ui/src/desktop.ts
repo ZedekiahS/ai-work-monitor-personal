@@ -10,10 +10,11 @@ export type PetPreferences = {
   pinned: boolean;
   /** Small things to do while there is no work. */
   lively: boolean;
-  scale: number;
   opacity: number;
   codex: boolean;
   claude: boolean;
+  codexScale: number;
+  claudeScale: number;
   /** A skin id from /api/pet/skins; empty means the built-in drawing. */
   codexSkin: string;
   claudeSkin: string;

@@ -148,6 +148,7 @@ body.pet-mode #root { min-height: 0; }
 .pet-settings code { overflow-wrap: anywhere; }
 .pet-link { color: var(--mint); text-decoration: underline; text-underline-offset: 3px; }
 .pet-slider { display: grid; grid-template-columns: 70px minmax(0, 320px) 48px; gap: 12px; align-items: center; }
+.pet-card .pet-slider { grid-template-columns: auto minmax(0, 1fr) 44px; color: var(--muted); font-size: 13px; }
 .pet-slider input { accent-color: var(--mint); width: 100%; }
 .pet-slider output { font-variant-numeric: tabular-nums; }
 @media (max-width: 1080px) { .pet-cards { grid-template-columns: minmax(0, 1fr); } }

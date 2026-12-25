@@ -27,8 +27,8 @@ export const moodNames: Record<PetMood, string> = {
 };
 const quiet = new Set<PetMood>(["idle", "sleep"]);
 export const defaultPets: PetPreferences = {
-  visible: false, pinned: true, lively: true, scale: 1, opacity: 1,
-  codex: true, claude: true, codexSkin: "", claudeSkin: "",
+  visible: false, pinned: true, lively: true, opacity: 1,
+  codex: true, claude: true, codexScale: 1, claudeScale: 1, codexSkin: "", claudeSkin: "",
 };
 export type PetSkins = { skins: PetSkin[]; folder: string };
 
@@ -193,7 +193,7 @@ export function PetWindow({ id }: { id: PetId }) {
     press.current = null;
   };
   const pose: PetPose = dragging ? (shaken ? "dizzy" : "dragged") : reaction?.pose ?? pastime ?? status.mood;
-  return <main className="pet-window" style={{ zoom: preferences.scale }}
+  return <main className="pet-window" style={{ zoom: preferences[`${id}Scale`] }}
     onContextMenu={(e) => { e.preventDefault(); send("menu", menuItems(petTasks(status))); }}
     onClickCapture={(e) => { if (suppressClick.current) { e.stopPropagation(); e.preventDefault(); } }}
     onPointerDown={(e) => {

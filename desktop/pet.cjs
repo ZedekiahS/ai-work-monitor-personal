@@ -1,5 +1,5 @@
 // The desktop pets: one small transparent window per AI, so each can be put
-// anywhere on its own. Size, opacity and the other choices apply to all of them.
+// anywhere, sized and dressed on its own. The other choices apply to all of them.
 const fs = require("node:fs");
 const path = require("node:path");
 const { randomUUID } = require("node:crypto");
@@ -11,16 +11,17 @@ const defaults = {
   visible: false,
   pinned: true,
   lively: true,
-  scale: 1,
   opacity: 1,
   codex: true,
   claude: true,
+  codexScale: 1,
+  claudeScale: 1,
   codexSkin: "",
   claudeSkin: "",
 };
 const flags = ["visible", "pinned", "lively", ...ids],
   skins = ids.map((id) => id + "Skin");
-const ranges = { scale: [0.6, 2], opacity: [0.3, 1] };
+const ranges = { codexScale: [0.6, 2], claudeScale: [0.6, 2], opacity: [0.3, 1] };
 const inRange = (key, value) => typeof value === "number" && value >= ranges[key][0] && value <= ranges[key][1];
 const validSkin = (value) => typeof value === "string" && value.length <= 300;
 
@@ -39,10 +40,11 @@ function validatePetPreferences(value) {
     }
   return next;
 }
+const widthOf = (id, preferences) => Math.round(baseWidth * preferences[id + "Scale"]);
 /** A position is the middle of the feet, so resizing never lifts a pet off its spot. */
 function petBounds(id, preferences, screen) {
-  const width = Math.round(baseWidth * preferences.scale),
-    height = Math.round(baseHeight * preferences.scale);
+  const width = widthOf(id, preferences),
+    height = Math.round(baseHeight * preferences[id + "Scale"]);
   const x = preferences[id + "X"],
     feet = preferences[id + "Feet"];
   const placed = Number.isFinite(x) && Number.isFinite(feet);
@@ -50,7 +52,8 @@ function petBounds(id, preferences, screen) {
   const right = area.x + area.width,
     floor = area.y + area.height;
   // At first they stand side by side on the taskbar, in the bottom right corner.
-  const left = placed ? Math.round(x - width / 2) : right - 24 - width * (ids.length - ids.indexOf(id));
+  const left = placed ? Math.round(x - width / 2)
+    : ids.slice(ids.indexOf(id)).reduce((edge, other) => edge - widthOf(other, preferences), right - 24);
   const top = (placed ? feet : floor) - height;
   return {
     width,
@@ -213,7 +216,7 @@ function createPet({
         {
           label: "大小",
           submenu: [["小", 0.75], ["标准", 1], ["大", 1.35], ["特大", 1.75]].map(([label, scale]) => ({
-            label, type: "radio", checked: preferences.scale === scale, click: run(() => change({ scale })),
+            label, type: "radio", checked: preferences[id + "Scale"] === scale, click: run(() => change({ [id + "Scale"]: scale })),
           })),
         },
         { type: "separator" },
@@ -254,7 +257,9 @@ function createPet({
           const friend = windowOf(ids.find((other) => other !== id));
           if (friend?.isVisible()) {
             const near = friend.getBounds();
-            if (Math.hypot(near.x - bounds.x, near.y - bounds.y) < bounds.width * 1.2)
+            const across = near.x + near.width / 2 - bounds.x - bounds.width / 2,
+              down = near.y + near.height - bounds.y - bounds.height;
+            if (Math.hypot(across, down) < (near.width + bounds.width) * 0.6)
               for (const target of [window, friend]) target.webContents.send("aiwm-pet-greet");
           }
         }
@@ -286,7 +291,8 @@ function createPet({
         if (!value && ids.includes(action) && !ids.some((id) => id !== action && preferences[id]))
           throw Error("至少保留一只桌宠；不想显示时可以收起。");
         return change({ [action]: value });
-      case "scale":
+      case "codexScale":
+      case "claudeScale":
       case "opacity":
         if (!inRange(action, value)) throw Error("无效的桌宠设置");
         return change({ [action]: value });

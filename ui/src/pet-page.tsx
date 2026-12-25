@@ -30,9 +30,22 @@ function doing(status: PetStatus) {
   return title ? `${moodNames[mood]} · ${title}` : moodNames[mood];
 }
 
+type Change = (action: string, value: string | boolean | number) => void;
+function Slider({ label, name, value, min, max, disabled, onChange }: {
+  label: string; name?: string; value: number; min: number; max: number; disabled: boolean; onChange: (value: number) => void;
+}) {
+  const percent = Math.round(value * 100);
+  return <label className="pet-slider">
+    <span>{label}</span>
+    <input type="range" aria-label={name} min={min} max={max} step={5} disabled={disabled} value={percent}
+      onChange={(e) => onChange(Number(e.target.value) / 100)} />
+    <output>{percent}%</output>
+  </label>;
+}
+
 function Character({ id, status, preferences, skins, preview, disabled, onChange }: {
   id: PetId; status: PetStatus; preferences: PetPreferences; skins: PetSkins | null; preview: PetPose | null;
-  disabled: boolean; onChange: (action: string, value: string | boolean) => void;
+  disabled: boolean; onChange: Change;
 }) {
   const [broken, setBroken] = useState<{ skin: string; sheet: string } | null>(null);
   const chosen = preferences[`${id}Skin`], skin = skins?.skins.find((s) => s.id === chosen);
@@ -54,6 +67,8 @@ function Character({ id, status, preferences, skins, preview, disabled, onChange
         : id === "claude" ? "没有最新额度，打开一次 Claude 桌面版的托盘用量面板后更新" : "没有最新额度"}</p>
       <label className="check"><input type="checkbox" checked={preferences[id]} disabled={disabled}
         onChange={(e) => onChange(id, e.target.checked)} />在桌面显示</label>
+      <Slider label="大小" name={`${petNames[id]}的大小`} min={60} max={200} disabled={disabled}
+        value={preferences[`${id}Scale`]} onChange={(value) => onChange(`${id}Scale`, value)} />
       <label className="pet-skin">形象
         <select value={skin ? chosen : ""} disabled={disabled} onChange={(e) => onChange(`${id}Skin`, e.target.value)}>
           <option value="">内置占位形象</option>
@@ -117,12 +132,6 @@ export function PetPage() {
     catch (e) { setError(errorText(e)); }
   }
   const disabled = !desktop || !ready;
-  const slider = (key: "scale" | "opacity", label: string, min: number, max: number) => <label className="pet-slider">
-    <span>{label}</span>
-    <input type="range" min={min} max={max} step={5} disabled={disabled} value={Math.round(preferences[key] * 100)}
-      onChange={(e) => send(key, Number(e.target.value) / 100)} />
-    <output>{Math.round(preferences[key] * 100)}%</output>
-  </label>;
   return <div className="pet-page">
     <header className="page-heading"><div><h1>桌宠</h1>
       <p>每个 AI 一只，在桌面上演出它正在做什么。点一下打开对应任务，右键有更多选项。</p></div>
@@ -146,8 +155,8 @@ export function PetPage() {
     </Panel>
     <Panel title="外观与行为">
       <div className="pet-settings">
-        {slider("scale", "大小", 60, 200)}
-        {slider("opacity", "不透明度", 30, 100)}
+        <Slider label="不透明度" min={30} max={100} disabled={disabled} value={preferences.opacity}
+          onChange={(value) => send("opacity", value)} />
         <label className="check"><input type="checkbox" checked={preferences.pinned} disabled={disabled}
           onChange={(e) => send("pinned", e.target.checked)} />始终置顶</label>
         <label className="check"><input type="checkbox" checked={preferences.lively} disabled={disabled}
