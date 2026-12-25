@@ -1,9 +1,12 @@
 // Decides what the pets say and when. The words are in pet-lines.ts, the bubble
 // that shows them in pet-talk.tsx.
 import type { PetId, PetMood, PetStatus } from "../../core/pet";
+import type { PetPreferences } from "./desktop";
 import { chats, lines, type Chat, type Occasion } from "./pet-lines";
 
-export type Talk = "off" | "some" | "often";
+type Talk = PetPreferences["talk"];
+/** How much they may say, and which of them are on the desktop. */
+export type Company = Pick<PetPreferences, "talk" | PetId>;
 /** What the user is doing with a pet right now. */
 export type PetAct = "petted" | "dizzy" | "wake" | "dragged" | "greet";
 /** Sent by a pet's window whenever it draws itself, at least every few seconds. */
@@ -44,7 +47,9 @@ export class Chatter {
   private nextChat = 0;
   constructor(private random: () => number = Math.random) {}
 
-  hear(report: PetReport, now: number, talk: Talk) {
+  hear(report: PetReport, now: number, { talk, ...shown }: Company) {
+    // The window of a pet that was put away is only hidden, and goes on reporting.
+    if (!shown[report.id]) return;
     const before = this.pets.get(report.id);
     this.pets.set(report.id, { ...report, at: now });
     const { id, act, status: { mood } } = report;
@@ -56,8 +61,8 @@ export class Chatter {
   }
 
   /** What to show now; called a few times a second. */
-  tick(now: number, talk: Talk): Speech | null {
-    for (const [id, pet] of this.pets) if (now - pet.at > goneAfter) this.pets.delete(id);
+  tick(now: number, { talk, ...shown }: Company): Speech | null {
+    for (const [id, pet] of this.pets) if (!shown[id] || now - pet.at > goneAfter) this.pets.delete(id);
     if (talk === "off") {
       this.stop();
       return null;

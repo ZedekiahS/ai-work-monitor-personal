@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 import type { PetId } from "../../core/pet";
 import { useResource } from "./api";
 import { desktopBridge, type PetTalkPlace } from "./desktop";
-import { Chatter, type PetReport, type Speech, type Talk } from "./pet-chatter";
+import { Chatter, type Company, type PetReport, type Speech } from "./pet-chatter";
 
 const channelName = "aiwm-pets";
 /** For a pet's window: tells the bubble how the pet is and what is being done to it. */
@@ -36,16 +36,16 @@ export function PetTalkWindow() {
   useEffect(() => {
     document.documentElement.classList.add("pet-mode");
     document.body.classList.add("pet-mode");
-    let talk: Talk = "off";
+    let company: Company = { talk: "off", codex: false, claude: false };
     const bridge = desktopBridge(), brain = chatter.current!;
-    bridge?.pet?.("state").then((state) => { talk = state.talk; }).catch(() => {});
+    bridge?.pet?.("state").then((state) => { company = state; }).catch(() => {});
     const unsubscribe = [
-      bridge?.onPetState?.((state) => { talk = state.talk; }),
+      bridge?.onPetState?.((state) => { company = state; }),
       bridge?.onPetTalk?.(setPlace),
     ];
     const channel = new BroadcastChannel(channelName);
-    channel.onmessage = ({ data }: MessageEvent<PetReport>) => brain.hear(data, Date.now(), talk);
-    const timer = setInterval(() => setSpeech(brain.tick(Date.now(), talk)), 300);
+    channel.onmessage = ({ data }: MessageEvent<PetReport>) => brain.hear(data, Date.now(), company);
+    const timer = setInterval(() => setSpeech(brain.tick(Date.now(), company)), 300);
     return () => {
       clearInterval(timer);
       channel.close();

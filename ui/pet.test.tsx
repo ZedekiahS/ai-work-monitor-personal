@@ -4,7 +4,7 @@ import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import type { PetStatus } from "../core/pet";
 import type { PetSkin } from "../server/pet-skins";
-import { Chatter, type PetReport } from "./src/pet-chatter";
+import { Chatter, type Company, type PetReport } from "./src/pet-chatter";
 import { chats, lines } from "./src/pet-lines";
 import { Pet, petTasks, pressAt, trackShake } from "./src/pet";
 import { petClip, sheetRows, standardRows } from "./src/pet-sprite";
@@ -71,13 +71,14 @@ test("only quick turns from side to side make a pet dizzy", () => {
   assert.equal(drag([[8, 100], [-8, 200], [8, 300], [-8, 400], [8, 500]]), false);
 });
 
+const both = (talk: Company["talk"] = "often"): Company => ({ talk, codex: true, claude: true });
 /** Plays a stretch of time and returns every line that was said. */
-function listen(chatter: Chatter, reports: PetReport[], from: number, seconds: number, talk: "some" | "often" = "often") {
+function listen(chatter: Chatter, reports: PetReport[], from: number, seconds: number, company = both()) {
   const said: [string, string][] = [];
   let last: unknown = null;
   for (let now = from; now < from + seconds * 1000; now += 300) {
-    if ((now - from) % 3000 === 0) for (const report of reports) chatter.hear(report, now, talk);
-    const speech = chatter.tick(now, talk);
+    if ((now - from) % 3000 === 0) for (const report of reports) chatter.hear(report, now, company);
+    const speech = chatter.tick(now, company);
     if (speech && speech !== last) said.push([speech.id, speech.text]);
     last = speech;
   }
@@ -95,7 +96,7 @@ test("a pet says one line for what happens, and not again right away", () => {
   assert.deepEqual(listen(chatter, [report("codex", "coding")], noon + 30_000, 10), []);
   assert.deepEqual(listen(chatter, [report("codex", "waiting_approval")], noon + 42_000, 10), []);
   assert.deepEqual(listen(chatter, [report("codex", "coding", {}, "petted")], noon + 54_000, 10), [["codex", lines.codex.petted[0]]]);
-  assert.equal(chatter.tick(noon + 65_000, "off"), null);
+  assert.equal(chatter.tick(noon + 65_000, both("off")), null);
 });
 
 test("idle pets talk to each other with real numbers, and real news cuts them short", () => {
@@ -111,8 +112,8 @@ test("idle pets talk to each other with real numbers, and real news cuts them sh
   cut.today = { codex: 12, claude: 5 };
   let now = noon;
   for (; ; now += 300) {
-    for (const x of idle) cut.hear(x, now, "often");
-    if (cut.tick(now, "often")?.text.startsWith("今天我 12")) break;
+    for (const x of idle) cut.hear(x, now, both());
+    if (cut.tick(now, both())?.text.startsWith("今天我 12")) break;
   }
   const failed = listen(cut, [report("codex", "idle"), report("claude", "failed")], now + 300, 12);
   assert.deepEqual(failed, [["claude", lines.claude.failed[0]]]);
@@ -131,13 +132,17 @@ test("they keep quiet while the user is needed, asleep, or when a number is unkn
   assert.ok(idle.length > 20);
   assert.ok(idle.every((text) => !/[{}]|\d|null|undefined/.test(text)), idle.join("\n"));
   assert.ok(all(["idle", "idle"], {}, { codex: 3, claude: 8 }).some((text) => text.includes("8 个任务")));
+  // One that was put away still reports, but nobody talks to it.
+  const alone = new Chatter(() => 0);
+  listen(alone, [report("codex", "idle"), report("claude", "idle")], noon, 20);
+  assert.deepEqual(listen(alone, [report("codex", "idle"), report("claude", "idle")], noon + 20_000, 3600, { ...both(), claude: false }), []);
   assert.ok(all(["sleep", "coding"]).includes("嘘……她睡着了，我们小声一点。"));
 });
 
 test("every line fits its bubble and every number in it is known", () => {
   const chatter = new Chatter(() => 0);
   chatter.today = { codex: 12, claude: 34 };
-  for (const x of ["codex", "claude"] as const) chatter.hear(report(x, "coding", { tasks: [{ id: "a", title: "A", mood: "coding" }], quota: quota(8) }), noon, "often");
+  for (const x of ["codex", "claude"] as const) chatter.hear(report(x, "coding", { tasks: [{ id: "a", title: "A", mood: "coding" }], quota: quota(8) }), noon, both());
   const fill = (line: string, id: "codex" | "claude") => (chatter as unknown as { fill(l: string, id: string, now: number): string | null }).fill(line, id, noon);
   const every = [...(["codex", "claude"] as const).flatMap((id) => Object.values(lines[id]).flat().map((line) => [id, line] as const)), ...chats.flatMap((chat) => chat.says)];
   for (const [id, line] of every) {
