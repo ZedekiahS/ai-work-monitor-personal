@@ -262,21 +262,16 @@ test(
           assert.equal((await request(endpoint, "POST", { folder })).status, 404);
         }
       });
-      await t.test("模型测试：出题、贴回答、打分和删除，未登录不能访问", async () => {
+      await t.test("模型测试：体检记录、预计用量、六维图数据都能读到，未登录不能访问", async () => {
         assert.equal((await fetch(base + "/api/model-test")).status, 401);
-        const started = await request("/api/model-test/start", "POST", { product: "claude", model: "demo", parts: ["coding"] });
-        assert.equal(started.status, 200, JSON.stringify(started.data));
-        const { id } = started.data;
-        const { data: { prompt } } = await request(`/api/model-test/prompt?id=${id}&part=coding`);
-        assert.match(prompt, /名为 solve 的函数/);
-        assert.equal((await request("/api/model-test/answer", "POST", { id, part: "coding", text: "不会" })).status, 400);
-        const graded = await request("/api/model-test/answer", "POST", { id, part: "coding", text: "【1】\nfunction solve() { return -1; }" });
-        assert.deepEqual([graded.data.parts[0].right, graded.data.parts[0].total], [0, 10]);
-        assert.match((await request("/api/model-test/run?id=" + id)).data.parts[0].verdicts[0].got, /得到 -1/);
-        const signal = await request("/api/model-test/signal"), estimate = await request("/api/model-test/estimate?model=demo&effort=&parts=6");
-        assert.deepEqual([signal.data.rows, estimate.data.percent], [[], null]);
-        assert.equal((await request("/api/model-test/delete", "POST", { id })).status, 200);
-        assert.deepEqual((await request("/api/model-test")).data.runs, []);
+        const { data } = await request("/api/model-test");
+        assert.deepEqual([data.requests, data.waitMinutes, data.runs], [8, 5, []]);
+        const [signal, estimate, board] = await Promise.all(["/signal", "/estimate?model=demo&effort=", "/leaderboard"].map((route) => request("/api/model-test" + route)));
+        assert.deepEqual([signal.data.rows, estimate.data.percent, estimate.data.left], [[], null, null]);
+        assert.deepEqual([board.data.axes.length, board.data.used], [6, []]);
+        assert.match(board.data.dates.web, /^\d{4}-\d{2}-\d{2}$/);
+        assert.equal((await request("/api/model-test/start", "POST", { model: "a b" })).status, 400);
+        assert.equal((await request("/api/model-test/run?id=missing")).status, 400);
         assert.equal((await request("/api/model-test/missing")).status, 404);
       });
       await t.test("缓存读取占比的可核对输入在每日明细和用量报表中一致", async () => {

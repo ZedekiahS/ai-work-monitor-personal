@@ -1,5 +1,6 @@
 // What 「模型测试」 reads from usage already recorded: how much weekly quota a run
 // may take, and whether reasoning keeps stopping at one exact length.
+import { stuckAt } from "./model-checkup.js";
 import type { Usage } from "./model.js";
 
 export type SignalRow = {
@@ -10,8 +11,6 @@ export type SignalRow = {
   stuck: number;
   verdict: "few" | "watch" | "normal";
 };
-/** Users reported Codex answers cut off at exactly this many reasoning tokens. */
-export const stuckAt = 516;
 export const signalNeeds = 50;
 export function reasoningSignal(points: Iterable<{ model: string; reasoning: number }>): SignalRow[] {
   const rows = new Map<string, { long: number; stuck: number }>();
@@ -56,29 +55,26 @@ export function costPerPercent(quota: QuotaPoint[], costs: { at: string; cost: n
   return [at(0.25), at(0.75)];
 }
 
-/** Output tokens of one question when this model has not been measured yet. */
-const guessedPerQuestion = [2_000, 5_000] as const;
-/** Codex's own instructions come with every part. */
-const inputPerPart = 14_000;
+/** Output tokens of one request when this model has not been measured yet. */
+const guessedPerRequest = [1_000, 3_000] as const;
+/** Codex's own instructions come with every request. */
+const inputPerRequest = 14_000;
 export type Estimate = {
   output: [number, number];
   /** Share of the weekly quota, or null when it cannot be worked out. */
   percent: [number, number] | null;
-  /** True when earlier runs of the same model and effort give the figure. */
+  /** True when earlier check-ups of the same model and effort give the figure. */
   measured: boolean;
 };
 export function estimateRun(
-  parts: number, questions: number, earlier: Usage[],
-  costOf: (usage: Usage) => number | null, perPercent: [number, number] | null,
+  requests: number, earlier: Usage[], costOf: (usage: Usage) => number | null, perPercent: [number, number] | null,
 ): Estimate {
   const mean = earlier.reduce((sum, u) => sum + u.output, 0) / earlier.length;
-  const output: [number, number] = earlier.length ? [mean * parts * 0.7, mean * parts * 1.4] : [guessedPerQuestion[0] * questions * parts, guessedPerQuestion[1] * questions * parts];
-  const cost = output.map((o) => {
-    const input = inputPerPart * parts;
-    return costOf({ input, cached: 0, output: o, reasoning: 0, total: input + o });
-  });
+  const each = earlier.length ? [mean * 0.7, mean * 1.4] : guessedPerRequest;
+  const input = inputPerRequest * requests, output: [number, number] = [Math.round(each[0] * requests), Math.round(each[1] * requests)];
+  const cost = output.map((o) => costOf({ input, cached: 0, output: o, reasoning: 0, total: input + o }));
   return {
-    output: [Math.round(output[0]), Math.round(output[1])],
+    output,
     percent: perPercent && cost[0] !== null && cost[1] !== null ? [cost[0] / perPercent[1], cost[1] / perPercent[0]] : null,
     measured: earlier.length > 0,
   };

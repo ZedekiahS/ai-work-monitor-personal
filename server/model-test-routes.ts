@@ -1,13 +1,14 @@
 // HTTP surface of 「模型测试」, kept apart so server/index.ts only hands requests over.
+import { axes, namesOnBoard, type Leaderboard } from "../core/leaderboard.js";
+import { checkupRequests, waitMinutes } from "../core/model-checkup.js";
 import { costPerPercent, estimateRun, reasoningSignal, type Estimate, type QuotaPoint } from "../core/model-test-usage.js";
-import { perDimension } from "../core/model-test.js";
 import type { Usage } from "../core/model.js";
 import type { Store } from "../core/store.js";
 import { estimateCost } from "../core/usage-report.js";
+import { LeaderboardFile } from "./leaderboard.js";
 import type { McpManager } from "./mcp-manager.js";
+import { ModelCheckups, type CheckupSummary } from "./model-checkup.js";
 import { codexAsk, codexModels, type CodexModel } from "./model-test-codex.js";
-import { runCode } from "./model-test-sandbox.js";
-import { ModelTests } from "./model-test.js";
 
 const dayMs = 24 * 3_600_000, lookBackDays = 30, weekMinutes = "10080";
 const keepFor = 10 * 60_000;
@@ -22,12 +23,18 @@ function kept<T>(load: () => T) {
   };
 }
 
+export type QuotaLeft = { percent: number; resetsAt: string };
+export type LeaderboardView = Leaderboard & { axes: typeof axes; used: string[] };
+export type CheckupList = { requests: number; waitMinutes: number; runs: CheckupSummary[] };
+
 export class ModelTestRoutes {
-  private tests: ModelTests;
+  private checkups: ModelCheckups;
+  private board: LeaderboardFile;
   private models: () => Promise<CodexModel[]> = kept(() => codexModels());
-  constructor(dataDir: string, private store: Store, mcp: McpManager, tests?: ModelTests) {
+  constructor(dataDir: string, private store: Store, mcp: McpManager) {
     const servers = async () => (await mcp.scan()).servers.filter((s) => s.client === "codex").map((s) => s.name);
-    this.tests = tests ?? new ModelTests(dataDir, codexAsk(servers), runCode());
+    this.checkups = new ModelCheckups(dataDir, codexAsk(servers));
+    this.board = new LeaderboardFile(dataDir);
   }
   private since = () => new Date(Date.now() - lookBackDays * dayMs).toISOString();
   private costOf = (model: string) => {
@@ -47,17 +54,29 @@ export class ModelTestRoutes {
       return cost === null ? [] : [{ at: point.at, cost }];
     }));
   });
-  private estimate(model: string, effort: string, parts: number): Estimate {
-    return estimateRun(parts, perDimension, this.tests.measured(model, effort), this.costOf(model), this.perPercent());
+  private estimate(model: string, effort: string, drawing: boolean): Estimate & { left: QuotaLeft | null } {
+    const left = this.store.db.prepare(`SELECT json_extract(json,'$.remainingPercent') percent, json_extract(json,'$.resetsAt') resetsAt FROM quotas
+      WHERE pool='codex' AND window=? AND coalesce(json_extract(json,'$.provider'),'codex')='codex' ORDER BY observed_at DESC LIMIT 1`).get(weekMinutes) as QuotaLeft | undefined;
+    return {
+      // A drawing is a much longer answer than the others.
+      ...estimateRun(checkupRequests + (drawing ? 3 : 0), this.checkups.measured(model, effort), this.costOf(model), this.perPercent()),
+      // A figure from before the reset says nothing about now.
+      left: left && typeof left.percent === "number" && Date.parse(left.resetsAt ?? "") > Date.now() ? left : null,
+    };
+  }
+  private withUsed(board: Leaderboard): LeaderboardView {
+    const used = this.store.db.prepare("SELECT model FROM usage_points WHERE occurred_at>=? GROUP BY model ORDER BY count(*) DESC").all(this.since()) as { model: string }[];
+    /** Models of the last 30 days that are on the list, the most used first. */
+    return { axes, ...board, used: namesOnBoard(board, used.map((u) => String(u.model))) };
   }
   /** Undefined for an address that is not part of this tool. */
   async get(route: string, params: URLSearchParams): Promise<unknown> {
     switch (route) {
-      case "": return this.tests.list();
-      case "/run": return this.tests.detail(params.get("id"));
-      case "/prompt": return { prompt: this.tests.prompt(params.get("id"), params.get("part")) };
+      case "": return { requests: checkupRequests, waitMinutes, runs: this.checkups.list() } satisfies CheckupList;
+      case "/run": return this.checkups.detail(params.get("id"));
+      case "/leaderboard": return this.withUsed(this.board.read());
       case "/models": return { models: await this.models() };
-      case "/estimate": return this.estimate(params.get("model") ?? "", params.get("effort") ?? "", Math.min(6, Math.max(0, Number(params.get("parts")) || 0)));
+      case "/estimate": return this.estimate(params.get("model") ?? "", params.get("effort") ?? "", params.get("drawing") === "1");
       case "/signal": return {
         days: lookBackDays,
         rows: reasoningSignal(this.store.reportPoints(this.since(), "9999", "codex")
@@ -71,13 +90,12 @@ export class ModelTestRoutes {
   }
   async post(route: string, input: any): Promise<unknown> {
     switch (route) {
-      case "/start": return this.tests.create(input);
-      case "/retry": return this.tests.retry(input?.id);
-      case "/answer": return this.tests.paste(input?.id, input?.part, input?.text);
-      case "/checks": return this.tests.setChecks(input?.id, input?.checks);
-      case "/stop": await this.tests.stop(input?.id); return { ok: true };
-      case "/delete": await this.tests.remove(input?.id); return { ok: true };
+      case "/start": return this.checkups.create(input);
+      case "/retry": return this.checkups.retry(input?.id);
+      case "/stop": await this.checkups.stop(input?.id); return { ok: true };
+      case "/delete": await this.checkups.remove(input?.id); return { ok: true };
+      case "/leaderboard": return this.withUsed(await this.board.refresh());
     }
   }
-  stop() { return this.tests.stop(); }
+  stop() { return this.checkups.stop(); }
 }

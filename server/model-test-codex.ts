@@ -1,23 +1,53 @@
-// Asks one part of 「模型测试」 through the user's own Codex CLI, without tools, and
-// leaves no session behind.
+// Sends one request of 「模型体检」 through the user's own Codex CLI, without tools,
+// and leaves no session behind.
 import { spawn, execFile } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { quotaCommandArgs, QuotaRpc } from "../collector/quota-wire.js";
+import type { Reroute } from "../core/model-checkup.js";
 import type { Usage } from "../core/model.js";
 import { cliCommand } from "./environment.js";
 
-export type Reply = { text: string; usage: Usage | null; usedTools: boolean };
+export type Reply = {
+  text: string; usage: Usage | null; usedTools: boolean;
+  /** Set when Codex says that another model answers. */
+  rerouted: Reroute | null;
+  /** Model names in the service's own replies; empty when they could not be read. */
+  served: string[];
+};
 export type Ask = (question: { model: string; effort: string; prompt: string; signal: AbortSignal }) => Promise<Reply>;
 export type CodexModel = { id: string; name: string; isDefault: boolean; efforts: string[]; defaultEffort: string };
 type Command = [string, ...string[]];
 
-const timeout = 30 * 60_000, outputLimit = 8 * 1024 * 1024;
+const timeout = 15 * 60_000, outputLimit = 8 * 1024 * 1024;
 /** Ways to act on the computer or the web; a question must be answered by thinking. */
 const unwanted = ["hooks", "shell_tool", "unified_exec", "code_mode_host"];
 const childEnv = () => Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.toUpperCase().startsWith("AIWM_")));
+
+/** Codex names the answering model only in these logs: the first over HTTP, the second over WebSocket. */
+const logs = "off,codex_api::sse::responses=trace,tungstenite::protocol=trace,tungstenite::protocol::frame=off";
+/** Takes the model names out of the log. Everything else in it is dropped unread. */
+export function servedModels(stream: NodeJS.ReadableStream) {
+  const names = new Set<string>();
+  let line = "";
+  const read = (text: string) => {
+    const from = text.search(/(?<=(?:SSE event: |Received message )\s*)\{/);
+    if (from < 0 || !text.includes('"model"')) return;
+    try {
+      const event = JSON.parse(text.slice(from)), name = event.response?.model;
+      if (/^response\./.test(event.type) && typeof name === "string" && /^[\w.:/@-]{1,80}$/.test(name)) names.add(name);
+    } catch { /* Not one of the service's replies. */ }
+  };
+  stream.setEncoding("utf8").on("data", (chunk: string) => {
+    const lines = (line + chunk).split("\n");
+    line = lines.pop()!;
+    if (line.length > outputLimit) line = "";
+    lines.forEach(read);
+  });
+  return { names: () => { read(line); return [...names]; } };
+}
 
 /** Codex refuses to start when told to switch a feature it does not know. */
 async function knownFeatures([command, ...prefix]: Command) {
@@ -30,13 +60,17 @@ async function knownFeatures([command, ...prefix]: Command) {
 }
 
 /** What `codex exec --json` prints, one event per line. */
-export function readEvents(output: string): Reply & { error: string | null } {
-  let text = "", usage: Usage | null = null, error: string | null = null, usedTools = false;
+export function readEvents(output: string): Omit<Reply, "served"> & { error: string | null } {
+  let text = "", usage: Usage | null = null, error: string | null = null, usedTools = false, rerouted: Reroute | null = null;
   for (const line of output.split("\n")) {
     let event: any;
     try { event = JSON.parse(line); } catch { continue; }
     if (event?.type === "item.completed") {
       if (event.item?.type === "agent_message") text = String(event.item.text ?? "");
+      else if (event.item?.type === "error") {
+        const notice = String(event.item.message ?? "").match(/^model rerouted: (\S+) -> (\S+)(?: \((\w+)\))?/);
+        if (notice) rerouted = { from: notice[1], to: notice[2], reason: notice[3] ?? "" };
+      }
       else if (/command|tool|search|file_change/.test(String(event.item?.type))) usedTools = true;
     } else if (event?.type === "turn.completed" && event.usage) {
       const n = (key: string) => Number(event.usage[key]) || 0;
@@ -50,7 +84,7 @@ export function readEvents(output: string): Reply & { error: string | null } {
     }
   }
   // A dropped connection that Codex recovered from is reported as an error too.
-  return { text, usage, usedTools, error: usage ? null : error };
+  return { text, usage, usedTools, rerouted, error: usage ? null : error };
 }
 
 export function codexAsk(mcpServers: () => Promise<string[]>, selected?: Command, limit = timeout): Ask {
@@ -69,7 +103,7 @@ export function codexAsk(mcpServers: () => Promise<string[]>, selected?: Command
         ...servers.filter((name) => /^[\w-]+$/.test(name)).flatMap((name) => ["-c", `mcp_servers.${name}.enabled=false`]),
         "-",
       ];
-      const child = spawn(command[0], [...command.slice(1), ...args], { cwd: temp, env: childEnv(), windowsHide: true, stdio: "pipe" });
+      const child = spawn(command[0], [...command.slice(1), ...args], { cwd: temp, env: { ...childEnv(), RUST_LOG: logs }, windowsHide: true, stdio: "pipe" });
       let output = "", late = false;
       const kill = () => {
         // Codex installed through npm is a script that starts the real program.
@@ -82,8 +116,7 @@ export function codexAsk(mcpServers: () => Promise<string[]>, selected?: Command
         output += chunk;
         if (output.length > outputLimit) kill();
       });
-      // Drained and dropped: it can hold paths and account details.
-      child.stderr.resume();
+      const served = servedModels(child.stderr);
       child.stdin.on("error", () => {});
       child.stdin.end(prompt);
       try {
@@ -93,7 +126,7 @@ export function codexAsk(mcpServers: () => Promise<string[]>, selected?: Command
         const { error, ...reply } = readEvents(output);
         if (error) throw Error(`Codex 返回：${error.slice(0, 300)}`);
         if (code !== 0 || !reply.text) throw Error("Codex 没有返回回答，请先确认它能正常对话");
-        return reply;
+        return { ...reply, served: served.names() };
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === "ENOENT") throw Error("找不到 Codex 程序，请先安装 Codex");
         throw error;

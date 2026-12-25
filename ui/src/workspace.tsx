@@ -44,7 +44,7 @@ export const tools = [
     id: "model-test",
     title: "模型测试",
     icon: "radar",
-    description: "出题测 AI 的六项能力，或找榜单看",
+    description: "查 Codex 有没有换模型，看各家强项",
   },
   {
     id: "references",
