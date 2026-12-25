@@ -24,7 +24,8 @@ function codexDeclarations(source: string): Promise<unknown> {
   const script = "import json,sys,tomllib; c=tomllib.loads(sys.stdin.buffer.read().decode('utf-8-sig')); sys.stdout.buffer.write(json.dumps(c.get('mcp_servers',{}),ensure_ascii=True,default=str).encode('ascii'))";
   return new Promise((resolve, reject) => {
     const child = execFile(win ? "py.exe" : "python3", [...(win ? ["-3"] : []), "-I", "-S", "-c", script], {
-      cwd: os.tmpdir(), windowsHide: true, timeout: 5000, maxBuffer: maxConfigBytes,
+      // The first start of Python on a busy Windows computer alone can take over five seconds.
+      cwd: os.tmpdir(), windowsHide: true, timeout: 20_000, maxBuffer: maxConfigBytes,
     }, (error, output) => {
       if (error) { reject(Error("无法解析 Codex TOML，请检查配置和 Python 3.11+（Windows 使用 py -3）。")); return; }
       try { resolve(JSON.parse(output)); } catch { reject(Error("无法读取 Codex MCP 配置。")); }
