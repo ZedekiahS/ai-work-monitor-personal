@@ -35,6 +35,8 @@ export class Collector {
   rescan = false;
   lastDatabaseScan = new Map<string, number>();
   private baselineBackup: Promise<string> | undefined;
+  /** When the pages were last told, and how many errors they know of; null before the first scan. */
+  private told: { at: number; errors: number | null } = { at: 0, errors: null };
   constructor(
     public store: Store,
     public onChange: () => void = () => {},
@@ -94,7 +96,7 @@ export class Collector {
       });
       this.scan.phase = "error";
       this.scan.errors++;
-      this.onChange();
+      this.announce();
     } finally {
       if (!this.stopped)
         this.timer = setTimeout(
@@ -102,6 +104,15 @@ export class Collector {
           this.store.getSetting<any>("preferences", {}).pollMs ?? 1500,
         );
     }
+  }
+  /**
+   * Every announcement makes each open window reload its data, and those reloads
+   * take turns with the scan. Speak only when there is something new to see:
+   * otherwise a scan keeps itself waiting and falls minutes behind.
+   */
+  private announce() {
+    this.told = { at: Date.now(), errors: this.scan.errors };
+    this.onChange();
   }
   async run() {
     if (this.scan.phase === "scanning") return;
@@ -115,7 +126,7 @@ export class Collector {
       startedAt: new Date().toISOString(),
       finishedAt: null,
     };
-    this.onChange();
+    let shown = 0;
     for (const c of this.configs()) {
       let errors = 0;
       const platform = platformOf(c.kind);
@@ -165,7 +176,10 @@ export class Collector {
           this.scan.filesDone++;
           if (this.scan.filesDone % 5 === 0) {
             this.store.projectDirty();
-            this.onChange();
+            if (this.scan.eventsImported > shown && Date.now() - this.told.at >= 1000) {
+              shown = this.scan.eventsImported;
+              this.announce();
+            }
           }
           await yieldNow();
         }
@@ -201,7 +215,7 @@ export class Collector {
     this.scan.phase = "idle";
     if (!this.pendingImport) this.store.setSetting("indexRebuilding", false);
     this.scan.finishedAt = new Date().toISOString();
-    this.onChange();
+    if (this.scan.eventsImported || this.scan.errors !== this.told.errors) this.announce();
   }
   indexedClaudeTranscript(sessionId: string, sourceId: string) {
     const source = this.configs().find((c) => c.id === sourceId && platformOf(c.kind) === "claude-code");

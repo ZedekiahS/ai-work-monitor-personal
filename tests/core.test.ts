@@ -279,6 +279,51 @@ test("半行写入等待换行，坏行隔离，重复扫描和截断重放幂�
     t.close();
   }
 });
+test("windows are told about a scan only when it found something, and unchanged usage is not written again", async () => {
+  const t = temporary();
+  try {
+    const project = path.join(t.dir, "claude", "projects", "p"), id = "11111111-2222-4333-8444-555555555555";
+    const file = path.join(project, id + ".jsonl");
+    fs.mkdirSync(project, { recursive: true });
+    const reply = (n: number, tokens: number) =>
+      JSON.stringify({
+        type: "assistant", sessionId: id, uuid: "u" + n + tokens, timestamp: new Date(Date.parse(at) + n * 1000).toISOString(),
+        message: { id: "m" + n, model: "claude", usage: { input_tokens: tokens, output_tokens: 1 }, content: [{ type: "text", text: "ok" }] },
+      }) + "\n";
+    fs.writeFileSync(file, reply(1, 10) + reply(2, 20) + reply(3, 30));
+    // Enough files to pass the point where a long scan reports in between.
+    for (let i = 0; i < 12; i++) fs.writeFileSync(path.join(project, id.replace(/^1{8}/, String(20000000 + i)) + ".jsonl"), "");
+    t.store.setSetting("sourceConfigs", [{ id: "c", path: path.join(t.dir, "claude"), label: "c", kind: "claude-code", environmentId: "e" }]);
+    let told = 0;
+    const collector = new Collector(t.store, () => told++);
+    const scan = async () => { told = 0; await collector.run(); return told; };
+    const points = () => t.store.db.prepare("SELECT rowid,id,session_id,usage FROM usage_points ORDER BY occurred_at").all() as any[];
+    assert.ok(await scan() >= 1);
+    const before = points();
+    assert.deepEqual(before.map((p) => JSON.parse(p.usage).input), [10, 20, 30]);
+    assert.equal(await scan(), 0);
+    // The third reply is reported again with its final count, and a fourth follows.
+    fs.appendFileSync(file, reply(3, 35) + reply(4, 40));
+    assert.ok(await scan() >= 1);
+    const after = points();
+    assert.deepEqual(after.map((p) => JSON.parse(p.usage).input), [10, 20, 35, 40]);
+    assert.deepEqual(after.slice(0, 2), before.slice(0, 2));
+    // What is stored is what a computation from nothing gives.
+    const stored = () => t.store.db.prepare("SELECT * FROM usage_points ORDER BY id").all();
+    const kept = stored();
+    t.store.db.exec("DELETE FROM usage_points");
+    t.store.dirty.add("claude-code:" + id);
+    t.store.projectDirty();
+    assert.deepEqual(stored(), kept);
+    // A source that goes missing is news once, and so is its return.
+    fs.renameSync(path.join(t.dir, "claude"), path.join(t.dir, "away"));
+    assert.deepEqual([await scan(), await scan()], [1, 0]);
+    fs.renameSync(path.join(t.dir, "away"), path.join(t.dir, "claude"));
+    assert.deepEqual([await scan(), await scan()], [1, 0]);
+  } finally {
+    t.close();
+  }
+});
 test("不同项目同名目录ID不合并", () => {
   const parse = (cwd: string) =>
     parseLine(

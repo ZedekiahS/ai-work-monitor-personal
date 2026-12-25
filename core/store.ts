@@ -719,25 +719,19 @@ export class Store {
             state.at,
             state.observedAt ?? null,
           );
-        this.db.prepare("DELETE FROM usage_points WHERE session_id=?").run(id);
         this.db.prepare("DELETE FROM usage_uncertainty WHERE session_id=?").run(id);
         const mark = this.db.prepare("INSERT OR IGNORE INTO usage_uncertainty VALUES(?,?,?)");
         if (!metadataOnly) for (const e of result.uncertainEvents) mark.run(id, e.provider, e.occurredAt);
-        for (const p of result.points)
-          this.db
-            .prepare(
-              "INSERT OR IGNORE INTO usage_points VALUES(?,?,?,?,?,?,?,?)",
-            )
-            .run(
-              p.id,
-              id,
-              p.event.occurredAt,
-              p.event.data.model ?? model,
-              p.event.projectId,
-              p.event.accountId,
-              JSON.stringify(p.usage),
-              JSON.stringify(p.event),
-            );
+        this.replaceUsagePoints(id, result.points.map((p) => [
+          p.id,
+          id,
+          p.event.occurredAt,
+          p.event.data.model ?? model,
+          p.event.projectId,
+          p.event.accountId,
+          JSON.stringify(p.usage),
+          JSON.stringify(p.event),
+        ]));
         this.db
           .prepare("DELETE FROM pending_projection WHERE session_id=?")
           .run(id);
@@ -749,24 +743,45 @@ export class Store {
     }
     this.dirty.clear();
   }
-  effectiveAccount(r: any) {
-    const b = this.db
-      .prepare(
-        "SELECT account_id FROM resolved_bindings WHERE source_id=? AND revoked=0 AND from_at<=? AND to_at>? ORDER BY from_at DESC LIMIT 1",
-      )
-      .get(r.source_id, r.started_at, r.started_at) as any;
+  /** Write only the points that differ: a long session has thousands, and one new message changes one of them. */
+  private replaceUsagePoints(id: string, points: (string | null)[][]) {
+    const stored = new Map(
+      (this.db.prepare("SELECT * FROM usage_points WHERE session_id=?").all(id) as any[]).map((r) => [r.id as string, JSON.stringify(Object.values(r))]),
+    );
+    const changed = points.filter((p) => {
+      const same = stored.get(p[0]!) === JSON.stringify(p);
+      if (same) stored.delete(p[0]!);
+      return !same;
+    });
+    const remove = this.db.prepare("DELETE FROM usage_points WHERE id=? AND session_id=?");
+    for (const old of stored.keys()) remove.run(old, id);
+    const add = this.db.prepare("INSERT OR IGNORE INTO usage_points VALUES(?,?,?,?,?,?,?,?)");
+    for (const p of changed) add.run(...p);
+  }
+  /** What every session row needs, read once for a whole list. */
+  private rowContext() {
+    return {
+      bindings: this.db
+        .prepare("SELECT account_id,source_id,from_at,to_at FROM resolved_bindings WHERE revoked=0 ORDER BY from_at DESC")
+        .all() as { account_id: string; source_id: string; from_at: string; to_at: string }[],
+      staleMs: this.getSetting<any>("preferences", {}).staleMs ?? 15000,
+    };
+  }
+  effectiveAccount(r: any, { bindings } = this.rowContext()) {
+    const b = bindings.find((b) => b.source_id === r.source_id && b.from_at <= r.started_at && b.to_at > r.started_at);
     return b?.account_id ?? r.account_id ?? null;
   }
-  session(r: any): Session {
+  session(r: any, context = this.rowContext()): Session {
     // A full source header proves session identity, not a measured zero. Keep
     // availability separate from metadataOnly; a real zero usage event counts.
     const usageAvailable =
       r.uncertain !== 2 &&
-      !!this.db
-        .prepare(
-          "SELECT 1 FROM events WHERE session_id=? AND kind IN ('usage_response','usage_snapshot') LIMIT 1",
-        )
-        .get(r.id);
+      (r.total_tokens > 0 ||
+        !!this.db
+          .prepare(
+            "SELECT 1 FROM events WHERE session_id=? AND kind IN ('usage_response','usage_snapshot') LIMIT 1",
+          )
+          .get(r.id));
     return presentState(
       {
         id: r.id,
@@ -774,7 +789,7 @@ export class Store {
         project: r.project,
         model: r.model,
         sourceId: r.source_id,
-        accountId: this.effectiveAccount(r),
+        accountId: this.effectiveAccount(r, context),
         parentId: r.parent_id,
         relation: r.relation,
         startedAt: r.started_at,
@@ -795,7 +810,7 @@ export class Store {
         jumpUrl: null,
       },
       Date.now(),
-      this.getSetting<any>("preferences", {}).staleMs ?? 15000,
+      context.staleMs,
     );
   }
   sessions(params: URLSearchParams) {
@@ -887,7 +902,8 @@ export class Store {
         `SELECT * FROM sessions WHERE ${where} ORDER BY pinned DESC,updated_at DESC,id DESC LIMIT ? OFFSET ?`,
       )
       .all(...args, pageSize, (page - 1) * pageSize);
-    return { items: rows.map((r) => this.session(r)), total, page, pageSize };
+    const context = this.rowContext();
+    return { items: rows.map((r) => this.session(r, context)), total, page, pageSize };
   }
   detail(id: string, before?: string | null) {
     const r = this.db
@@ -1164,13 +1180,13 @@ export class Store {
     const rows = this.db.prepare("SELECT * FROM sessions").all() as any[];
     const usage = zeroUsage(),
       states: Record<string, number> = {};
+    const context = this.rowContext();
+    const sessions = rows.map((r) => this.session(r, context));
     for (const r of rows) {
       const u = JSON.parse(r.usage);
       for (const k of Object.keys(usage) as (keyof Usage)[]) usage[k] += u[k];
-      const s = this.session(r);
-      states[s.state] = (states[s.state] ?? 0) + 1;
     }
-    const sessions = rows.map((r) => this.session(r));
+    for (const s of sessions) states[s.state] = (states[s.state] ?? 0) + 1;
     const bounds = localDayBounds(tz, now);
     const day = bounds.from;
     const active = sessions.filter(
@@ -1226,14 +1242,8 @@ export class Store {
       usage,
       states,
       activeEvidence: {
-        confirmed: rows.filter(
-          (r) =>
-            this.session(r).state === "running" && r.evidence === "confirmed",
-        ).length,
-        inferred: rows.filter(
-          (r) =>
-            this.session(r).state === "running" && r.evidence === "inferred",
-        ).length,
+        confirmed: sessions.filter((s) => s.state === "running" && s.evidence === "confirmed").length,
+        inferred: sessions.filter((s) => s.state === "running" && s.evidence === "inferred").length,
         unknown: states.unknown ?? 0,
       },
       quotas: this.quotas(),
