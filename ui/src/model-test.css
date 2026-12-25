@@ -1,0 +1,63 @@
+.model-test-page { --series-0: #338ced; --series-1: #e76624; --series-2: #00a888; }
+.model-test-page, .model-test-tab:not([hidden]) { display: grid; gap: 18px; min-width: 0; }
+:is(.model-test-page, .model-test-tab) > * { margin-top: 0; margin-bottom: 0; }
+.model-test-page td { font-variant-numeric: tabular-nums; }
+.model-test-page td small { display: block; }
+.model-test-form { display: grid; gap: 18px; margin: 0; padding: 0 24px 18px; border: 0; min-width: 0; }
+.model-test-form .segmented { align-self: flex-start; }
+.part-checks { display: flex; flex-wrap: wrap; gap: 8px 20px; }
+.model-test-start { display: grid; justify-items: start; gap: 12px; padding: 0 24px 22px; font-size: 13px; }
+.model-test-start p { margin: 0; }
+
+.score-chart { display: grid; grid-template-columns: minmax(280px, 420px) minmax(0, 1fr); gap: 12px; align-items: center; padding: 0 0 18px 24px; }
+.score-chart p { margin: 12px 24px 0; font-size: 12px; }
+.score-chart :is(th, td) { padding: 9px 18px; }
+.score-chart tbody th { background: none; color: var(--text); }
+.score-chart thead th { white-space: normal; }
+.score-chart tbody tr:last-child :is(th, td) { border-bottom: 0; }
+.radar { width: 100%; height: auto; }
+.radar-ring { fill: none; stroke: var(--line); }
+.radar-label { fill: var(--text); font-size: 13px; }
+.radar-scale { fill: var(--muted); font-size: 10px; }
+.series-0 { --series: var(--series-0); }
+.series-1 { --series: var(--series-1); --dash: 6 4; }
+.series-2 { --series: var(--series-2); --dash: 2 4; }
+.radar-series polygon { fill: var(--series); fill-opacity: .12; stroke: var(--series); stroke-width: 2; stroke-linejoin: round; stroke-dasharray: var(--dash, none); }
+.radar-dot { fill: var(--series); stroke: var(--panel); stroke-width: 2; }
+.radar-hit { fill: transparent; }
+.series-key { display: inline-flex; align-items: center; gap: 7px; color: var(--text); }
+.series-key i { flex: none; width: 10px; height: 10px; border-radius: 3px; background: var(--series); }
+
+.run-parts { list-style: none; margin: 0; padding: 0 24px 12px; }
+.run-parts > li { padding: 12px 0; border-top: 1px solid var(--line); }
+.run-part { display: grid; grid-template-columns: 110px 110px minmax(0, 1fr); gap: 12px; align-items: baseline; }
+.run-parts p { margin: 6px 0 0; font-size: 12px; overflow-wrap: anywhere; }
+.run-parts summary { margin-top: 6px; color: var(--muted); font-size: 12px; cursor: pointer; }
+.run-parts pre { max-height: 260px; overflow: auto; white-space: pre-wrap; font-size: 12px; }
+.verdicts :is(th, td) { padding: 7px 12px; vertical-align: top; }
+.verdicts td { overflow-wrap: anywhere; }
+.verdicts td:nth-child(-n + 3) { white-space: nowrap; }
+.paste-box { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: center; margin-top: 10px; font-size: 12px; }
+.copy-prompt { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.run-parts details .copy-prompt { margin-top: 10px; }
+
+.drawings { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 18px; padding: 0 24px 22px; }
+.drawings figure { margin: 0; }
+.drawings img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: contain; background: #fff; border-radius: 8px; }
+.drawings figcaption { display: grid; gap: 4px; margin-top: 10px; font-size: 13px; }
+
+.site-guide { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; list-style: none; margin: 0; padding: 0 24px 22px; }
+.site-guide a { display: grid; align-content: start; gap: 4px; height: 100%; padding: 14px 16px; border: 1px solid var(--line); border-radius: 8px; color: var(--text); text-decoration: none; }
+.site-guide a:hover { border-color: var(--mint); }
+.site-guide span { color: var(--mint); font-size: 13px; }
+.site-guide small { color: var(--muted); line-height: 1.7; }
+@media (max-width: 900px) {
+  .score-chart { grid-template-columns: minmax(0, 1fr); padding: 0 0 14px; }
+  .radar { max-width: 420px; margin: 0 auto; }
+}
+@media (max-width: 620px) {
+  .run-part { grid-template-columns: 1fr auto; }
+  .run-part small { grid-column: 1 / -1; }
+  .paste-box { grid-template-columns: minmax(0, 1fr); justify-items: start; }
+  .paste-box textarea { width: 100%; }
+}

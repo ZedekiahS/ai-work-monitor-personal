@@ -933,7 +933,7 @@ export class Store {
       usageUncertain: !!r.uncertain,
     };
   }
-  private reportPoints(from: string, to: string, platform: string | null) {
+  reportPoints(from: string, to: string, platform: string | null) {
     return this.db.prepare(`
       SELECT u.usage,u.model,s.project,s.project_id,substr(u.occurred_at,1,10) day,u.occurred_at at,
         json_extract(u.event_json,'$.kind') kind,

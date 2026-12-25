@@ -9,6 +9,7 @@ import "./mcp.css";
 import "./waste.css";
 import "./session-search.css";
 import "./processes.css";
+import "./model-test.css";
 import "./environment-migration.css";
 import "./widget.css";
 import "./pet.css";

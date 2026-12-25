@@ -1,6 +1,6 @@
 # AI Work Monitor · Windows 与 macOS 个人工具箱
 
-从「我的工具」打开 **AI Monitor** 可以查看 Codex 和 Claude Code 的会话与项目 Token 用量，以及 Codex 的任务状态和剩余额度，也可以按聊过的内容搜索历史对话，查看 AI 工具占用的 CPU 和内存。如果刚完成的会话没有出现，可以切到 **环境检查**，确认 Monitor 能否读到对应的会话日志。还可以在工具箱里管理项目指令、Skills 与 MCP 服务，引用当前项目的历史会话，将工作环境迁移到新电脑，或让桌宠在桌面上告诉你 AI 做到哪了。
+从「我的工具」打开 **AI Monitor** 可以查看 Codex 和 Claude Code 的会话与项目 Token 用量，以及 Codex 的任务状态和剩余额度，也可以按聊过的内容搜索历史对话，查看 AI 工具占用的 CPU 和内存。如果刚完成的会话没有出现，可以切到 **环境检查**，确认 Monitor 能否读到对应的会话日志。还可以在工具箱里管理项目指令、Skills 与 MCP 服务，引用当前项目的历史会话，测试 AI 模型的能力，将工作环境迁移到新电脑，或让桌宠在桌面上告诉你 AI 做到哪了。
 
 **下载 v0.2.5 正式版**　[Windows x64 安装包](https://github.com/ZedekiahS/ai-work-monitor-personal/releases/download/v0.2.5/AI.Work.Monitor.Setup.0.2.5.exe) · [Mac 安装包（Apple 芯片）](https://github.com/ZedekiahS/ai-work-monitor-personal/releases/download/v0.2.5/AI.Work.Monitor-0.2.5-mac-arm64.dmg) · [Mac 安装包（Intel）](https://github.com/ZedekiahS/ai-work-monitor-personal/releases/download/v0.2.5/AI.Work.Monitor-0.2.5-mac-x64.dmg) · [发行说明和 SHA-256 校验值](https://github.com/ZedekiahS/ai-work-monitor-personal/releases/tag/v0.2.5)
 
@@ -30,6 +30,7 @@
 | 核对多个 Agent 的项目规则 | 从 **我的工具 → 项目指令** 选择项目目录，在平台内比较、编辑和保存规则。项目列表显示 Codex 桌面版中的项目名，可按名称或路径搜索；Claude 临时工作区单独分组，有标题的会话显示标题。不同客户端共用的文件只列一次。保存前会校验磁盘版本并备份旧内容。用户级规则（如 `~/.codex/AGENTS.md`、`~/.claude/CLAUDE.md`）默认只读，确认解锁后可在平台内编辑，保存时也会备份。 |
 | 管理本地 Skills | 打开 **我的工具 → 我的 Skills** 查看用户级目录，选择项目后可按客户端筛选、搜索名称或路径，并预览 `SKILL.md` 和随附文件。点击 **导入本地 Skill**，选择来源文件夹和项目内的目标目录，核对文件差异后再确认。 |
 | 查看或停用 MCP 服务 | 打开 **我的工具 → MCP 管理**，集中查看 Codex、Claude Code 和 Claude 桌面版配置的服务，并按需启用或停用。Claude Code 按项目开关，需先打开项目。密钥默认隐藏。 |
+| 测试 AI 模型的能力，或比较两个模型 | 打开 **我的工具 → 模型测试**。「自己测」随机出 60 道题，从推理、写代码、按要求办事、长文查找、不瞎编和空间想象六项打分，画成六维图，最多叠 3 组比较。Codex 可自动答题，会消耗它的额度，开始前会显示预计用量；Claude、ChatGPT 等需复制题目、贴回回答。「去哪测」按你想知道的事列出现成的榜单和检测网站。 |
 | 在当前对话里引用另一个 AI 的原话 | 从 **我的工具 → 只读会话引用** 填写项目目录，点 **配置只读会话引用**。把对应片段加入该项目的 Codex 或 Claude Code 配置，按客户端提示启用服务。此后可直接在对话里说“找出本项目 Claude Code 里提到缓存占比的会话，引用助手的原话并注明时间”。 |
 | 换电脑或重装后迁入 AI 工作环境 | 打开 **我的工具 → 环境备份与迁移 → 导出备份**，勾选用户级或选定项目的指令、Skills 和 MCP 服务。把下载的 JSON 带到目标机器，在 **从备份恢复** 里选择目标项目、核对文件差异并恢复所选项。 |
 | 额度快用完或花费超预算时收到提醒 | 进入 **AI Monitor → 监控设置 → 额度与预算提醒**。默认开启：Codex（命令行和桌面版）与 Claude 的额度低于提醒线、用完，或按最近用量预计会在重置前用完时，发一次系统通知；额度重置时也会提醒（Codex 到原定重置时间就提醒；Claude 要等读到额度回升，会晚一些；可改为只在低于提醒线后提醒或关闭）；Codex 周额度在 24 小时内重置、但还剩 30% 以上没用时也会提醒一次（比例可改，留空关闭）；还可设置每日、每月的估算费用预算，到 80% 和 100% 时提醒。免打扰时段内不提醒。需要从桌面版 Monitor 运行才会弹出系统通知。 |

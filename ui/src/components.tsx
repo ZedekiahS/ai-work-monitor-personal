@@ -41,6 +41,12 @@ const paths: Record<string, ReactNode> = {
       <path d="M5 8.5v6m2.5 2.5H11a5 5 0 0 0 5-5V6m-4 4 4-4 4 4" />
     </>
   ),
+  radar: (
+    <>
+      <path d="m12 2.5 8.2 4.8v9.4L12 21.5l-8.2-4.8V7.3Z" />
+      <path d="m12 7 4.5 2.8-.8 5.2-3.7 1.5-4.6-2 .6-5Z" />
+    </>
+  ),
   pet: (
     <>
       <circle cx="12" cy="13" r="7" />

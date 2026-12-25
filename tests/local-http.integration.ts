@@ -262,6 +262,23 @@ test(
           assert.equal((await request(endpoint, "POST", { folder })).status, 404);
         }
       });
+      await t.test("模型测试：出题、贴回答、打分和删除，未登录不能访问", async () => {
+        assert.equal((await fetch(base + "/api/model-test")).status, 401);
+        const started = await request("/api/model-test/start", "POST", { product: "claude", model: "demo", parts: ["coding"] });
+        assert.equal(started.status, 200, JSON.stringify(started.data));
+        const { id } = started.data;
+        const { data: { prompt } } = await request(`/api/model-test/prompt?id=${id}&part=coding`);
+        assert.match(prompt, /名为 solve 的函数/);
+        assert.equal((await request("/api/model-test/answer", "POST", { id, part: "coding", text: "不会" })).status, 400);
+        const graded = await request("/api/model-test/answer", "POST", { id, part: "coding", text: "【1】\nfunction solve() { return -1; }" });
+        assert.deepEqual([graded.data.parts[0].right, graded.data.parts[0].total], [0, 10]);
+        assert.match((await request("/api/model-test/run?id=" + id)).data.parts[0].verdicts[0].got, /得到 -1/);
+        const signal = await request("/api/model-test/signal"), estimate = await request("/api/model-test/estimate?model=demo&effort=&parts=6");
+        assert.deepEqual([signal.data.rows, estimate.data.percent], [[], null]);
+        assert.equal((await request("/api/model-test/delete", "POST", { id })).status, 200);
+        assert.deepEqual((await request("/api/model-test")).data.runs, []);
+        assert.equal((await request("/api/model-test/missing")).status, 404);
+      });
       await t.test("缓存读取占比的可核对输入在每日明细和用量报表中一致", async () => {
         for (const [url, field] of [["/api/usage", "days"], ["/api/usage/report", "rows"]]) {
           const { status, data } = await request(url + "?platform=codex&from=" + at.slice(0, 10));

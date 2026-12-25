@@ -17,6 +17,7 @@ import { ProjectInstructionsPage } from "./project-instructions";
 import { SkillsPage } from "./skills";
 import { McpPage } from "./mcp";
 import { ProcessesPage } from "./processes";
+import { ModelTestPage } from "./model-test";
 import { SessionReferencesPage } from "./session-references";
 import { EnvironmentMigrationPage } from "./environment-migration";
 import { UsageWidget } from "./widget";
@@ -156,6 +157,11 @@ function Platform() {
       {route.tool === "mcp" && (
         <div className="platform-content">
           <main id="main" tabIndex={-1}><McpPage /></main>
+        </div>
+      )}
+      {route.tool === "model-test" && (
+        <div className="platform-content">
+          <main id="main" tabIndex={-1}><ModelTestPage /></main>
         </div>
       )}
       {route.tool === "migration" && (
