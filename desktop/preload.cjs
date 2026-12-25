@@ -8,6 +8,11 @@ contextBridge.exposeInMainWorld("aiwmDesktop", {
     ipcRenderer.on("aiwm-pet-state", listener);
     return () => ipcRenderer.removeListener("aiwm-pet-state", listener);
   },
+  onPetTalk: (callback) => {
+    const listener = (_event, place) => callback(place);
+    ipcRenderer.on("aiwm-pet-talk", listener);
+    return () => ipcRenderer.removeListener("aiwm-pet-talk", listener);
+  },
   onPetGreet: (callback) => {
     const listener = () => callback();
     ipcRenderer.on("aiwm-pet-greet", listener);

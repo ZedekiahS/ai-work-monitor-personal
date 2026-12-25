@@ -19,7 +19,7 @@ import {
   type FiredReset,
   type ResetState,
 } from "./quota-alerts.js";
-import { petStatus, type PetSession, type PetStatus } from "./pet.js";
+import { petOf, petStatus, type PetId, type PetSession, type PetStatus } from "./pet.js";
 import { breakReminder, defaultBreakSettings, type BreakSettings, type UseStretch } from "./break-reminder.js";
 import { defaultPrices, estimateCost, isLegacyHaikuRate, pendingReview, periodOf, type ModelPrice, type ReportRow, type ReportUsage } from "./usage-report.js";
 import { catalogLookup, type PriceCatalog, type PriceCatalogStatus } from "./price-catalog.js";
@@ -471,6 +471,16 @@ export class Store {
     const available = now - this.idleReadAt < 60_000;
     const s = available ? this.useStretch : null;
     return { available, activeMinutes: s ? Math.floor((s.lastInputAt - s.startedAt) / 60_000) : null };
+  }
+  /** Tasks each AI has worked on since local midnight. */
+  petsToday(now = Date.now()): Record<PetId, number> {
+    const today = { codex: 0, claude: 0 };
+    const rows = this.db.prepare(
+      `SELECT json_extract(e.json,'$.provider') provider,count(DISTINCT e.session_id) tasks FROM events e JOIN sessions s ON s.id=e.session_id
+       WHERE e.occurred_at>=? AND e.kind='turn_started' AND s.relation IS NOT 'spawn' GROUP BY provider`,
+    ).all(new Date(new Date(now).setHours(0, 0, 0, 0)).toISOString()) as any[];
+    for (const { provider, tasks } of rows) today[petOf(provider)] += tasks;
+    return today;
   }
   /** What each desktop pet should act out now. Polled, so it only looks at recent sessions. */
   pets(now = Date.now(), claudeWaits = new Map<string, string>()): PetStatus[] {

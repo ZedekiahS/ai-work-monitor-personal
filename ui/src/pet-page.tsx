@@ -4,7 +4,8 @@ import { date, mutate, useResource } from "./api";
 import { Button, ErrorBox, Panel } from "./components";
 import { desktopBridge, type PetPreferences } from "./desktop";
 import { quotaWindow } from "./observation";
-import { defaultPets, moodNames, petNames, PetCharacter, petTools, quietPet, quotaText, type PetSkins } from "./pet";
+import { defaultPets, moodNames, petNames, PetCharacter, petTools, quietPet, type PetSkins } from "./pet";
+import { quotaText } from "./pet-chatter";
 import type { PetPose } from "./pet-art";
 import type { PetSkin } from "../../server/pet-skins";
 
@@ -161,6 +162,12 @@ export function PetPage() {
           onChange={(e) => send("pinned", e.target.checked)} />始终置顶</label>
         <label className="check"><input type="checkbox" checked={preferences.lively} disabled={disabled}
           onChange={(e) => send("lively", e.target.checked)} />没有任务时偶尔做点小动作</label>
+        <label className="pet-talk">说话
+          <select value={preferences.talk} disabled={disabled} onChange={(e) => send("talk", e.target.value)}>
+            <option value="off">不说话</option><option value="some">偶尔</option><option value="often">经常</option>
+          </select>
+          <span className="muted">台词是写好的，不联网，也不消耗额度。两位都闲着时会互相聊几句。</span>
+        </label>
         <p className="muted">额度快用完的提醒线和休息提醒，沿用 <a className="pet-link" href="#settings">监控设置</a> 里的选项。</p>
       </div>
     </Panel>

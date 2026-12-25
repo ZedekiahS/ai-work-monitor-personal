@@ -1,6 +1,7 @@
 html.pet-mode, body.pet-mode { margin: 0; min-width: 0; overflow: hidden; background: transparent; }
 body.pet-mode #root { min-height: 0; }
-.pet-window { width: 136px; height: 188px; user-select: none; }
+/* The pages' own margins would push a pet out of its window. */
+.pet-window { width: 136px; height: 188px; padding: 0; user-select: none; }
 .pet {
   position: relative;
   display: block;
@@ -128,6 +129,52 @@ body.pet-mode #root { min-height: 0; }
 @keyframes pet-float { 0% { opacity: 0; transform: scale(.4); } 25% { opacity: 1; transform: translateY(-9px) scale(1.1); } 100% { opacity: 0; transform: translateY(-34px) rotate(14deg) scale(.8); } }
 @media (prefers-reduced-motion: reduce) { :is(.pet-figure, .pet-sprite) * { animation: none !important; } }
 
+.talk-bubble {
+  --face: #fffdf9;
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: flex-end;
+  padding: 2px 0 10px;
+  color: #2a2438;
+}
+.talk-bubble.below { align-items: flex-start; padding: 10px 0 2px; }
+/* The bubble is as wide as its words and leans towards its pet. */
+.talk-bubble p {
+  position: relative;
+  left: var(--tail);
+  max-width: 236px;
+  margin: 0;
+  padding: 7px 13px 8px;
+  border: 1.5px solid var(--edge);
+  border-radius: 15px;
+  background: var(--face);
+  font-size: 13.5px;
+  line-height: 1.5;
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+  translate: calc(-100% * var(--lean, .5));
+  animation: talk-in .18s ease-out;
+}
+.talk-codex { --edge: #a58fd6; }
+.talk-claude { --edge: #e2935f; }
+.talk-bubble p::after {
+  content: "";
+  position: absolute;
+  bottom: -6.5px;
+  left: calc(100% * var(--lean, .5) - 6px);
+  width: 10px;
+  height: 10px;
+  border: solid var(--edge);
+  border-width: 0 1.5px 1.5px 0;
+  border-bottom-right-radius: 3px;
+  background: var(--face);
+  rotate: 45deg;
+}
+.talk-bubble.below p::after { top: -6.5px; bottom: auto; border-width: 1.5px 0 0 1.5px; border-radius: 3px 0 0; }
+@keyframes talk-in { from { opacity: 0; scale: .92; } }
+@media (prefers-reduced-motion: reduce) { .talk-bubble p { animation: none; } }
+
 .pet-page { display: grid; gap: 18px; min-width: 0; }
 .pet-page > * { margin-top: 0; margin-bottom: 0; }
 .pet-page .notice { padding: 12px 16px; border: 1px solid var(--line); border-radius: 10px; color: var(--amber); }
@@ -148,6 +195,7 @@ body.pet-mode #root { min-height: 0; }
 .pet-settings code { overflow-wrap: anywhere; }
 .pet-link { color: var(--mint); text-decoration: underline; text-underline-offset: 3px; }
 .pet-slider { display: grid; grid-template-columns: 70px minmax(0, 320px) 48px; gap: 12px; align-items: center; }
+.pet-talk { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
 .pet-card .pet-slider { grid-template-columns: auto minmax(0, 1fr) 44px; color: var(--muted); font-size: 13px; }
 .pet-slider input { accent-color: var(--mint); width: 100%; }
 .pet-slider output { font-variant-numeric: tabular-nums; }

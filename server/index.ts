@@ -377,7 +377,8 @@ const server = http.createServer(async (req, res) => {
     const view = url.searchParams.get("view");
     res.writeHead(302, {
       "Set-Cookie": `aiwm=${launchToken}; HttpOnly; SameSite=Strict; Path=/`,
-      Location: view === "widget" ? "/?view=widget" : view === "pet" ? "/?view=pet&pet=" + (url.searchParams.get("pet") === "claude" ? "claude" : "codex") : "/",
+      Location: view === "widget" ? "/?view=widget" : view === "pet" ? "/?view=pet&pet=" + (url.searchParams.get("pet") === "claude" ? "claude" : "codex")
+        : view === "pet-talk" ? "/?view=pet-talk" : "/",
     });
     res.end();
     return;
@@ -498,6 +499,10 @@ const server = http.createServer(async (req, res) => {
       }
       if (p === "/api/pet") {
         json(res, 200, { pets: store.pets(Date.now(), claudeWaits.read()) });
+        return;
+      }
+      if (p === "/api/pet/today") {
+        json(res, 200, store.petsToday());
         return;
       }
       if (p === "/api/pet/claude-waits") {

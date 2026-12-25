@@ -5,7 +5,9 @@ import { useResource } from "./api";
 import { desktopBridge, type PetCommandValue, type PetPreferences } from "./desktop";
 import { quotaWindow } from "./observation";
 import { PetFigure, type PetPose } from "./pet-art";
+import { quotaText } from "./pet-chatter";
 import { PetSprite } from "./pet-sprite";
+import { usePetReport } from "./pet-talk";
 
 export const petNames: Record<PetId, string> = { codex: "GPT 娘", claude: "Claude 娘" };
 export const petTools: Record<PetId, string> = { codex: "Codex", claude: "Claude" };
@@ -27,12 +29,11 @@ export const moodNames: Record<PetMood, string> = {
 };
 const quiet = new Set<PetMood>(["idle", "sleep"]);
 export const defaultPets: PetPreferences = {
-  visible: false, pinned: true, lively: true, opacity: 1,
+  visible: false, pinned: true, lively: true, talk: "some", opacity: 1,
   codex: true, claude: true, codexScale: 1, claudeScale: 1, codexSkin: "", claudeSkin: "",
 };
 export type PetSkins = { skins: PetSkin[]; folder: string };
 
-export const quotaText = (value: number) => (value > 0 && value < 1 ? "<1" : String(Math.floor(value))) + "%";
 export const quietPet = (id: PetId): PetStatus => ({ id, mood: "idle", sessionId: null, title: null, tasks: [], quota: null });
 
 /** What a click offers: the task the pet is talking about first, then the others. */
@@ -192,7 +193,9 @@ export function PetWindow({ id }: { id: PetId }) {
     }
     press.current = null;
   };
-  const pose: PetPose = dragging ? (shaken ? "dizzy" : "dragged") : reaction?.pose ?? pastime ?? status.mood;
+  const act = dragging ? (shaken ? "dizzy" : "dragged") : reaction?.pose ?? null;
+  const pose: PetPose = act ?? pastime ?? status.mood;
+  usePetReport(pets.data && !pets.error ? { id, status, act } : null);
   return <main className="pet-window" style={{ zoom: preferences[`${id}Scale`] }}
     onContextMenu={(e) => { e.preventDefault(); send("menu", menuItems(petTasks(status))); }}
     onClickCapture={(e) => { if (suppressClick.current) { e.stopPropagation(); e.preventDefault(); } }}

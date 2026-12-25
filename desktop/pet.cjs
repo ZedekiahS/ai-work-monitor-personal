@@ -11,6 +11,7 @@ const defaults = {
   visible: false,
   pinned: true,
   lively: true,
+  talk: "some",
   opacity: 1,
   codex: true,
   claude: true,
@@ -23,6 +24,8 @@ const flags = ["visible", "pinned", "lively", ...ids],
   skins = ids.map((id) => id + "Skin");
 const ranges = { codexScale: [0.6, 2], claudeScale: [0.6, 2], opacity: [0.3, 1] };
 const inRange = (key, value) => typeof value === "number" && value >= ranges[key][0] && value <= ranges[key][1];
+const talks = [["off", "不说话"], ["some", "偶尔"], ["often", "经常"]];
+const validTalk = (value) => talks.some(([talk]) => talk === value);
 const validSkin = (value) => typeof value === "string" && value.length <= 300;
 
 function validatePetPreferences(value) {
@@ -31,6 +34,7 @@ function validatePetPreferences(value) {
   const next = { ...defaults };
   for (const key of flags) if (typeof value[key] === "boolean") next[key] = value[key];
   for (const key of skins) if (validSkin(value[key])) next[key] = value[key];
+  if (validTalk(value.talk)) next.talk = value.talk;
   for (const key of Object.keys(ranges)) if (inRange(key, value[key])) next[key] = value[key];
   if (!ids.some((id) => next[id])) for (const id of ids) next[id] = true;
   for (const id of ids)
@@ -63,6 +67,21 @@ function petBounds(id, preferences, screen) {
   };
 }
 
+const talkWidth = 250,
+  talkHeight = 110;
+/** Room for a speech bubble over a pet, or under it at the top of the screen. */
+function talkPlace(pet, gap, area) {
+  const middle = pet.x + pet.width / 2;
+  const x = Math.round(Math.max(area.x, Math.min(middle - talkWidth / 2, area.x + area.width - talkWidth)));
+  const above = Math.round(pet.y + gap - talkHeight),
+    below = above < area.y;
+  return {
+    bounds: { x, y: below ? pet.y + pet.height : above, width: talkWidth, height: talkHeight },
+    below,
+    tail: Math.round(Math.max(22, Math.min(middle - x, talkWidth - 22))),
+  };
+}
+
 function createPet({
   electron, base, launchToken, userData, skinFolder, icon, monitor, showMonitor, isQuitting, reportError,
 }) {
@@ -81,15 +100,20 @@ function createPet({
     }
   }
   const windows = new Map();
-  let drag = null;
+  let drag = null,
+    // The bubble has a window of its own, so that the pets' windows need not be
+    // large and block clicks around them.
+    bubble = null,
+    speaker = null;
   const windowOf = (id) => {
     const window = windows.get(id);
     return window && !window.isDestroyed() ? window : null;
   };
   const petOf = (event) => ids.find((id) => windowOf(id)?.webContents === event.sender);
+  const talkWindow = () => (bubble && !bubble.isDestroyed() ? bubble : null);
   const state = () => ({ ...preferences });
   const trusted = (event) => {
-    if (!petOf(event) && monitor()?.webContents !== event.sender) return false;
+    if (!petOf(event) && talkWindow()?.webContents !== event.sender && monitor()?.webContents !== event.sender) return false;
     if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame) return false;
     const url = new URL(event.senderFrame.url);
     return url.origin === new URL(base).origin && url.pathname === "/";
@@ -101,7 +125,7 @@ function createPet({
     fs.renameSync(file + ".tmp", file);
     preferences = next;
     // The tool page and the pets themselves both show these choices.
-    for (const target of [...ids.map(windowOf), monitor()])
+    for (const target of [...ids.map(windowOf), talkWindow(), monitor()])
       target?.webContents.send("aiwm-pet-state", state());
   }
   function dress(id) {
@@ -111,9 +135,21 @@ function createPet({
     window.setOpacity(preferences.opacity);
     window.setAlwaysOnTop(preferences.pinned, preferences.pinned ? "screen-saver" : "normal");
   }
-  async function create(id) {
+  function placeTalk() {
+    const window = talkWindow(), pet = speaker && windowOf(speaker.id);
+    if (!window || !pet?.isVisible()) return false;
+    const bounds = pet.getBounds();
+    const { bounds: room, ...place } = talkPlace(
+      bounds, speaker.gap * preferences[speaker.id + "Scale"],
+      screen.getDisplayNearestPoint({ x: bounds.x + Math.round(bounds.width / 2), y: bounds.y }).workArea,
+    );
+    window.setBounds(room);
+    window.webContents.send("aiwm-pet-talk", place);
+    return true;
+  }
+  function open(bounds, options, preload) {
     const window = new BrowserWindow({
-      ...petBounds(id, preferences, screen),
+      ...bounds,
       title: "AI 桌宠",
       icon,
       frame: false,
@@ -131,13 +167,19 @@ function createPet({
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
+        ...preload,
       },
+      ...options,
     });
-    windows.set(id, window);
     window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     window.webContents.on("will-navigate", (event, url) => {
       if (new URL(url).origin !== new URL(base).origin) event.preventDefault();
     });
+    return window;
+  }
+  async function create(id) {
+    const window = open(petBounds(id, preferences, screen));
+    windows.set(id, window);
     window.on("close", (event) => {
       if (isQuitting()) return;
       event.preventDefault();
@@ -161,6 +203,26 @@ function createPet({
       throw error;
     }
   }
+  async function applyTalk() {
+    if (!preferences.visible || preferences.talk === "off") {
+      talkWindow()?.destroy();
+      bubble = speaker = null;
+      return;
+    }
+    if (!talkWindow()) {
+      // It is hidden most of the time and still has to notice what happens.
+      const window = bubble = open({ x: 0, y: 0, width: talkWidth, height: talkHeight }, { focusable: false }, { backgroundThrottling: false });
+      window.setIgnoreMouseEvents(true);
+      try {
+        await window.loadURL(base + "/?view=pet-talk&launch=" + launchToken);
+      } catch (error) {
+        window.destroy();
+        throw error;
+      }
+    }
+    talkWindow()?.setAlwaysOnTop(preferences.pinned, preferences.pinned ? "screen-saver" : "normal");
+    placeTalk();
+  }
   /** Brings the windows in line with the preferences. */
   async function apply() {
     for (const id of ids) {
@@ -178,6 +240,7 @@ function createPet({
       // A pet turning up must not take the keyboard away from what the user is typing in.
       windowOf(id).showInactive();
     }
+    await applyTalk();
     return state();
   }
   // One change at a time, so two quick ones cannot each create a window.
@@ -219,6 +282,12 @@ function createPet({
             label, type: "radio", checked: preferences[id + "Scale"] === scale, click: run(() => change({ [id + "Scale"]: scale })),
           })),
         },
+        {
+          label: "说话",
+          submenu: talks.map(([talk, label]) => ({
+            label, type: "radio", checked: preferences.talk === talk, click: run(() => change({ talk })),
+          })),
+        },
         { type: "separator" },
         ...(preferences[other] ? [{ label: "只收起这一只", click: run(() => change({ [id]: false })) }] : []),
         { label: "收起桌宠", click: run(hide) },
@@ -251,6 +320,7 @@ function createPet({
         };
         const bounds = petBounds(id, { ...preferences, ...place }, screen);
         window.setBounds(bounds);
+        if (speaker?.id === id) placeTalk();
         if (action === "dragEnd") {
           drag = null;
           save({ [id + "X"]: bounds.x + bounds.width / 2, [id + "Feet"]: bounds.y + bounds.height });
@@ -264,6 +334,17 @@ function createPet({
           }
         }
       }
+      return state();
+    }
+    if (action === "say" || action === "hush") {
+      if (event.sender !== talkWindow()?.webContents) throw Error("只有对话气泡可以说话");
+      speaker = null;
+      if (action === "say") {
+        if (!ids.includes(value?.id) || !(value.gap >= 0 && value.gap <= baseHeight)) throw Error("无效的气泡");
+        speaker = { id: value.id, gap: value.gap };
+      }
+      if (placeTalk()) talkWindow().showInactive();
+      else talkWindow().hide();
       return state();
     }
     switch (action) {
@@ -296,6 +377,9 @@ function createPet({
       case "opacity":
         if (!inRange(action, value)) throw Error("无效的桌宠设置");
         return change({ [action]: value });
+      case "talk":
+        if (!validTalk(value)) throw Error("无效的桌宠设置");
+        return change({ talk: value });
       case "codexSkin":
       case "claudeSkin":
         if (!validSkin(value)) throw Error("无效的形象");
@@ -307,4 +391,4 @@ function createPet({
   ipcMain.handle("aiwm-pet", command);
   return { show, hide, state };
 }
-module.exports = { createPet, petBounds, validatePetPreferences };
+module.exports = { createPet, petBounds, talkPlace, validatePetPreferences };

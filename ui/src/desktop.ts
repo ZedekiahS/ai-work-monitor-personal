@@ -10,6 +10,8 @@ export type PetPreferences = {
   pinned: boolean;
   /** Small things to do while there is no work. */
   lively: boolean;
+  /** How often they speak. */
+  talk: "off" | "some" | "often";
   opacity: number;
   codex: boolean;
   claude: boolean;
@@ -19,7 +21,9 @@ export type PetPreferences = {
   codexSkin: string;
   claudeSkin: string;
 };
-export type PetCommandValue = string | boolean | number | { id: string; label: string }[];
+/** Where the speech bubble stands: under its pet or over it, and the tail's distance from the left. */
+export type PetTalkPlace = { below: boolean; tail: number };
+export type PetCommandValue = string | boolean | number | { id: string; label: string }[] | { id: string; gap: number };
 declare global {
   interface Window {
     aiwmDesktop?: {
@@ -31,6 +35,7 @@ declare global {
       /** Missing in desktop builds older than the pets. */
       pet?(action: string, value?: PetCommandValue): Promise<PetPreferences>;
       onPetState?(callback: (state: PetPreferences) => void): () => void;
+      onPetTalk?(callback: (place: PetTalkPlace) => void): () => void;
       /** The user has just put the two pets next to each other. */
       onPetGreet?(callback: () => void): () => void;
       onWidgetError(callback: (message: string) => void): () => void;

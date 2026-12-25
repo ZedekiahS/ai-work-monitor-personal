@@ -11,7 +11,7 @@ import { Store } from "../core/store.js";
 import type { Event } from "../core/model.js";
 import { ClaudeWaits } from "../server/claude-waits.js";
 import { PetSkins } from "../server/pet-skins.js";
-const { createPet, petBounds, validatePetPreferences } = createRequire(import.meta.url)("../desktop/pet.cjs");
+const { createPet, petBounds, talkPlace, validatePetPreferences } = createRequire(import.meta.url)("../desktop/pet.cjs");
 
 const now = Date.parse("2026-12-24T10:00:00Z");
 const ago = (seconds: number) => new Date(now - seconds * 1000).toISOString();
@@ -109,6 +109,8 @@ test("the store hands the pets recent sessions with their open tool", (t) => {
   store.projectDirty();
   assert.equal(store.pets(at + 60_000)[0].mood, "thinking");
   assert.equal(store.pets(at)[1].mood, "sleep");
+  assert.equal(store.petsToday(at + 86_400_000 * 2).codex, 0);
+  assert.deepEqual(store.petsToday(at - 5000), { codex: 1, claude: 0 });
   store.db.close();
 });
 
@@ -224,6 +226,9 @@ test("pets start on the taskbar, keep their feet in place when resized, and stay
   const far = petBounds("codex", { ...base, codexX: 9000, codexFeet: -900 }, screen);
   assert.ok(far.x + far.width <= 1280 && far.y >= 0);
   assert.deepEqual([validatePetPreferences({ codex: false, claude: false }).codex, validatePetPreferences({ codexScale: 9 }).codexScale], [true, 1]);
+  // The bubble goes under a pet at the top, and its tail keeps pointing at one in a corner.
+  assert.deepEqual(talkPlace({ x: 500, y: 300, width: 136, height: 188 }, 0, area), { bounds: { x: 443, y: 190, width: 250, height: 110 }, below: false, tail: 125 });
+  assert.deepEqual(talkPlace({ x: 1144, y: 20, width: 136, height: 188 }, 0, area), { bounds: { x: 1030, y: 208, width: 250, height: 110 }, below: true, tail: 182 });
   // Of different sizes, they still stand side by side at first.
   const mixed = { ...base, claudeScale: 2 }, big = petBounds("claude", mixed, screen), small = petBounds("codex", mixed, screen);
   assert.deepEqual([big.width, small.width, small.x + small.width], [272, 136, big.x]);
@@ -238,7 +243,10 @@ test("each pet has its own window; dragging moves one, and only our pages may co
     visible = false;
     bounds: any;
     constructor(options: any) { super(); this.bounds = options; windows.push(this); }
-    isDestroyed() { return false; }
+    destroyed = false;
+    places: any[] = [];
+    isDestroyed() { return this.destroyed; }
+    setIgnoreMouseEvents() {}
     isVisible() { return this.visible; }
     minimized = false;
     isMinimized() { return this.minimized; }
@@ -249,7 +257,7 @@ test("each pet has its own window; dragging moves one, and only our pages may co
     async loadURL(url: string) { this.webContents.mainFrame = { url: url.replace(/&launch.*/, "") }; }
     showInactive() { this.visible = true; this.minimized = false; }
     hide() { this.visible = false; }
-    destroy() {}
+    destroy() { this.destroyed = true; this.visible = false; }
   }
   const pet = createPet({
     electron: {
@@ -264,8 +272,8 @@ test("each pet has its own window; dragging moves one, and only our pages may co
     reportError: (code: string) => assert.fail(code),
   });
   await Promise.all([pet.show(), pet.show()]);
-  assert.equal(windows.length, 2);
-  const [codex, claude] = windows;
+  assert.equal(windows.length, 3);
+  const [codex, claude, talk] = windows;
   const from = (w: any) => ({ sender: w.webContents, senderFrame: w.webContents.mainFrame });
   const start = { ...codex.bounds }, still = { ...claude.bounds };
   await command(from(codex), "dragStart");
@@ -293,6 +301,25 @@ test("each pet has its own window; dragging moves one, and only our pages may co
   menu[0].click();
   await new Promise(setImmediate);
   assert.deepEqual(opened, ["live?session=a%20b"]);
+  // The bubble stands over whoever speaks, follows a drag, and is not for others to command.
+  await command(from(talk), "say", { id: "codex", gap: 30 });
+  assert.equal(talk.visible, true);
+  assert.equal(talk.bounds.y + talk.bounds.height, codex.bounds.y + 30);
+  const over = talk.bounds.x - codex.bounds.x;
+  await command(from(codex), "dragStart");
+  cursor = { x: -300, y: -50 };
+  await command(from(codex), "dragMove");
+  assert.equal(talk.bounds.x - codex.bounds.x, over);
+  assert.equal(talk.bounds.y + talk.bounds.height, codex.bounds.y + 30);
+  cursor = { x: 0, y: 0 };
+  await command(from(codex), "dragEnd");
+  await assert.rejects(command(from(codex), "say", { id: "codex", gap: 0 }));
+  await assert.rejects(command(from(talk), "say", { id: "other", gap: 0 }));
+  await command(from(talk), "hush");
+  assert.equal(talk.visible, false);
+  await assert.rejects(command(from(codex), "talk", "always"));
+  await command(from(codex), "talk", "off");
+  assert.equal(talk.destroyed, true);
   // The size menu changes only the pet it was opened on.
   const size = { ...codex.bounds };
   await command(from(claude), "menu", []);
