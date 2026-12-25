@@ -10,6 +10,12 @@ export type PetPreferences = {
   pinned: boolean;
   /** Small things to do while there is no work. */
   lively: boolean;
+  /** Strolls along the ground while there is no work, */
+  walk: boolean;
+  /** and on to the screens beside it, on foot or through the air. */
+  cross: boolean;
+  /** Stays exactly where it was put, neither falling nor walking. */
+  fixed: boolean;
   /** How often they speak. */
   talk: "off" | "some" | "often";
   opacity: number;
@@ -20,9 +26,17 @@ export type PetPreferences = {
   /** A skin id from /api/pet/skins; empty means the built-in drawing. */
   codexSkin: string;
   claudeSkin: string;
+  /** Not a choice: where each pet stays at the moment. */
+  levels?: Record<"codex" | "claude", PetLevel>;
 };
 /** Where the speech bubble stands: under its pet or over it, and the tail's distance from the left. */
 export type PetTalkPlace = { below: boolean; tail: number };
+/** Which third of its screen a pet stays in: standing on the taskbar, or up in the air. */
+export type PetLevel = "ground" | "middle" | "high";
+/** Where the other pet is, and whether one of them came over by itself. */
+export type PetMeeting = { side: "left" | "right"; visit: boolean };
+/** Which way a pet is walking or flying, or that it is falling to the ground. */
+export type PetMotion = "left" | "right" | "fall";
 export type PetCommandValue = string | boolean | number | { id: string; label: string }[] | { id: string; gap: number };
 declare global {
   interface Window {
@@ -36,8 +50,10 @@ declare global {
       pet?(action: string, value?: PetCommandValue): Promise<PetPreferences>;
       onPetState?(callback: (state: PetPreferences) => void): () => void;
       onPetTalk?(callback: (place: PetTalkPlace) => void): () => void;
-      /** The user has just put the two pets next to each other. */
-      onPetGreet?(callback: () => void): () => void;
+      /** Null once the pet stands again. */
+      onPetMotion?(callback: (motion: PetMotion | null) => void): () => void;
+      /** The two pets have just come next to each other. */
+      onPetGreet?(callback: (meeting: PetMeeting) => void): () => void;
       onWidgetError(callback: (message: string) => void): () => void;
     };
   }

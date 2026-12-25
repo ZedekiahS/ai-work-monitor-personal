@@ -3,14 +3,21 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { randomUUID } = require("node:crypto");
+const { besideFriend, fall, fly, groundFrom, levelAt, pickGoal, pickTrip, walk } = require("./pet-walk.cjs");
 
 const ids = ["codex", "claude"];
 const baseWidth = 136,
-  baseHeight = 188;
+  baseHeight = 174;
+/** Points a second at the standard size. */
+const walkSpeed = 95,
+  flySpeed = 190;
 const defaults = {
   visible: false,
   pinned: true,
   lively: true,
+  walk: true,
+  cross: true,
+  fixed: false,
   talk: "some",
   opacity: 1,
   codex: true,
@@ -20,7 +27,7 @@ const defaults = {
   codexSkin: "",
   claudeSkin: "",
 };
-const flags = ["visible", "pinned", "lively", ...ids],
+const flags = ["visible", "pinned", "lively", "walk", "cross", "fixed", ...ids],
   skins = ids.map((id) => id + "Skin");
 const ranges = { codexScale: [0.6, 2], claudeScale: [0.6, 2], opacity: [0.3, 1] };
 const inRange = (key, value) => typeof value === "number" && value >= ranges[key][0] && value <= ranges[key][1];
@@ -47,27 +54,37 @@ function validatePetPreferences(value) {
   return next;
 }
 const widthOf = (id, preferences) => Math.round(baseWidth * preferences[id + "Scale"]);
-/** A position is the middle of the feet, so resizing never lifts a pet off its spot. */
-function petBounds(id, preferences, screen) {
+/**
+ * A position is the middle of the feet, so resizing never lifts a pet off its spot.
+ * In the lowest third of a screen a pet stands on the ground, unless it is to stay where it was put.
+ */
+function petPlace(id, preferences, screen) {
   const width = widthOf(id, preferences),
     height = Math.round(baseHeight * preferences[id + "Scale"]);
   const x = preferences[id + "X"],
     feet = preferences[id + "Feet"];
   const placed = Number.isFinite(x) && Number.isFinite(feet);
-  const area = (placed ? screen.getDisplayNearestPoint({ x, y: feet }) : screen.getPrimaryDisplay()).workArea;
+  const area = (placed ? screen.getDisplayNearestPoint({ x, y: feet - 1 }) : screen.getPrimaryDisplay()).workArea;
   const right = area.x + area.width,
     floor = area.y + area.height;
   // At first they stand side by side on the taskbar, in the bottom right corner.
   const left = placed ? Math.round(x - width / 2)
     : ids.slice(ids.indexOf(id)).reduce((edge, other) => edge - widthOf(other, preferences), right - 24);
-  const top = (placed ? feet : floor) - height;
+  const low = placed ? Math.max(area.y + height, Math.min(feet, floor)) : floor;
+  const level = levelAt({ top: area.y, floor }, low, height);
   return {
-    width,
-    height,
-    x: Math.max(area.x, Math.min(left, right - width)),
-    y: Math.max(area.y, Math.min(top, floor - height)),
+    level,
+    bounds: {
+      width,
+      height,
+      x: Math.max(area.x, Math.min(left, right - width)),
+      y: Math.max(area.y, (level === "ground" && !preferences.fixed ? floor : low) - height),
+    },
   };
 }
+const petBounds = (id, preferences, screen) => petPlace(id, preferences, screen).bounds;
+const middle = ({ x, width }) => x + width / 2;
+const bottom = ({ y, height }) => y + height;
 
 const talkWidth = 250,
   talkHeight = 110;
@@ -101,7 +118,9 @@ function createPet({
       reportError("PET_PREFERENCES_RECOVERED");
     }
   }
-  const windows = new Map();
+  const windows = new Map(),
+    // The pets on the move, each with where it is now and how to stop it.
+    moving = new Map();
   let drag = null,
     // The bubble has a window of its own, so that the pets' windows need not be
     // large and block clicks around them.
@@ -113,7 +132,16 @@ function createPet({
   };
   const petOf = (event) => ids.find((id) => windowOf(id)?.webContents === event.sender);
   const talkWindow = () => (bubble && !bubble.isDestroyed() ? bubble : null);
-  const state = () => ({ ...preferences });
+  /** The choices, and how high on its screen each pet stays. */
+  const state = () => ({
+    ...preferences,
+    levels: Object.fromEntries(ids.map((id) => [id, petPlace(id, preferences, screen).level])),
+  });
+  // The tool page and the pets themselves both show these choices.
+  function tell() {
+    for (const target of [...ids.map(windowOf), talkWindow(), monitor()])
+      target?.webContents.send("aiwm-pet-state", state());
+  }
   const trusted = (event) => {
     if (!petOf(event) && talkWindow()?.webContents !== event.sender && monitor()?.webContents !== event.sender) return false;
     if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame) return false;
@@ -126,13 +154,103 @@ function createPet({
     fs.writeFileSync(file + ".tmp", JSON.stringify(next) + "\n");
     fs.renameSync(file + ".tmp", file);
     preferences = next;
-    // The tool page and the pets themselves both show these choices.
-    for (const target of [...ids.map(windowOf), talkWindow(), monitor()])
-      target?.webContents.send("aiwm-pet-state", state());
+    tell();
+  }
+  /** Stops a pet where it is and remembers the place. */
+  function halt(id) {
+    const motion = moving.get(id);
+    if (!motion) return;
+    motion.stop();
+    moving.delete(id);
+    windowOf(id)?.webContents.send("aiwm-pet-motion", null);
+    save({ [id + "X"]: motion.x, [id + "Feet"]: motion.feet });
+  }
+  /** `then` is called once it got there, and not when it was stopped on the way. */
+  function move(id, start, what, { then, ...options }) {
+    halt(id);
+    const window = windowOf(id),
+      { width, height } = petBounds(id, preferences, screen);
+    const motion = { x: options.x, feet: options.feet, flies: start === fly };
+    moving.set(id, motion);
+    window.webContents.send("aiwm-pet-motion", what);
+    motion.stop = start({
+      ...options,
+      height,
+      place(x, feet) {
+        if (window.isDestroyed()) return motion.stop();
+        Object.assign(motion, { x, feet });
+        window.setBounds({ width, height, x: Math.round(x - width / 2), y: Math.round(feet - height) });
+        if (speaker?.id === id) placeTalk();
+      },
+      end() {
+        halt(id);
+        then?.();
+      },
+    });
+  }
+  /** The ground around a pet's window. */
+  function groundOf(bounds) {
+    const display = screen.getDisplayNearestPoint({ x: Math.round(middle(bounds)), y: Math.round(bounds.y + bounds.height / 2) });
+    // Displays are told apart by what they are, not by which object describes them.
+    const displays = screen.getAllDisplays();
+    return groundFrom(displays.find((other) => other.id === display.id) ?? display, displays, preferences.cross);
+  }
+  /** Lets a pet fall that was let go, or stopped in a hop, too low to stay in the air. */
+  function land(id, then) {
+    const bounds = petBounds(id, preferences, screen),
+      feet = preferences[id + "Feet"], floor = bottom(bounds);
+    if (feet < floor) move(id, fall, "fall", { x: middle(bounds), feet, floor, then });
+    else {
+      windowOf(id).setBounds(bounds);
+      then?.();
+    }
+  }
+  /** Stops a pet that is needed, or that a hand reaches for. */
+  function stand(id) {
+    if (!moving.has(id)) return;
+    halt(id);
+    land(id);
+  }
+  /**
+   * Two pets next to each other notice it, and each hears on which side the other one is.
+   * `visit`: one of them walked over by herself, so the other need not stop what she is doing.
+   */
+  function meet(id, visit) {
+    const friend = ids.find((other) => other !== id);
+    if (!windowOf(friend)?.isVisible() || moving.has(friend)) return;
+    const here = petBounds(id, preferences, screen),
+      there = petBounds(friend, preferences, screen);
+    const across = middle(there) - middle(here);
+    if (Math.hypot(across, bottom(there) - bottom(here)) >= (here.width + there.width) * 0.6) return;
+    windowOf(id).webContents.send("aiwm-pet-greet", { side: across < 0 ? "left" : "right", visit });
+    windowOf(friend).webContents.send("aiwm-pet-greet", { side: across < 0 ? "right" : "left", visit });
+  }
+  function stroll(id) {
+    const window = windowOf(id);
+    if (preferences.fixed || !preferences.walk || drag || moving.has(id) || speaker?.id === id || !window.isVisible()) return;
+    const { bounds, level } = petPlace(id, preferences, screen),
+      cursor = screen.getCursorScreenPoint();
+    // Someone is about to click on her.
+    if (cursor.x >= bounds.x && cursor.x < bounds.x + bounds.width && cursor.y >= bounds.y && cursor.y < bottom(bounds)) return;
+    const here = { ...bounds, x: middle(bounds), feet: bottom(bounds), ground: groundOf(bounds) },
+      scale = preferences[id + "Scale"];
+    const go = (start, trip) => move(id, start, trip.goal < here.x ? "left" : "right", { ...here, ...trip });
+    if (level !== "ground") {
+      const trip = pickTrip(here);
+      if (trip) go(fly, { ...trip, speed: flySpeed * scale });
+      return;
+    }
+    const other = ids.find((one) => one !== id),
+      there = petPlace(other, preferences, screen);
+    const friend = windowOf(other)?.isVisible() && there.level === "ground" ? { x: middle(there.bounds), width: there.bounds.width } : null;
+    const visit = friend && !moving.has(other) && Math.random() < 0.3 ? besideFriend({ ...here, friend }) : null;
+    const goal = visit ?? pickGoal({ ...here, friend });
+    if (goal !== null) go(walk, { goal, speed: walkSpeed * scale, then: visit === null ? undefined : () => meet(id, true) });
   }
   function dress(id) {
     const window = windowOf(id);
     if (!window) return;
+    halt(id);
     window.setBounds(petBounds(id, preferences, screen));
     window.setOpacity(preferences.opacity);
     window.setAlwaysOnTop(preferences.pinned, preferences.pinned ? "screen-saver" : "normal");
@@ -229,6 +347,7 @@ function createPet({
   async function apply() {
     for (const id of ids) {
       if (!preferences.visible || !preferences[id]) {
+        halt(id);
         windowOf(id)?.hide();
         continue;
       }
@@ -255,6 +374,30 @@ function createPet({
   function change(value) {
     save(value);
     return refresh();
+  }
+  // The ground moves with the taskbar, the resolution and the screens plugged in.
+  let settling = null;
+  for (const event of ["display-added", "display-removed", "display-metrics-changed"])
+    screen.on(event, () => {
+      clearTimeout(settling);
+      settling = setTimeout(() => {
+        if (isQuitting()) return;
+        for (const id of ids) if (windowOf(id)?.isVisible() && drag?.id !== id) dress(id);
+        placeTalk();
+        tell();
+      }, 500);
+    });
+  /**
+   * Pets stay where they are standing now, not where they were last put. One that is
+   * just falling finishes its fall first: nobody wants it to hang over the taskbar.
+   */
+  function fix(fixed) {
+    const places = ids.filter((id) => fixed && windowOf(id)?.isVisible()).map((id) => {
+      halt(id);
+      const bounds = petBounds(id, preferences, screen);
+      return { [id + "X"]: middle(bounds), [id + "Feet"]: bottom(bounds) };
+    });
+    return change(Object.assign({ fixed }, ...places));
   }
   const show = () => change({ visible: true });
   const hide = async () => {
@@ -293,6 +436,14 @@ function createPet({
           click: run(() => change({ pinned: !preferences.pinned })),
         },
         {
+          label: "没事时走动", type: "checkbox", checked: preferences.walk && !preferences.fixed, enabled: !preferences.fixed,
+          click: run(() => change({ walk: !preferences.walk })),
+        },
+        {
+          label: "固定在原处", type: "checkbox", checked: preferences.fixed,
+          click: run(() => fix(!preferences.fixed)),
+        },
+        {
           label: "大小",
           submenu: [["小", 0.75], ["标准", 1], ["大", 1.35], ["特大", 1.75]].map(([label, scale]) => ({
             label, type: "radio", checked: preferences[id + "Scale"] === scale, click: run(() => change({ [id + "Scale"]: scale })),
@@ -321,33 +472,31 @@ function createPet({
   async function command(event, action, value) {
     // Only our authenticated local document's main frame may control desktop windows.
     if (!trusted(event)) throw Error("无法从此页面操作桌宠");
-    if (["menu", "tasks", "dragStart", "dragMove", "dragEnd"].includes(action)) {
+    if (["menu", "tasks", "stroll", "stand", "dragStart", "dragMove", "dragEnd"].includes(action)) {
       const id = petOf(event);
       if (!id) throw Error("请直接操作桌宠");
       const window = windowOf(id);
       if (action === "menu" || action === "tasks") popup(id, readTasks(value), action === "menu");
-      else if (action === "dragStart") drag = { id, cursor: screen.getCursorScreenPoint(), bounds: window.getBounds() };
-      else if (drag?.id === id) {
+      else if (action === "stroll") stroll(id);
+      else if (action === "stand") stand(id);
+      else if (action === "dragStart") {
+        halt(id);
+        drag = { id, cursor: screen.getCursorScreenPoint(), bounds: window.getBounds() };
+      } else if (drag?.id === id) {
         const { x, y, width, height } = drag.bounds;
         const point = screen.getCursorScreenPoint();
         const place = {
           [id + "X"]: Math.round(x + width / 2 + point.x - drag.cursor.x),
           [id + "Feet"]: Math.round(y + height + point.y - drag.cursor.y),
         };
-        const bounds = petBounds(id, { ...preferences, ...place }, screen);
+        // In the hand, a pet goes wherever the hand does.
+        const bounds = petBounds(id, { ...preferences, ...place, fixed: true }, screen);
         window.setBounds(bounds);
         if (speaker?.id === id) placeTalk();
         if (action === "dragEnd") {
           drag = null;
-          save({ [id + "X"]: bounds.x + bounds.width / 2, [id + "Feet"]: bounds.y + bounds.height });
-          const friend = windowOf(ids.find((other) => other !== id));
-          if (friend?.isVisible()) {
-            const near = friend.getBounds();
-            const across = near.x + near.width / 2 - bounds.x - bounds.width / 2,
-              down = near.y + near.height - bounds.y - bounds.height;
-            if (Math.hypot(across, down) < (near.width + bounds.width) * 0.6)
-              for (const target of [window, friend]) target.webContents.send("aiwm-pet-greet");
-          }
+          save({ [id + "X"]: middle(bounds), [id + "Feet"]: bottom(bounds) });
+          land(id, () => meet(id, false));
         }
       }
       return state();
@@ -357,6 +506,8 @@ function createPet({
       speaker = null;
       if (action === "say") {
         if (!ids.includes(value?.id) || !(value.gap >= 0 && value.gap <= baseHeight)) throw Error("无效的气泡");
+        // On foot, she stands still to speak.
+        if (!moving.get(value.id)?.flies) stand(value.id);
         speaker = { id: value.id, gap: value.gap };
       }
       if (placeTalk()) talkWindow().showInactive();
@@ -382,12 +533,15 @@ function createPet({
       }
       case "pinned":
       case "lively":
+      case "walk":
+      case "cross":
+      case "fixed":
       case "codex":
       case "claude":
         if (typeof value !== "boolean") throw Error("无效的桌宠设置");
         if (!value && ids.includes(action) && !ids.some((id) => id !== action && preferences[id]))
           throw Error("至少保留一只桌宠；不想显示时可以收起。");
-        return change({ [action]: value });
+        return action === "fixed" ? fix(value) : change({ [action]: value });
       case "codexScale":
       case "claudeScale":
       case "opacity":

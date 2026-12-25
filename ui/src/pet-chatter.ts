@@ -8,18 +8,22 @@ type Talk = PetPreferences["talk"];
 /** How much they may say, and which of them are on the desktop. */
 export type Company = Pick<PetPreferences, "talk" | PetId>;
 /** What the user is doing with a pet right now. */
-export type PetAct = "petted" | "dizzy" | "wake" | "dragged" | "greet";
+export type PetAct = "petted" | "dizzy" | "wake" | "dragged" | "greet" | "scared" | "yawn";
 /** Sent by a pet's window whenever it draws itself, at least every few seconds. */
-export interface PetReport { id: PetId; status: PetStatus; act: PetAct | null }
+export interface PetReport {
+  id: PetId; status: PetStatus; act: PetAct | null;
+  /** How far she is above the bottom of her window, and whether she is up in the air. */
+  lift: number; aloft: boolean;
+}
 /** `plain`: nothing else is written over the pet's head. */
-export interface Speech { id: PetId; text: string; until: number; plain: boolean }
+export interface Speech { id: PetId; text: string; until: number; plain: boolean; lift: number }
 
 const second = 1000, minute = 60 * second;
 /** A pet not heard of for this long is not on the desktop. */
 const goneAfter = 15 * second;
 /** The same occasion does not make a pet speak again before this. */
-const pause: Record<Exclude<Occasion, "working">, number> = {
-  petted: 0, dizzy: 0, wake: 0, dragged: 5 * minute, hello: 30 * minute,
+const pause: Record<Exclude<Occasion, "working" | "alone" | "aloft">, number> = {
+  petted: 0, dizzy: 0, wake: 0, dragged: 5 * minute, scared: minute, yawn: 30 * minute, hello: 30 * minute,
   waiting_approval: minute, waiting_user: minute, failed: 3 * minute, done: 3 * minute, start: 5 * minute,
   break: 15 * minute, reset: 30 * minute, tired: 60 * minute, night: 120 * minute,
 };
@@ -27,7 +31,7 @@ const pause: Record<Exclude<Occasion, "working">, number> = {
 const ordinary = new Set<Occasion>(["start", "done"]);
 const news = ["waiting_approval", "waiting_user", "failed", "done", "break", "reset", "tired"] as const;
 const quiet = new Set<PetMood>(["idle", "sleep", "tired"]);
-const works = new Set<PetMood>(["coding", "command", "reading", "thinking"]);
+export const works = new Set<PetMood>(["coding", "command", "reading", "thinking"]);
 const isNews = (mood: PetMood): mood is (typeof news)[number] => (news as readonly PetMood[]).includes(mood);
 const other = (id: PetId): PetId => (id === "codex" ? "claude" : "codex");
 const percent = (status?: PetStatus) => status?.quota?.remaining ?? null;
@@ -84,8 +88,11 @@ export class Chatter {
       }
     }
     const next = this.queue.shift();
-    const mood = next && this.pets.get(next[0])?.status.mood;
-    if (mood) this.speech = { id: next[0], text: next[1], until: now + readingTime(next[1]), plain: mood === "idle" || mood === "sleep" };
+    const speaker = next && this.pets.get(next[0]);
+    if (speaker) this.speech = {
+      id: next[0], text: next[1], until: now + readingTime(next[1]),
+      plain: !speaker.status.quota && (speaker.status.mood === "idle" || speaker.status.mood === "sleep"), lift: speaker.lift,
+    };
     return this.speech;
   }
 
@@ -95,7 +102,7 @@ export class Chatter {
     this.chatting = false;
   }
   private rested(id: PetId, occasion: Occasion, now: number, talk: Talk = "often") {
-    const wait = occasion === "working" ? 0 : pause[occasion] * (ordinary.has(occasion) && talk === "some" ? 4 : 1);
+    const wait = occasion === "working" || occasion === "alone" || occasion === "aloft" ? 0 : pause[occasion] * (ordinary.has(occasion) && talk === "some" ? 4 : 1);
     return now - (this.spoke.get(id + occasion) ?? -Infinity) >= wait;
   }
   private say(id: PetId, occasion: Occasion, now: number, talk: Talk) {
@@ -130,12 +137,16 @@ export class Chatter {
         return;
       }
     }
-    const mumbling = awake.filter((id) => works.has(this.pets.get(id)!.status.mood)).flatMap((id) =>
-      lines[id].working.flatMap((line) => {
+    const mumbling = (occasion: "working" | "alone" | "aloft", fits: (pet: PetReport) => boolean) =>
+      awake.filter((id) => fits(this.pets.get(id)!)).flatMap((id) => lines[id][occasion].flatMap((line) => {
         const text = this.fill(line, id, now);
         return text ? [[[id, text]] as [PetId, string][]] : [];
       }));
-    this.start([...(here.length === 2 ? this.fitting(now, (chat) => chat.when !== "greet" && this.fits(chat)) : []), ...mumbling]);
+    const talks = here.length === 2 ? this.fitting(now, (chat) => chat.when !== "greet" && this.fits(chat)) : [];
+    // In company they mostly talk to each other.
+    const musing = talks.length && this.random() < 0.7 ? []
+      : [...mumbling("alone", ({ status }) => status.mood === "idle"), ...mumbling("aloft", ({ status, aloft }) => aloft && status.mood === "idle")];
+    this.start([...talks, ...mumbling("working", ({ status }) => works.has(status.mood)), ...musing]);
   }
   private fits({ when }: Chat) {
     const mood = (id: PetId) => this.pets.get(id)!.status.mood;
