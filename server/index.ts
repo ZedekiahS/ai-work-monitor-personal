@@ -219,6 +219,7 @@ async function pauseMonitorWrites() {
 }
 function resumeMonitorWrites() {
   maintenance = false;
+  store.quotaHistory.clear();
   tellPages();
   if (!shuttingDown) {
     collector.start();

@@ -4,7 +4,8 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { encodeCursor, decodeCursor } from "./pagination.js";
 import { Credentials, protectedSettings } from "./credentials.js";
-import { lookbackMinutes, quotaForecast } from "./quota-forecast.js";
+import { quotaForecast } from "./quota-forecast.js";
+import { QuotaHistory } from "./quota-history.js";
 import {
   budgetAlerts,
   defaultAlertSettings,
@@ -124,6 +125,7 @@ export class Store {
   db: DatabaseSync;
   file: string;
   dirty = new Set<string>();
+  readonly quotaHistory = new QuotaHistory();
   private credentials: Credentials;
   constructor(public dir: string) {
     mkdirSync(dir, { recursive: true });
@@ -545,59 +547,22 @@ export class Store {
   }
   quotas(): Quota[] {
     const now = Date.now();
-    const groupedFrom = (where = "") => `WITH mapped AS (
-      SELECT q.*, (SELECT b.account_id FROM resolved_bindings b WHERE b.source_id=json_extract(q.json,'$.sourceId') AND b.revoked=0 AND b.evidence='manual' AND b.from_at<=q.observed_at AND b.to_at>q.observed_at ORDER BY b.from_at DESC LIMIT 1) mapped_account FROM quotas q ${where}
-    ), grouped AS (SELECT *, CASE
-      WHEN mapped_account IS NOT NULL THEN 'account:'||mapped_account
-      WHEN account_id IS NOT NULL AND account_id NOT LIKE 'unknown:%' THEN 'account:'||account_id
-      WHEN json_extract(json,'$.displaySourceId') IS NOT NULL THEN 'observation:'||json_extract(json,'$.displaySourceId')
-      WHEN json_extract(json,'$.sourceId') LIKE 'quota-probe:%' THEN 'observation:legacy-local-quota-probe'
-      ELSE 'observation:'||COALESCE(json_extract(json,'$.sourceId'),'unknown') END display_group FROM mapped
-    )`;
-    const rows = this.db
-      .prepare(
-        `${groupedFrom()} SELECT json,mapped_account,display_group,history_count FROM (SELECT *, ROW_NUMBER() OVER(PARTITION BY display_group,pool,window ORDER BY observed_at DESC,id DESC) rn, COUNT(*) OVER(PARTITION BY display_group,pool,window) history_count FROM grouped) WHERE rn=1`,
-      )
-      .all() as any[];
-    // History for the forecast, which looks back a bounded time.
-    const recent = this.db.prepare(
-      `${groupedFrom("WHERE q.observed_at>=?")} SELECT json FROM grouped WHERE display_group=? AND pool=? AND window=? ORDER BY observed_at`,
+    const windows = this.quotaHistory.read(this.db, now);
+    const visible = windows.filter(
+      (w) =>
+        w.group !== "observation:legacy-local-quota-probe" ||
+        !windows.some((other) => other.latest.displaySourceId && w.pool === other.pool && w.window === other.window),
     );
-    const visible = rows.filter(
-      (r) =>
-        r.display_group !== "observation:legacy-local-quota-probe" ||
-        !rows.some((other) => {
-          const a = JSON.parse(r.json),
-            b = JSON.parse(other.json);
-          return (
-            b.displaySourceId && a.pool === b.pool && a.window === b.window
-          );
-        }),
-    );
-    return visible.map((r) => {
-      const q = JSON.parse(r.json),
-        accountId = r.mapped_account ?? q.accountId;
+    return visible.map(({ latest: q, ...w }) => {
+      const accountId = w.assigned ?? q.accountId;
       return {
         ...q,
         accountId,
-        identityEvidence: r.mapped_account ? "manual" : q.identityEvidence,
-        displayGroup: r.display_group,
+        identityEvidence: w.assigned ? "manual" : q.identityEvidence,
+        displayGroup: w.group,
         unbound: !accountId || accountId.startsWith("unknown:"),
-        historyCount: r.history_count,
-        forecast: quotaForecast(
-          (
-            recent.all(
-              new Date(now - (lookbackMinutes + 1) * 60_000).toISOString(),
-              r.display_group,
-              q.pool,
-              q.window,
-            ) as any[]
-          )
-            .map((x) => JSON.parse(x.json))
-            .concat(q),
-          q.window,
-          now,
-        ),
+        historyCount: w.count,
+        forecast: quotaForecast([...w.recent, q], q.window, now),
         freshness:
           // The Claude desktop app samples every 5 to 60 minutes, not on demand.
           now - Date.parse(q.observedAt) <

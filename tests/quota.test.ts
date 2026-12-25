@@ -264,6 +264,35 @@ test("Monitor and standalone quota readers both launch the resolved CLI with rea
   assert.equal((await standalone.refresh()).quotas[0]?.remainingPercent, 70);
 });
 
+test("quota windows follow new, late and removed observations and account assignments without rereading the table", (t) => {
+  const store = withStore(t), now = Date.now();
+  const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
+  const add = (id: string, minutes: number, remainingPercent: number, sourceId = "s") =>
+    store.addQuota({ id, accountId: "unknown:source:" + sourceId, pool: "codex", window: "300", remainingPercent, resetsAt: ago(-300), observedAt: ago(minutes), freshness: "stale", sourceId });
+  const shown = () => (store.quotas() as any[]).map((q) => [q.displayGroup, q.remainingPercent, q.historyCount, q.accountId]);
+  const unknown = "unknown:source:s";
+  assert.deepEqual(shown(), []);
+  add("a", 50, 80);
+  add("b", 1, 60);
+  assert.deepEqual(shown(), [["observation:s", 60, 2, unknown]]);
+  assert.equal((store.quotas()[0] as any).forecast.status, "exhausts");
+  // An old log imported later is counted without becoming the current value.
+  add("c", 30, 70);
+  add("d", 3 * 24 * 60, 10);
+  add("e", 5, 90, "other");
+  assert.deepEqual(shown(), [["observation:other", 90, 1, "unknown:source:other"], ["observation:s", 60, 4, unknown]]);
+  // Assigning an account moves the observations made in its time, and revoking it moves them back.
+  store.db.prepare("INSERT INTO accounts VALUES('me','me','codex','manual')").run();
+  const binding = store.createBinding({ accountId: "me", sourceId: "s", from: ago(40), to: ago(-60) });
+  assert.deepEqual(shown(), [["account:me", 60, 2, "me"], ["observation:other", 90, 1, "unknown:source:other"], ["observation:s", 80, 2, unknown]]);
+  store.db.prepare("UPDATE bindings SET revoked=1 WHERE id=?").run(binding);
+  assert.equal(shown().length, 2);
+  // Rows replaced by a recovery.
+  store.db.exec("DELETE FROM quotas");
+  assert.deepEqual(shown(), []);
+  add("f", 2, 40);
+  assert.deepEqual(shown(), [["observation:s", 40, 1, unknown]]);
+});
 test("missing stable account ID isolates unknown snapshots each refresh without email-based identity", async (t) => {
   const store = withStore(t);
   let now = Date.now();
