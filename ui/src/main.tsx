@@ -21,6 +21,7 @@ import { SessionReferencesPage } from "./session-references";
 import { EnvironmentMigrationPage } from "./environment-migration";
 import { UsageWidget } from "./widget";
 import { PetWindow } from "./pet";
+import { PetTalkWindow } from "./pet-talk";
 import { PetPage } from "./pet-page";
 import { UpdateBanner } from "./update";
 import { MyTools, WorkspaceNav, navigation, tools } from "./workspace";
@@ -478,6 +479,8 @@ export function App() {
         <UsageWidget />
       ) : view === "pet" ? (
         <PetWindow id={query.get("pet") === "claude" ? "claude" : "codex"} />
+      ) : view === "pet-talk" ? (
+        <PetTalkWindow />
       ) : (
         <Platform />
       )}

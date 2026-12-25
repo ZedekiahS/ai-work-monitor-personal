@@ -57,6 +57,9 @@ export function petClip(skin: PetSkin, pose: PetPose, facing: "left" | "right" =
   return skin.standard ? standardClip(pose === "dragged" ? rows[facing] : poseRows[pose]) : null;
 }
 
+/** How long an action takes from its first cell to its last. */
+export const petClipTime = (skin: PetSkin, pose: PetPose) => petClip(skin, pose)?.ms.reduce((sum, ms) => sum + ms, 0) ?? 0;
+
 /** Rows of 192x208 cells in a sheet of this size, or null when they do not fit it evenly. */
 export function sheetRows(width: number, height: number, columns = 8) {
   const count = (height * columns * 192) / (width * 208), whole = Math.round(count);

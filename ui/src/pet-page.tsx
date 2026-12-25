@@ -4,7 +4,8 @@ import { date, mutate, useResource } from "./api";
 import { Button, ErrorBox, Panel } from "./components";
 import { desktopBridge, type PetPreferences } from "./desktop";
 import { quotaWindow } from "./observation";
-import { defaultPets, moodNames, petNames, PetCharacter, petTools, quietPet, quotaText, type PetSkins } from "./pet";
+import { defaultPets, moodNames, petNames, PetCharacter, petTools, quietPet, type PetSkins } from "./pet";
+import { quotaText } from "./pet-chatter";
 import type { PetPose } from "./pet-art";
 import type { PetSkin } from "../../server/pet-skins";
 
@@ -134,7 +135,7 @@ export function PetPage() {
   const disabled = !desktop || !ready;
   return <div className="pet-page">
     <header className="page-heading"><div><h1>桌宠</h1>
-      <p>每个 AI 一只，在桌面上演出它正在做什么。点一下打开对应任务，右键有更多选项。</p></div>
+      <p>每个 AI 一只，在桌面上演出它正在做什么。点一下跳到 Codex 或 Claude 里的那个对话，右键有更多选项。</p></div>
       <div className="actions">
         <Button variant={preferences.visible ? "" : "primary"} disabled={disabled}
           onClick={() => send(preferences.visible ? "hide" : "show")}>{preferences.visible ? "收起桌宠" : "放到桌面"}</Button>
@@ -161,6 +162,12 @@ export function PetPage() {
           onChange={(e) => send("pinned", e.target.checked)} />始终置顶</label>
         <label className="check"><input type="checkbox" checked={preferences.lively} disabled={disabled}
           onChange={(e) => send("lively", e.target.checked)} />没有任务时偶尔做点小动作</label>
+        <label className="pet-talk">说话
+          <select value={preferences.talk} disabled={disabled} onChange={(e) => send("talk", e.target.value)}>
+            <option value="off">不说话</option><option value="some">偶尔</option><option value="often">经常</option>
+          </select>
+          <span className="muted">台词是写好的，不联网，也不消耗额度。两位都闲着时会互相聊几句。</span>
+        </label>
         <p className="muted">额度快用完的提醒线和休息提醒，沿用 <a className="pet-link" href="#settings">监控设置</a> 里的选项。</p>
       </div>
     </Panel>

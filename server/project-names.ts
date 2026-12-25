@@ -57,7 +57,7 @@ export function claudeScratchTitles(folders: string[], claudeDirs: string[]) {
   return titles;
 }
 
-function sessionFiles(root: string) {
+export function sessionFiles(root: string) {
   const files: string[] = [];
   const list = (dir: string) => {
     try { return fs.readdirSync(dir, { withFileTypes: true }); } catch { return []; }

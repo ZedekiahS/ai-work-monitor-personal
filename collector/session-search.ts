@@ -214,9 +214,11 @@ export class SessionSearch {
       this.lastSweep = Date.now();
     }
     const events = this.codexStep(deadline);
+    // One query for all of them: asked one by one, a thousand transcripts take longer than the slice itself.
+    const files = new Map((this.db.prepare("SELECT * FROM files").all() as unknown as FileRow[]).map((f) => [f.path, f]));
     let read = 0, total = 0, pending = false;
     for (const cursor of cursors) {
-      let done = this.indexed(cursor.path);
+      let done = files.get(cursor.path);
       while (!this.upToDate(cursor, done) && performance.now() < deadline) {
         if (!this.claudeStep(cursor, done)) break;
         done = this.indexed(cursor.path);

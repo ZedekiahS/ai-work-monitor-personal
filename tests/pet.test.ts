@@ -10,8 +10,9 @@ import { petStatus, toolMood, type PetQuota, type PetSession } from "../core/pet
 import { Store } from "../core/store.js";
 import type { Event } from "../core/model.js";
 import { ClaudeWaits } from "../server/claude-waits.js";
+import { clientLink } from "../server/client-link.js";
 import { PetSkins } from "../server/pet-skins.js";
-const { createPet, petBounds, validatePetPreferences } = createRequire(import.meta.url)("../desktop/pet.cjs");
+const { createPet, petBounds, talkPlace, validatePetPreferences } = createRequire(import.meta.url)("../desktop/pet.cjs");
 
 const now = Date.parse("2026-12-24T10:00:00Z");
 const ago = (seconds: number) => new Date(now - seconds * 1000).toISOString();
@@ -39,7 +40,10 @@ test("each pet follows its own AI, and waiting outranks failure, completion and 
   assert.equal(codex.sessionId, "wait");
   assert.deepEqual(codex.tasks.map((x) => [x.id, x.mood]), [["wait", "waiting_approval"], ["work", "thinking"]]);
   assert.deepEqual(status(sessions, {}, "claude").tasks.map((x) => x.id), ["other"]);
-  assert.equal(status(sessions.slice(0, 2)).mood, "done");
+  // Other work goes on behind a finished task.
+  const done = status(sessions.slice(0, 2));
+  assert.deepEqual([done.mood, done.at, done.next?.mood, done.next?.sessionId], ["done", ago(10), "thinking", "work"]);
+  assert.equal(status([sessions[1]]).next, null);
   assert.equal(status([sessions[0], session("done", "completed", 60)]).mood, "thinking");
   // A failure gives way to other work after a moment, but stays when nothing else happens.
   assert.equal(status([sessions[0], session("bad", "failed", 120)]).mood, "thinking");
@@ -109,6 +113,8 @@ test("the store hands the pets recent sessions with their open tool", (t) => {
   store.projectDirty();
   assert.equal(store.pets(at + 60_000)[0].mood, "thinking");
   assert.equal(store.pets(at)[1].mood, "sleep");
+  assert.equal(store.petsToday(at + 86_400_000 * 2).codex, 0);
+  assert.deepEqual(store.petsToday(at - 5000), { codex: 1, claude: 0 });
   store.db.close();
 });
 
@@ -210,6 +216,22 @@ const screen = {
   getPrimaryDisplay: () => ({ workArea: area }),
   getDisplayNearestPoint: () => ({ workArea: area }),
 };
+test("a conversation is found in Codex by its id and in Claude desktop by its record", (t) => {
+  const dir = temp(t), sessions = path.join(dir, "claude-code-sessions", "account", "org");
+  const id = "11111111-2222-4333-8444-555555555555", other = id.replace(/^1/, "2"), replaced = id.replace(/^1/, "3");
+  fs.mkdirSync(sessions, { recursive: true });
+  const record = (name: string, value: unknown) => fs.writeFileSync(path.join(sessions, `local_${name}.json`), JSON.stringify(value));
+  record("a", { sessionId: "local_a", cliSessionId: id, title: "x" });
+  record("b", { sessionId: "local_b", cliSessionId: "elsewhere", title: `mentions ${other}`, priorCliSessionIds: [replaced, id] });
+  fs.writeFileSync(path.join(sessions, "local_c.json"), `{"cliSessionId":"${other}`);
+  assert.equal(clientLink("codex", id, []), "codex://threads/" + id);
+  assert.equal(clientLink("codex", "../settings", []), null);
+  for (const session of ["claude-code:" + id, `claude-code:${id}:agent:x1`])
+    assert.equal(clientLink("claude", session, [path.join(dir, "missing"), dir]), "claude://claude.ai/claude-code-desktop/local_a");
+  assert.equal(clientLink("claude", "claude-code:" + replaced, [dir]), "claude://claude.ai/claude-code-desktop/local_b");
+  assert.equal(clientLink("claude", "claude-code:" + other, [dir]), null);
+});
+
 test("pets start on the taskbar, keep their feet in place when resized, and stay on screen", () => {
   const base = validatePetPreferences({});
   const codex = petBounds("codex", base, screen), claude = petBounds("claude", base, screen);
@@ -224,6 +246,9 @@ test("pets start on the taskbar, keep their feet in place when resized, and stay
   const far = petBounds("codex", { ...base, codexX: 9000, codexFeet: -900 }, screen);
   assert.ok(far.x + far.width <= 1280 && far.y >= 0);
   assert.deepEqual([validatePetPreferences({ codex: false, claude: false }).codex, validatePetPreferences({ codexScale: 9 }).codexScale], [true, 1]);
+  // The bubble goes under a pet at the top, and its tail keeps pointing at one in a corner.
+  assert.deepEqual(talkPlace({ x: 500, y: 300, width: 136, height: 188 }, 0, area), { bounds: { x: 443, y: 190, width: 250, height: 110 }, below: false, tail: 125 });
+  assert.deepEqual(talkPlace({ x: 1144, y: 20, width: 136, height: 188 }, 0, area), { bounds: { x: 1030, y: 208, width: 250, height: 110 }, below: true, tail: 182 });
   // Of different sizes, they still stand side by side at first.
   const mixed = { ...base, claudeScale: 2 }, big = petBounds("claude", mixed, screen), small = petBounds("codex", mixed, screen);
   assert.deepEqual([big.width, small.width, small.x + small.width], [272, 136, big.x]);
@@ -238,7 +263,10 @@ test("each pet has its own window; dragging moves one, and only our pages may co
     visible = false;
     bounds: any;
     constructor(options: any) { super(); this.bounds = options; windows.push(this); }
-    isDestroyed() { return false; }
+    destroyed = false;
+    places: any[] = [];
+    isDestroyed() { return this.destroyed; }
+    setIgnoreMouseEvents() {}
     isVisible() { return this.visible; }
     minimized = false;
     isMinimized() { return this.minimized; }
@@ -249,14 +277,18 @@ test("each pet has its own window; dragging moves one, and only our pages may co
     async loadURL(url: string) { this.webContents.mainFrame = { url: url.replace(/&launch.*/, "") }; }
     showInactive() { this.visible = true; this.minimized = false; }
     hide() { this.visible = false; }
-    destroy() {}
+    destroy() { this.destroyed = true; this.visible = false; }
   }
   const pet = createPet({
     electron: {
       BrowserWindow: Window, screen: { ...screen, getCursorScreenPoint: () => cursor },
       Menu: { buildFromTemplate: (items: any[]) => ({ popup: () => (menu = items) }) },
       ipcMain: { handle: (_: string, handler: any) => (command = handler) },
-      shell: { openPath: async (folder: string) => { opened.push(path.basename(folder)); return ""; } },
+      shell: {
+        openPath: async (folder: string) => { opened.push(path.basename(folder)); return ""; },
+        openExternal: async (url: string) => { opened.push(url); },
+      },
+      app: { getApplicationNameForProtocol: (url: string) => (url.startsWith("codex:") ? "Codex" : "") },
     },
     skinFolder: path.join(dir, "pets"),
     base: "http://127.0.0.1:4318", launchToken: "test-only", userData: dir, monitor: () => null,
@@ -264,8 +296,8 @@ test("each pet has its own window; dragging moves one, and only our pages may co
     reportError: (code: string) => assert.fail(code),
   });
   await Promise.all([pet.show(), pet.show()]);
-  assert.equal(windows.length, 2);
-  const [codex, claude] = windows;
+  assert.equal(windows.length, 3);
+  const [codex, claude, talk] = windows;
   const from = (w: any) => ({ sender: w.webContents, senderFrame: w.webContents.mainFrame });
   const start = { ...codex.bounds }, still = { ...claude.bounds };
   await command(from(codex), "dragStart");
@@ -290,9 +322,40 @@ test("each pet has its own window; dragging moves one, and only our pages may co
   await command(from(codex), "tasks", [{ id: "a b", label: "R&D" }, { id: "c", label: "x".repeat(99) }]);
   assert.equal(menu[0].label, "R&&D");
   assert.equal(menu[1].label.length, 60);
+  // A task opens in its own app; without a link or without the app, on the platform's page.
+  const thread = "11111111-2222-4333-8444-555555555555";
+  let link: string | null = null;
+  const asked = t.mock.method(globalThis, "fetch", async () => new Response(JSON.stringify({ url: link })));
   menu[0].click();
-  await new Promise(setImmediate);
-  assert.deepEqual(opened, ["live?session=a%20b"]);
+  await new Promise((done) => setTimeout(done, 20));
+  assert.deepEqual(opened.splice(0), ["live?session=a%20b"]);
+  assert.equal(String(asked.mock.calls[0].arguments[0]), "http://127.0.0.1:4318/api/pet/link?pet=codex&session=a+b");
+  link = "codex://threads/" + thread;
+  await command(from(codex), "open", thread);
+  link = "claude://claude.ai/claude-code-desktop/local_1";
+  await command(from(claude), "open", "s1");
+  link = "file:///C:/Windows/notepad.exe";
+  await command(from(codex), "open", "s2");
+  assert.deepEqual(opened, ["codex://threads/" + thread, "live?session=s1", "live?session=s2"]);
+  // The bubble stands over whoever speaks, follows a drag, and is not for others to command.
+  await command(from(talk), "say", { id: "codex", gap: 30 });
+  assert.equal(talk.visible, true);
+  assert.equal(talk.bounds.y + talk.bounds.height, codex.bounds.y + 30);
+  const over = talk.bounds.x - codex.bounds.x;
+  await command(from(codex), "dragStart");
+  cursor = { x: -300, y: -50 };
+  await command(from(codex), "dragMove");
+  assert.equal(talk.bounds.x - codex.bounds.x, over);
+  assert.equal(talk.bounds.y + talk.bounds.height, codex.bounds.y + 30);
+  cursor = { x: 0, y: 0 };
+  await command(from(codex), "dragEnd");
+  await assert.rejects(command(from(codex), "say", { id: "codex", gap: 0 }));
+  await assert.rejects(command(from(talk), "say", { id: "other", gap: 0 }));
+  await command(from(talk), "hush");
+  assert.equal(talk.visible, false);
+  await assert.rejects(command(from(codex), "talk", "always"));
+  await command(from(codex), "talk", "off");
+  assert.equal(talk.destroyed, true);
   // The size menu changes only the pet it was opened on.
   const size = { ...codex.bounds };
   await command(from(claude), "menu", []);
