@@ -66,7 +66,7 @@ export function Pet({ status, skin, pose, facing, onOpen, onTasks, onPet }: {
   onOpen: (sessionId: string) => void; onTasks: (tasks: PetTask[]) => void; onPet: () => void;
 }) {
   const { quota } = status, tasks = petTasks(status);
-  const hint = tasks.length > 1 ? "点击选择要打开的任务" : tasks.length ? "点击打开任务" : "";
+  const hint = tasks.length > 1 ? "点击选择要打开的对话" : tasks.length ? "点击打开对话" : "";
   return <button className="pet"
     aria-label={[petNames[status.id], moodNames[status.mood], status.title, hint].filter(Boolean).join("，")}
     title={[status.title, hint].filter(Boolean).join("\n") || undefined}

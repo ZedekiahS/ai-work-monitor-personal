@@ -26,6 +26,8 @@ const ranges = { codexScale: [0.6, 2], claudeScale: [0.6, 2], opacity: [0.3, 1] 
 const inRange = (key, value) => typeof value === "number" && value >= ranges[key][0] && value <= ranges[key][1];
 const talks = [["off", "不说话"], ["some", "偶尔"], ["often", "经常"]];
 const validTalk = (value) => talks.some(([talk]) => talk === value);
+/** The only links a click may open outside the platform. */
+const links = /^(codex:\/\/threads|claude:\/\/claude\.ai\/claude-code-desktop)\/[\w-]+$/;
 const validSkin = (value) => typeof value === "string" && value.length <= 300;
 
 function validatePetPreferences(value) {
@@ -85,7 +87,7 @@ function talkPlace(pet, gap, area) {
 function createPet({
   electron, base, launchToken, userData, skinFolder, icon, monitor, showMonitor, isQuitting, reportError,
 }) {
-  const { BrowserWindow, Menu, ipcMain, screen, shell } = electron;
+  const { app, BrowserWindow, Menu, ipcMain, screen, shell } = electron;
   const file = path.join(userData, "desktop-pet.json");
   let preferences = { ...defaults };
   if (fs.existsSync(file)) {
@@ -259,17 +261,31 @@ function createPet({
     drag = null;
     return change({ visible: false });
   };
-  const openTask = (id) => showMonitor(id ? "live?session=" + encodeURIComponent(id) : "live");
+  /** The task's conversation in the app it runs in, when that app is installed and has a link to it. */
+  async function clientLink(pet, session) {
+    const response = await fetch(base + "/api/pet/link?" + new URLSearchParams({ pet, session }), {
+      headers: { Authorization: "Bearer " + launchToken },
+      signal: AbortSignal.timeout(3000),
+    });
+    const { url } = await response.json();
+    // Without an app for it, Windows would offer to look for one in its store.
+    return links.test(url) && app.getApplicationNameForProtocol(url) ? url : null;
+  }
+  async function openTask(pet, session) {
+    const url = await clientLink(pet, session).catch(() => null);
+    if (url) await shell.openExternal(url);
+    else await showMonitor("live?session=" + encodeURIComponent(session));
+  }
   function popup(id, tasks, full) {
     const run = (action) => () => {
       Promise.resolve().then(action).catch(() => reportError("PET_COMMAND_FAILED"));
     };
-    const items = tasks.map((task) => ({ label: task.label.replace(/&/g, "&&"), click: run(() => openTask(task.id)) }));
+    const items = tasks.map((task) => ({ label: task.label.replace(/&/g, "&&"), click: run(() => openTask(id, task.id)) }));
     if (full) {
       const other = ids.find((x) => x !== id);
       if (items.length) items.push({ type: "separator" });
       items.push(
-        { label: "打开 AI Monitor", click: run(() => openTask("")) },
+        { label: "打开 AI Monitor", click: run(() => showMonitor("live")) },
         { label: "桌宠设置", click: run(() => showMonitor("pet")) },
         { type: "separator" },
         {
@@ -356,7 +372,7 @@ function createPet({
         return hide();
       case "open":
         if (typeof value !== "string" || value.length > 500) throw Error("无效的任务");
-        await openTask(value);
+        await openTask(petOf(event), value);
         return state();
       case "folder": {
         fs.mkdirSync(skinFolder, { recursive: true });

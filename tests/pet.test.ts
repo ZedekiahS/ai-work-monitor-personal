@@ -10,6 +10,7 @@ import { petStatus, toolMood, type PetQuota, type PetSession } from "../core/pet
 import { Store } from "../core/store.js";
 import type { Event } from "../core/model.js";
 import { ClaudeWaits } from "../server/claude-waits.js";
+import { clientLink } from "../server/client-link.js";
 import { PetSkins } from "../server/pet-skins.js";
 const { createPet, petBounds, talkPlace, validatePetPreferences } = createRequire(import.meta.url)("../desktop/pet.cjs");
 
@@ -215,6 +216,22 @@ const screen = {
   getPrimaryDisplay: () => ({ workArea: area }),
   getDisplayNearestPoint: () => ({ workArea: area }),
 };
+test("a conversation is found in Codex by its id and in Claude desktop by its record", (t) => {
+  const dir = temp(t), sessions = path.join(dir, "claude-code-sessions", "account", "org");
+  const id = "11111111-2222-4333-8444-555555555555", other = id.replace(/^1/, "2"), replaced = id.replace(/^1/, "3");
+  fs.mkdirSync(sessions, { recursive: true });
+  const record = (name: string, value: unknown) => fs.writeFileSync(path.join(sessions, `local_${name}.json`), JSON.stringify(value));
+  record("a", { sessionId: "local_a", cliSessionId: id, title: "x" });
+  record("b", { sessionId: "local_b", cliSessionId: "elsewhere", title: `mentions ${other}`, priorCliSessionIds: [replaced, id] });
+  fs.writeFileSync(path.join(sessions, "local_c.json"), `{"cliSessionId":"${other}`);
+  assert.equal(clientLink("codex", id, []), "codex://threads/" + id);
+  assert.equal(clientLink("codex", "../settings", []), null);
+  for (const session of ["claude-code:" + id, `claude-code:${id}:agent:x1`])
+    assert.equal(clientLink("claude", session, [path.join(dir, "missing"), dir]), "claude://claude.ai/claude-code-desktop/local_a");
+  assert.equal(clientLink("claude", "claude-code:" + replaced, [dir]), "claude://claude.ai/claude-code-desktop/local_b");
+  assert.equal(clientLink("claude", "claude-code:" + other, [dir]), null);
+});
+
 test("pets start on the taskbar, keep their feet in place when resized, and stay on screen", () => {
   const base = validatePetPreferences({});
   const codex = petBounds("codex", base, screen), claude = petBounds("claude", base, screen);
@@ -267,7 +284,11 @@ test("each pet has its own window; dragging moves one, and only our pages may co
       BrowserWindow: Window, screen: { ...screen, getCursorScreenPoint: () => cursor },
       Menu: { buildFromTemplate: (items: any[]) => ({ popup: () => (menu = items) }) },
       ipcMain: { handle: (_: string, handler: any) => (command = handler) },
-      shell: { openPath: async (folder: string) => { opened.push(path.basename(folder)); return ""; } },
+      shell: {
+        openPath: async (folder: string) => { opened.push(path.basename(folder)); return ""; },
+        openExternal: async (url: string) => { opened.push(url); },
+      },
+      app: { getApplicationNameForProtocol: (url: string) => (url.startsWith("codex:") ? "Codex" : "") },
     },
     skinFolder: path.join(dir, "pets"),
     base: "http://127.0.0.1:4318", launchToken: "test-only", userData: dir, monitor: () => null,
@@ -301,9 +322,21 @@ test("each pet has its own window; dragging moves one, and only our pages may co
   await command(from(codex), "tasks", [{ id: "a b", label: "R&D" }, { id: "c", label: "x".repeat(99) }]);
   assert.equal(menu[0].label, "R&&D");
   assert.equal(menu[1].label.length, 60);
+  // A task opens in its own app; without a link or without the app, on the platform's page.
+  const thread = "11111111-2222-4333-8444-555555555555";
+  let link: string | null = null;
+  const asked = t.mock.method(globalThis, "fetch", async () => new Response(JSON.stringify({ url: link })));
   menu[0].click();
-  await new Promise(setImmediate);
-  assert.deepEqual(opened, ["live?session=a%20b"]);
+  await new Promise((done) => setTimeout(done, 20));
+  assert.deepEqual(opened.splice(0), ["live?session=a%20b"]);
+  assert.equal(String(asked.mock.calls[0].arguments[0]), "http://127.0.0.1:4318/api/pet/link?pet=codex&session=a+b");
+  link = "codex://threads/" + thread;
+  await command(from(codex), "open", thread);
+  link = "claude://claude.ai/claude-code-desktop/local_1";
+  await command(from(claude), "open", "s1");
+  link = "file:///C:/Windows/notepad.exe";
+  await command(from(codex), "open", "s2");
+  assert.deepEqual(opened, ["codex://threads/" + thread, "live?session=s1", "live?session=s2"]);
   // The bubble stands over whoever speaks, follows a drag, and is not for others to command.
   await command(from(talk), "say", { id: "codex", gap: 30 });
   assert.equal(talk.visible, true);

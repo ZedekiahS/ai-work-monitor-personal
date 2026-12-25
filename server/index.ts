@@ -41,6 +41,7 @@ import { InstructionConflict, ProjectInstructions } from "./project-instructions
 import { projectDirectory } from "./project-names.js";
 import { PetSkins } from "./pet-skins.js";
 import { ClaudeWaits } from "./claude-waits.js";
+import { clientLink } from "./client-link.js";
 import { SkillError, SkillInventory } from "./skill-inventory.js";
 import { SkillImporter, SkillImportConflict } from "./skill-import.js";
 import { verifyCodexSkills } from "./skill-verification.js";
@@ -120,12 +121,16 @@ function trackScan(operation: Promise<unknown>) {
   manualScans.add(operation);
   void operation.catch(() => {}).finally(() => manualScans.delete(operation));
 }
-const collector = new Collector(store, () => {
+/** Something the pages show has changed: have every open window reload it. */
+function tellPages() {
   revision++;
   for (const r of viewers)
     r.write(
       "data: " + JSON.stringify({ revision, scan: collector.scan }) + "\n\n",
     );
+}
+const collector = new Collector(store, () => {
+  tellPages();
   if (collector.scan.phase === "idle" && collector.scan.eventsImported) void search.update();
 });
 const search = new SessionSearch(store, () => collector.configs());
@@ -166,7 +171,7 @@ const connections = new Connections(store, sync);
 function checkAlerts() {
   if (maintenance || shuttingDown) return;
   try {
-    if (store.checkAlerts().length) revision++;
+    if (store.checkAlerts().length) tellPages();
   } catch {
     /* An alert check must never stop collection; retry on the next tick. */
   }
@@ -176,7 +181,7 @@ function noteActivity(idleSeconds: unknown) {
   if (maintenance || shuttingDown) return;
   if (typeof idleSeconds !== "number" || !Number.isFinite(idleSeconds) || idleSeconds < 0) return;
   try {
-    if (store.checkBreak(idleSeconds)) revision++;
+    if (store.checkBreak(idleSeconds)) tellPages();
   } catch {
     /* Retried on the next reading. */
   }
@@ -184,16 +189,16 @@ function noteActivity(idleSeconds: unknown) {
 const alertTimer = setInterval(checkAlerts, 60_000);
 alertTimer.unref();
 // Automatic model prices (network). Off with AIWM_PRICES_DISABLED=1 or the report's switch.
-const priceUpdater = new PriceUpdater(store, () => revision++);
+const priceUpdater = new PriceUpdater(store, tellPages);
 // New version check (network). The installed desktop app turns it on.
 const updateChecker = new UpdateChecker(store, appVersion, process.env.AIWM_UPDATE_CHECK === "1");
 const quotaScheduler = new QuotaScheduler(store, () => {
-  revision++;
+  tellPages();
   checkAlerts();
   void sync.once();
 });
 const claudeQuota = new ClaudeQuotaImporter(store, () => {
-  revision++;
+  tellPages();
   checkAlerts();
   void sync.once();
 });
@@ -214,7 +219,7 @@ async function pauseMonitorWrites() {
 }
 function resumeMonitorWrites() {
   maintenance = false;
-  revision++;
+  tellPages();
   if (!shuttingDown) {
     collector.start();
     search.resume();
@@ -503,6 +508,11 @@ const server = http.createServer(async (req, res) => {
       }
       if (p === "/api/pet/today") {
         json(res, 200, store.petsToday());
+        return;
+      }
+      if (p === "/api/pet/link") {
+        const client = url.searchParams.get("pet") === "claude" ? "claude" : "codex";
+        json(res, 200, { url: clientLink(client, url.searchParams.get("session") ?? "") });
         return;
       }
       if (p === "/api/pet/claude-waits") {
@@ -946,7 +956,7 @@ const server = http.createServer(async (req, res) => {
       if (p === "/api/prices/auto") {
         if (typeof v.enabled !== "boolean") throw Error("自动价格开关必须为布尔值");
         store.setSetting("autoPrices", v.enabled);
-        revision++;
+        tellPages();
         if (v.enabled && process.env.AIWM_PRICES_DISABLED !== "1") void priceUpdater.refreshIfStale();
         json(res, 200, store.priceCatalogStatus());
         return;

@@ -135,7 +135,7 @@ export function PetPage() {
   const disabled = !desktop || !ready;
   return <div className="pet-page">
     <header className="page-heading"><div><h1>桌宠</h1>
-      <p>每个 AI 一只，在桌面上演出它正在做什么。点一下打开对应任务，右键有更多选项。</p></div>
+      <p>每个 AI 一只，在桌面上演出它正在做什么。点一下跳到 Codex 或 Claude 里的那个对话，右键有更多选项。</p></div>
       <div className="actions">
         <Button variant={preferences.visible ? "" : "primary"} disabled={disabled}
           onClick={() => send(preferences.visible ? "hide" : "show")}>{preferences.visible ? "收起桌宠" : "放到桌面"}</Button>
