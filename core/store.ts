@@ -10,6 +10,7 @@ import {
   defaultAlertSettings,
   emptyResetState,
   quotaAlerts,
+  quotaProvider,
   resetAlerts,
   wasteAlerts,
   type Alert,
@@ -18,6 +19,7 @@ import {
   type FiredReset,
   type ResetState,
 } from "./quota-alerts.js";
+import { petStatus, type PetSession, type PetStatus } from "./pet.js";
 import { breakReminder, defaultBreakSettings, type BreakSettings, type UseStretch } from "./break-reminder.js";
 import { defaultPrices, estimateCost, isLegacyHaikuRate, pendingReview, periodOf, type ModelPrice, type ReportRow, type ReportUsage } from "./usage-report.js";
 import { catalogLookup, type PriceCatalog, type PriceCatalogStatus } from "./price-catalog.js";
@@ -452,11 +454,15 @@ export class Store {
   }
   private useStretch: UseStretch | null = null;
   private idleReadAt = 0;
+  private breakRaisedAt: string | null = null;
   /** Takes one system idle reading from the desktop app; true when a reminder was raised. */
   checkBreak(idleSeconds: number, now = Date.now()) {
     this.idleReadAt = now;
     const result = breakReminder(this.useStretch, idleSeconds, this.breakSettings(), now, this.quietNow(new Date(now)));
-    if (result.alert) this.pushNotification(result.alert);
+    if (result.alert) {
+      this.pushNotification(result.alert);
+      this.breakRaisedAt = new Date(now).toISOString();
+    }
     this.useStretch = result.stretch;
     return !!result.alert;
   }
@@ -465,6 +471,67 @@ export class Store {
     const available = now - this.idleReadAt < 60_000;
     const s = available ? this.useStretch : null;
     return { available, activeMinutes: s ? Math.floor((s.lastInputAt - s.startedAt) / 60_000) : null };
+  }
+  /** What each desktop pet should act out now. Polled, so it only looks at recent sessions. */
+  pets(now = Date.now(), claudeWaits = new Map<string, string>()): PetStatus[] {
+    const since = new Date(now - 12 * 3_600_000).toISOString();
+    const rows = this.db
+      .prepare("SELECT id,title,project,state,state_at,turn_id,relation FROM sessions WHERE updated_at>=? ORDER BY updated_at DESC LIMIT 200")
+      .all(since) as any[];
+    const last = (kinds: string[]) => this.db.prepare(
+      `SELECT json,occurred_at FROM events WHERE session_id=? ${kinds.length ? `AND kind IN (${kinds.map((k) => `'${k}'`).join(",")})` : ""} ORDER BY occurred_at DESC,id DESC LIMIT 1`,
+    );
+    const any = last([]), model = last(["agent_message", "tool_started"]);
+    // An interrupted turn can leave a tool without a result; it says nothing about the next turn.
+    const tool = this.db.prepare(
+      "SELECT json,occurred_at FROM events WHERE session_id=? AND occurred_at>=? AND kind='tool_started' AND turn_id IS ? ORDER BY occurred_at DESC,id DESC LIMIT 1",
+    );
+    const result = this.db.prepare(
+      "SELECT 1 FROM events WHERE session_id=? AND occurred_at>=? AND kind='tool_finished' AND json_extract(json,'$.data.callId') IS ? LIMIT 1",
+    );
+    const sessions: PetSession[] = [];
+    for (const r of rows) {
+      const event = any.get(r.id) as any;
+      if (!event) continue;
+      const active = ["running", "waiting_user", "waiting_approval"].includes(r.state);
+      const started = active ? (tool.get(r.id, since, r.turn_id) as any) : null;
+      const call = started ? JSON.parse(started.json).data : null;
+      sessions.push({
+        id: r.id,
+        // Codex sessions stay unnamed until they have a first message.
+        title: r.title === "Codex 会话" ? `${r.title} · ${r.project}` : r.title,
+        provider: JSON.parse(event.json).provider,
+        state: r.state,
+        stateAt: r.state_at,
+        child: r.relation === "spawn",
+        reportedWaitAt: claudeWaits.get(r.id) ?? null,
+        lastEventAt: event.occurred_at,
+        lastModelAt: active ? ((model.get(r.id) as any)?.occurred_at ?? null) : null,
+        tool: call
+          ? { name: String(call.name ?? ""), at: started.occurred_at, open: !!call.callId && !result.get(r.id, started.occurred_at, call.callId) }
+          : null,
+      });
+    }
+    const quotas = this.quotas().map((q: any) => ({
+      provider: quotaProvider(q),
+      group: q.displayGroup,
+      window: q.window,
+      remainingPercent: q.remainingPercent,
+      resetsAt: q.resetsAt,
+      observedAt: q.observedAt,
+      fresh: q.freshness === "fresh",
+    }));
+    const lowThreshold = Number(this.getSetting<any>("preferences", {}).notifications?.quotaThreshold ?? 15);
+    const reset = this.db.prepare(
+      "SELECT max(json_extract(json,'$.createdAt')) at FROM notifications WHERE id>=? AND id<?",
+    );
+    const resetAt = (provider: string) => (reset.get(`quota-reset:${provider}:`, `quota-reset:${provider};`) as any).at;
+    // Having rested (or no longer being at the computer) ends the reminder.
+    const breakAt = this.useStretch ? this.breakRaisedAt : null;
+    return [
+      petStatus("codex", { sessions, quotas, lowThreshold, resetAt: resetAt("codex"), breakAt }, now),
+      petStatus("claude", { sessions, quotas, lowThreshold, resetAt: resetAt("claude-code"), breakAt }, now),
+    ];
   }
   quotas(): Quota[] {
     const now = Date.now();

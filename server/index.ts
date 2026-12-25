@@ -39,6 +39,8 @@ import { checkInstructions } from "./instructions-check.js";
 import { instructionProfiles } from "../core/instruction-profiles.js";
 import { InstructionConflict, ProjectInstructions } from "./project-instructions.js";
 import { projectDirectory } from "./project-names.js";
+import { PetSkins } from "./pet-skins.js";
+import { ClaudeWaits } from "./claude-waits.js";
 import { SkillError, SkillInventory } from "./skill-inventory.js";
 import { SkillImporter, SkillImportConflict } from "./skill-import.js";
 import { verifyCodexSkills } from "./skill-verification.js";
@@ -86,6 +88,8 @@ await receiveDesktopKey();
 const store = new Store(dataDir);
 const projectInstructions = new ProjectInstructions(dataDir);
 const mcpManager = new McpManager(dataDir);
+const petSkins = new PetSkins(path.join(dataDir, "pets"));
+const claudeWaits = new ClaudeWaits(dataDir);
 const processMonitor = new ProcessMonitor(async () => (await mcpManager.scan()).servers.flatMap(
   ({ client, name, command, args }) => command ? [{ client, name, command, args }] : []));
 const skillInventory = new SkillInventory();
@@ -370,9 +374,10 @@ const server = http.createServer(async (req, res) => {
       json(res, 401, { error: "无效启动凭据" });
       return;
     }
+    const view = url.searchParams.get("view");
     res.writeHead(302, {
       "Set-Cookie": `aiwm=${launchToken}; HttpOnly; SameSite=Strict; Path=/`,
-      Location: url.searchParams.get("view") === "widget" ? "/?view=widget" : "/",
+      Location: view === "widget" ? "/?view=widget" : view === "pet" ? "/?view=pet&pet=" + (url.searchParams.get("pet") === "claude" ? "claude" : "codex") : "/",
     });
     res.end();
     return;
@@ -489,6 +494,29 @@ const server = http.createServer(async (req, res) => {
 
       if (p === "/api/processes") {
         json(res, 200, await processMonitor.report());
+        return;
+      }
+      if (p === "/api/pet") {
+        json(res, 200, { pets: store.pets(Date.now(), claudeWaits.read()) });
+        return;
+      }
+      if (p === "/api/pet/claude-waits") {
+        json(res, 200, claudeWaits.status());
+        return;
+      }
+      if (p === "/api/pet/skins") {
+        json(res, 200, petSkins.list());
+        return;
+      }
+      if (p === "/api/pet/skins/sheet") {
+        const sheet = petSkins.sheet(url.searchParams.get("id") ?? "", url.searchParams.has("extra"));
+        if (!sheet) {
+          json(res, 404, { error: "没有找到这个桌宠形象" });
+          return;
+        }
+        const image = await fs.promises.readFile(sheet.file);
+        res.writeHead(200, { "Content-Type": sheet.type, "X-Content-Type-Options": "nosniff", "Cache-Control": "no-cache" });
+        res.end(image);
         return;
       }
       if (p === "/api/overview") {
@@ -784,6 +812,12 @@ const server = http.createServer(async (req, res) => {
       }
       if (p === "/api/migration/apply") {
         json(res, 200, migrationRestore.apply(v?.token, v?.ids, v?.overwrite));
+        return;
+      }
+      if (p === "/api/pet/claude-waits") {
+        if (typeof v.enabled !== "boolean") throw Error("开关必须为布尔值");
+        json(res, 200, claudeWaits.configure(v.enabled));
+        store.audit("claude-wait-hook", String(v.enabled));
         return;
       }
       if (p === "/api/session-references/config") {

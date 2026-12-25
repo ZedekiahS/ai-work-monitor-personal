@@ -16,6 +16,7 @@ const path = require("node:path");
 const fs = require("node:fs");
 const crypto = require("node:crypto");
 const { createWidget } = require("./widget.cjs");
+const { createPet } = require("./pet.cjs");
 const requestedView =
   process.env.AIWM_DEFAULT_VIEW === "widget" ||
   process.argv?.includes("--widget")
@@ -338,6 +339,19 @@ ready
       isQuitting: () => quitting,
       reportError: recordStartupFailure,
     });
+    const pet = createPet({
+      electron: require("electron"),
+      base,
+      launchToken,
+      userData: app.getPath("userData"),
+      skinFolder: path.join(data, "pets"),
+      icon: appIcon,
+      monitor: () => win,
+      showMonitor: openMonitor,
+      isQuitting: () => quitting,
+      reportError: recordStartupFailure,
+    });
+    const showPet = () => pet.show().catch(() => recordStartupFailure("PET_OPEN_FAILED"));
     ipcMain.handle("aiwm-pick-directory", async (event) => {
       if (!win || event.sender !== win.webContents || !widget.trusted(event))
         throw Error("请从本机主窗口选择文件夹。");
@@ -349,6 +363,7 @@ ready
       await openMonitor();
       if (widget.state().visible) await widget.show();
     }
+    if (pet.state().visible) await showPet();
     const trayIconSize = process.platform === "darwin" ? 18 : 32;
     const icon = nativeImage
       .createFromPath(path.join(__dirname, "assets", "icon.png"))
@@ -370,6 +385,10 @@ ready
             widget
               .show()
               .catch(() => recordStartupFailure("WIDGET_OPEN_FAILED")),
+        },
+        {
+          label: "显示桌宠",
+          click: showPet,
         },
         {
           label: "登录时启动（可选）",

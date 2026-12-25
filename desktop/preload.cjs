@@ -2,6 +2,17 @@ const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("aiwmDesktop", {
   pickDirectory: () => ipcRenderer.invoke("aiwm-pick-directory"),
   widget: (action, value) => ipcRenderer.invoke("aiwm-widget", action, value),
+  pet: (action, value) => ipcRenderer.invoke("aiwm-pet", action, value),
+  onPetState: (callback) => {
+    const listener = (_event, state) => callback(state);
+    ipcRenderer.on("aiwm-pet-state", listener);
+    return () => ipcRenderer.removeListener("aiwm-pet-state", listener);
+  },
+  onPetGreet: (callback) => {
+    const listener = () => callback();
+    ipcRenderer.on("aiwm-pet-greet", listener);
+    return () => ipcRenderer.removeListener("aiwm-pet-greet", listener);
+  },
   onWidgetError: (callback) => {
     const listener = (_event, message) => callback(message);
     ipcRenderer.on("aiwm-widget-error", listener);

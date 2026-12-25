@@ -66,6 +66,7 @@
       "THIRD_PARTY_NOTICES.md",
       "third_party/**",
       "scripts/hook-receiver.mjs",
+      "scripts/claude-wait-receiver.mjs",
       "dist/scripts/diagnose.js",
       "dist/scripts/recompute-derived.js",
       "dist/scripts/history-recovery.js",

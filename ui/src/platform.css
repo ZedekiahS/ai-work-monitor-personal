@@ -267,6 +267,7 @@
 .tool-skills { --tool-color: #b499ff; }
 .tool-mcp { --tool-color: #68dec4; }
 .tool-references { --tool-color: #f18fb1; }
+.tool-pet { --tool-color: #ffb0c4; }
 .tool-migration { --tool-color: #79d4f5; }
 .tool-card-icon {
   display: grid;

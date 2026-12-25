@@ -41,6 +41,12 @@ const paths: Record<string, ReactNode> = {
       <path d="M5 8.5v6m2.5 2.5H11a5 5 0 0 0 5-5V6m-4 4 4-4 4 4" />
     </>
   ),
+  pet: (
+    <>
+      <circle cx="12" cy="13" r="7" />
+      <path d="M6.5 9 5 3l5 3.2M17.5 9 19 3l-5 3.2M9.5 12.5v.01M14.5 12.5v.01M10.5 16q1.5 1 3 0" />
+    </>
+  ),
   mcp: (
     <>
       <rect x="3" y="4" width="18" height="6" rx="1.5" />
