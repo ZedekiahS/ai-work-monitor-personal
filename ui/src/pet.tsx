@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import type { PetId, PetMood, PetStatus, PetTask } from "../../core/pet";
 import type { PetSkin } from "../../server/pet-skins";
 import { useResource } from "./api";
@@ -50,12 +50,12 @@ export function petTasks(status: ShownStatus): PetTask[] {
 const menuItems = (tasks: PetTask[]) => tasks.slice(0, 20).map((task) => ({ id: task.id, label: `${moodNames[task.mood]} · ${task.title}` }));
 
 /** The user's own skin when it can be shown, otherwise the built-in drawing. */
-export function PetCharacter({ id, pose, skin, facing, onBroken }: {
-  id: PetId; pose: PetPose; skin?: PetSkin; facing?: "left" | "right"; onBroken?: (sheet: "standard" | "extra") => void;
+export function PetCharacter({ id, pose, skin, facing, aloft, onBroken }: {
+  id: PetId; pose: PetPose; skin?: PetSkin; facing?: "left" | "right"; aloft?: boolean; onBroken?: (sheet: "standard" | "extra") => void;
 }) {
   const [broken, setBroken] = useState("");
   return skin && broken !== skin.id && (skin.standard || skin.actions.length)
-    ? <PetSprite key={skin.id} skin={skin} pose={pose} facing={facing} onBroken={(sheet) => {
+    ? <PetSprite key={skin.id} skin={skin} pose={pose} facing={facing} aloft={aloft} onBroken={(sheet) => {
       if (sheet === "standard" || !skin.standard) setBroken(skin.id);
       onBroken?.(sheet);
     }} />
@@ -66,21 +66,24 @@ export function Pet({ status, skin, pose, facing, level = "ground", onOpen, onTa
   status: ShownStatus; skin?: PetSkin; pose: PetPose; facing?: "left" | "right"; level?: PetLevel;
   onOpen: (sessionId: string) => void; onTasks: (tasks: PetTask[]) => void; onPet: () => void;
 }) {
-  const { quota } = status, tasks = petTasks(status);
+  const { quota, mood } = status, tasks = petTasks(status);
   const hint = tasks.length > 1 ? "点击选择要打开的对话" : tasks.length ? "点击打开对话" : "";
-  return <button className={`pet ${quota ? "on-quota" : ""}`}
+  return <button className="pet"
     aria-label={[petNames[status.id], moodNames[status.mood], status.title, hint].filter(Boolean).join("，")}
     title={[status.title, hint].filter(Boolean).join("\n") || undefined}
     onClick={() => (tasks.length > 1 ? onTasks(tasks) : tasks.length ? onOpen(tasks[0].id) : onPet())}>
-    <span className={`pet-bubble mood-${status.mood}`} hidden={quiet.has(status.mood)}>{moodNames[status.mood]}</span>
+    <span className={["pet-bubble", `mood-${mood}`, quiet.has(mood) && "quiet", needsRide(status.id, level, pose, skin) && "raised"].filter(Boolean).join(" ")}
+      hidden={quiet.has(mood) && !quota}>
+      {!quiet.has(mood) && moodNames[mood]}
+      {quota && <span className={`pet-quota ${quota.low ? "low" : ""}`}
+        title={`${petTools[status.id]} ${quotaWindow(quota.window)}剩余 ${quotaText(quota.remaining)}`}>
+        {quotaText(quota.remaining)}<i style={{ "--left": quota.remaining + "%" } as CSSProperties} />
+      </span>}
+    </span>
     <span className="pet-stage"><PetScene id={status.id} level={level} pose={pose} facing={facing} skin={skin}>
-      <PetCharacter id={status.id} pose={pose} skin={skin} facing={facing} />
+      <PetCharacter id={status.id} pose={pose} skin={skin} facing={facing} aloft={level !== "ground"} />
     </PetScene></span>
     {status.tasks.length > 1 && <span className="pet-count" title={`${status.tasks.length} 个任务`}>{status.tasks.length}</span>}
-    {quota && <span className={`pet-quota ${quota.low ? "low" : ""}`}
-      title={`${petTools[status.id]} ${quotaWindow(quota.window)}剩余 ${quotaText(quota.remaining)}`}>
-      <i style={{ width: quota.remaining + "%" }} /><b>{quotaText(quota.remaining)}</b>
-    </span>}
   </button>;
 }
 
@@ -316,7 +319,7 @@ export function PetWindow({ id }: { id: PetId }) {
   const said = reaction && !reaction.quiet && reaction.pose !== "hover_start" && reaction.pose !== "high_five" ? reaction.pose : null;
   usePetReport(pets.data && !pets.error ? {
     id, status, act: held ?? said, aloft: level !== "ground",
-    lift: (status.quota ? 15 : 0) + (needsRide(level, pose, skin) ? 14 : 0),
+    lift: needsRide(status.id, level, pose, skin) ? 14 : 0,
   } : null);
   return <main className="pet-window" style={{ zoom: preferences[`${id}Scale`] }}
     onContextMenu={(e) => { e.preventDefault(); void send("menu", menuItems(petTasks(status))); }}

@@ -80,10 +80,12 @@ const standardClip = ({ row, frames, ms, last }: Row, motion: string | null): Cl
 });
 export const ownAction = (skin: PetSkin, name: PetPose | PetProp) => skin.actions.find((action) => action.name === name);
 /** What to play: the pet's own action, else a similar one or the standard row, else its idle action. */
-export function petClip(skin: PetSkin, pose: PetPose | PetProp, facing: "left" | "right" = "right", extraWorks = true): Clip | null {
+export function petClip(
+  skin: PetSkin, pose: PetPose | PetProp, facing: "left" | "right" = "right", extraWorks = true, aloft = false,
+): Clip | null {
   const own = (name: PetPose | PetProp) => (extraWorks ? ownAction(skin, name) : undefined);
   const play = (action: PetSkin["actions"][number], motion: string | null = action.motion): Clip => ({
-    action: action.name, extra: true, columns: skin.columns, cells: action.cells, ms: action.ms, motion,
+    action: action.name, extra: true, columns: skin.columns, cells: action.cells, ms: action.ms, motion, ...(aloft && action.air),
     mirrored: action.name === pose && sided.has(pose as PetPose) && facing === "left",
   });
   const drawn = own(pose);
@@ -140,17 +142,17 @@ const effects: Partial<Record<PetPose | PetProp, string>> = {
 };
 
 /** `onBroken` says which sheet has the wrong size or cannot be read. */
-export function PetSprite({ skin, pose, facing = "right", onBroken }: {
-  skin: PetSkin; pose: PetPose | PetProp; facing?: "left" | "right"; onBroken?: (sheet: "standard" | "extra") => void;
+export function PetSprite({ skin, pose, facing = "right", aloft = false, onBroken }: {
+  skin: PetSkin; pose: PetPose | PetProp; facing?: "left" | "right"; aloft?: boolean; onBroken?: (sheet: "standard" | "extra") => void;
 }) {
   const standard = useSheet(skin.standard ? skinUrl(skin.id, false) : null, standardRows, () => onBroken?.("standard"));
-  const last = Math.max(0, ...skin.actions.flatMap((action) => action.cells));
+  const last = Math.max(0, ...skin.actions.flatMap((action) => [...action.cells, ...(action.air?.cells ?? [])]));
   const extra = useSheet(skin.actions.length ? skinUrl(skin.id, true) : null, (width, height) => {
     const count = sheetRows(width, height, skin.columns);
     return count && last < count * skin.columns ? count : null;
   }, () => onBroken?.("extra"));
   const [frame, setFrame] = useState(0);
-  const clip = useMemo(() => petClip(skin, pose, facing, !!extra), [skin, pose, facing, extra]);
+  const clip = useMemo(() => petClip(skin, pose, facing, !!extra, aloft), [skin, pose, facing, extra, aloft]);
   useEffect(() => setFrame(0), [clip]);
   const current = clip ? Math.min(frame, clip.cells.length - 1) : 0;
   useEffect(() => {

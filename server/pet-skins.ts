@@ -26,6 +26,8 @@ export interface PetAction {
   /** How long each of them stays. */
   ms: number[];
   motion: (typeof motions)[number] | null;
+  /** What to play instead while she hangs in the air, for example with moving wings. */
+  air?: Pick<PetAction, "cells" | "ms">;
 }
 /** Movement the app adds to an action, so that a single drawing need not look frozen. */
 export const motions = ["hop", "swing", "wobble", "sway"] as const;
@@ -38,6 +40,13 @@ export const actionNames = [
 const types: Record<string, string> = { ".png": "image/png", ".webp": "image/webp" };
 const maxSheet = 32 * 1024 * 1024;
 const whole = (value: unknown, min: number, max: number) => Number.isInteger(value) && Number(value) >= min && Number(value) <= max;
+const cellList = (cells: unknown): cells is number[] =>
+  Array.isArray(cells) && whole(cells.length, 1, 40) && cells.every((cell) => whole(cell, 0, 255));
+/** One time for all the cells or one for each of them, as a list; null when it is neither. */
+const times = (ms: unknown, cells: number[]): number[] | null => {
+  const list = Array.isArray(ms) ? ms : cells.map(() => ms ?? 150);
+  return list.length === cells.length && list.every((time) => whole(time, 60, 5000)) ? list : null;
+};
 
 export class PetSkins {
   private roots: Record<PetSkin["source"], string>;
@@ -81,18 +90,22 @@ export class PetSkins {
       let cells: number[];
       if (picked) {
         cells = action.cells;
-        if (!Array.isArray(cells) || !whole(cells.length, 1, 40) || !cells.every((cell) => whole(cell, 0, 255)))
+        if (!cellList(cells))
           return none(`扩展动作「${name}」的 cells 需为 1–40 个格子编号`);
       } else {
         if (!whole(action.frames, 1, 8)) return none(`扩展动作「${name}」的 frames 需为 1–8`);
         cells = Array.from({ length: action.frames }, (_, i) => row * 8 + i);
       }
-      const ms = Array.isArray(action.ms) ? action.ms : cells.map(() => action.ms ?? 150);
-      if (ms.length !== cells.length || !ms.every((time: unknown) => whole(time, 60, 5000)))
+      const ms = times(action.ms, cells);
+      if (!ms)
         return none(`扩展动作「${name}」的 ms 需为 60–5000，写成一串时每帧一个`);
       if (action.motion !== undefined && !motions.includes(action.motion))
         return none(`扩展动作「${name}」的 motion 只能是 ${motions.join("、")}`);
-      actions.push({ name, cells, ms, motion: action.motion ?? null });
+      const air = picked && action.air !== undefined && cellList(action.air?.cells)
+        ? { cells: action.air.cells, ms: times(action.air.ms, action.air.cells) } : null;
+      if (action.air !== undefined && !air?.ms)
+        return none(`扩展动作「${name}」的 air 需写 cells 和 ms，规则与动作本身相同`);
+      actions.push({ name, cells, ms, motion: action.motion ?? null, ...(air?.ms && { air: { cells: air.cells, ms: air.ms } }) });
     }
     if (!list.length) return none("pet.json 的 aiWorkMonitor 里没有 actions");
     const extra = this.picture(dir, value.spritesheetPath);

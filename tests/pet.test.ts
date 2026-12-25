@@ -186,14 +186,17 @@ test("skins are read in the Codex format and cannot point outside their folder",
   pet(".petdex", "boba", {});
   const picked = { spritesheetPath: "a.png", columns: 3 };
   const idle = { name: "idle", cells: [0, 2, 0], ms: [1500, 120, 400] };
-  pet("own", "partial", { aiWorkMonitor: { ...picked, actions: [idle, { name: "sleep", cells: [11], motion: "sway" }] } }, ["a.png"]);
+  pet("own", "partial", { aiWorkMonitor: { ...picked, actions: [
+    idle, { name: "sleep", cells: [11], motion: "sway", air: { cells: [12, 13], ms: 200 } },
+  ] } }, ["a.png"]);
+  pet("own", "airless", { aiWorkMonitor: { ...picked, actions: [{ ...idle, air: { cells: [] } }] } }, ["a.png"]);
   pet("own", "no-idle", { aiWorkMonitor: { ...picked, actions: [{ name: "sleep", cells: [11] }] } }, ["a.png"]);
   pet("own", "uneven", { aiWorkMonitor: { ...picked, actions: [{ ...idle, ms: [1500, 120] }] } }, ["a.png"]);
   pet("own", "spin", { aiWorkMonitor: { ...picked, actions: [{ ...idle, motion: "spin" }] } }, ["a.png"]);
   const skins = new PetSkins(path.join(home, "own", "pets"), home, {});
   const found = skins.list().skins;
   assert.deepEqual(found.map((s) => s.id),
-    ["platform:no-idle", "platform:partial", "platform:spin", "platform:uneven", "codex:gpt", "codex:typo", "petdex:boba"]);
+    ["platform:airless", "platform:no-idle", "platform:partial", "platform:spin", "platform:uneven", "codex:gpt", "codex:typo", "petdex:boba"]);
   const by = (id: string) => found.find((s) => s.id === id)!;
   assert.deepEqual(by("codex:gpt").actions, [{ name: "tired", cells: [0, 1, 2, 3, 4, 5], ms: Array(6).fill(150), motion: null }]);
   // An unknown name costs only that action; the others keep their rows.
@@ -203,6 +206,8 @@ test("skins are read in the Codex format and cannot point outside their folder",
   assert.deepEqual([by("platform:partial").standard, by("platform:partial").columns, by("platform:partial").problem], [false, 3, null]);
   assert.deepEqual(by("platform:partial").actions[0], { ...idle, motion: null });
   assert.equal(by("platform:partial").actions[1].motion, "sway");
+  assert.deepEqual(by("platform:partial").actions[1].air, { cells: [12, 13], ms: [200, 200] });
+  assert.match(by("platform:airless").problem!, /air/);
   assert.match(by("platform:no-idle").problem!, /idle/);
   assert.match(by("platform:uneven").problem!, /ms/);
   assert.match(by("platform:spin").problem!, /motion/);

@@ -55,7 +55,7 @@ export function PetTalkWindow() {
   }, []);
   useEffect(() => {
     // Close to the head, but clear of the words that show a pet's state.
-    const gap = speech?.plain ? 45 - speech.lift : 2;
+    const gap = speech ? (speech.plain ? 45 : 18) - speech.lift : 0;
     void (speech ? desktopBridge()?.pet?.("say", { id: speech.id, gap }) : desktopBridge()?.pet?.("hush"))?.catch(() => {});
   }, [speech]);
   return speech && <PetBubble key={speech.until} id={speech.id} text={speech.text} place={place} />;

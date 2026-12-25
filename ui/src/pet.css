@@ -20,9 +20,10 @@ body.pet-mode #root { min-height: 0; }
 .pet-bubble {
   position: absolute;
   z-index: 2;
-  top: 3px;
+  bottom: 131px;
   left: 50%;
   translate: -50% 0;
+  overflow: hidden;
   padding: 2px 10px;
   border: 1px solid #ffffff26;
   border-radius: 12px;
@@ -32,17 +33,28 @@ body.pet-mode #root { min-height: 0; }
   white-space: nowrap;
 }
 .pet-bubble[hidden] { display: none; }
+.pet-bubble.raised { bottom: 145px; }
+.pet-bubble.quiet { min-width: 30px; padding: 0 8px 2px; font-size: 10px; line-height: 15px; text-align: center; }
 .pet-bubble:is(.mood-waiting_approval, .mood-waiting_user) { background: #f0b24a; color: #2b1c05; font-weight: 600; }
 .pet-bubble.mood-failed { background: #c8443f; }
 .pet-bubble:is(.mood-done, .mood-reset) { background: #1f7a62; }
+/* The remaining quota is a number in the bubble and a line along its bottom, so that nothing is under the feet. */
+.pet-quota { font-weight: 600; opacity: .85; }
+:not(.quiet) > .pet-quota { margin-left: 5px; }
+.pet-quota.low { color: #ffa198; opacity: 1; }
+.pet-quota i { position: absolute; inset: auto 9px 1px; height: 2px; border-radius: 1px; overflow: hidden; background: #ffffff30; }
+.pet-quota i::before { content: ""; display: block; width: var(--left); height: 100%; background: #46c5a2; }
+.pet-quota.low i::before { background: #ff6d63; }
+.pet-bubble:is(.mood-waiting_approval, .mood-waiting_user) .pet-quota i { background: #2b1c0530; }
+.pet-bubble:is(.mood-waiting_approval, .mood-waiting_user) .pet-quota:not(.low) i::before { background: #1f7a62; }
+.pet-bubble:is(.mood-failed, .mood-done, .mood-reset) .pet-quota i::before { background: #fff; }
+.pet-bubble:is(.mood-waiting_approval, .mood-waiting_user, .mood-failed, .mood-done, .mood-reset) .pet-quota { color: inherit; }
 /* The window's bottom is the ground. Drawings have some room below the feet, which goes under it. */
-.pet { --ground: 0px; }
-.pet.on-quota { --ground: 15px; }
-.pet-stage { position: absolute; inset: auto 0 calc(var(--ground) - 9px); height: 140px; display: flex; justify-content: center; }
+.pet-stage { position: absolute; inset: auto 0 -9px; height: 140px; display: flex; justify-content: center; }
 .pet-count {
   position: absolute;
   z-index: 2;
-  bottom: calc(var(--ground) + 105px);
+  bottom: 105px;
   left: 6px;
   min-width: 20px;
   padding: 0 5px;
@@ -52,25 +64,7 @@ body.pet-mode #root { min-height: 0; }
   font-weight: 700;
   line-height: 20px;
 }
-/* She stands on her quota, like on a board. */
-.pet-quota {
-  position: absolute;
-  bottom: 0;
-  left: 50%;
-  translate: -50% 0;
-  overflow: hidden;
-  width: 62px;
-  height: 15px;
-  border-radius: 8px;
-  background: #1a202ce6;
-  font-size: 10px;
-  line-height: 15px;
-}
-.pet-quota i { position: absolute; inset: 0 auto 0 0; background: #2a8f74; }
-.pet-quota.low i { background: #c8443f; }
-.pet-quota b { position: relative; font-weight: 600; }
-
-/* In the air she is a little higher, to leave room for what she stands on. */
+/* With something to stand on in the air she is a little higher, to leave room for it. */
 .pet-scene { position: relative; display: flex; justify-content: center; height: 100%; }
 .pet-scene.aloft { animation: pet-hover 3.4s ease-in-out infinite; }
 .pet-scene.riding > :is(.pet-sprite, .pet-figure) { translate: 0 -10%; }
@@ -134,8 +128,8 @@ body.pet-mode #root { min-height: 0; }
 .pose-walk .pet-body { animation: pet-waddle .5s ease-in-out infinite; }
 .pose-walk .pet-leg { animation: pet-step .25s ease-in-out infinite alternate; }
 .pose-walk .pet-leg + .pet-leg { animation-direction: alternate-reverse; }
-.riding .pet-wings { animation: pet-beat 1.3s ease-in-out infinite; }
-.riding .pet-shade, .pose-dragged .pet-shade, .pose-scared .pet-shade { display: none; }
+.aloft .pet-wings { animation: pet-beat 1.3s ease-in-out infinite; }
+.aloft .pet-shade, .pose-dragged .pet-shade, .pose-scared .pet-shade { display: none; }
 .pose-scared .pet-body { animation: pet-tremble .16s linear infinite; }
 .pose-look_down .pet-head { animation: pet-peek 2.4s ease-in-out both; }
 .pose-dragged .pet-body { transform-origin: 80px 30px; animation: pet-dangle .5s ease-in-out infinite alternate; }

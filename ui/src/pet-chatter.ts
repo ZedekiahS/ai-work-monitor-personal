@@ -12,7 +12,7 @@ export type PetAct = "petted" | "dizzy" | "wake" | "dragged" | "greet" | "scared
 /** Sent by a pet's window whenever it draws itself, at least every few seconds. */
 export interface PetReport {
   id: PetId; status: PetStatus; act: PetAct | null;
-  /** How far she is above the bottom of her window, and whether that is up in the air. */
+  /** How far she is above the bottom of her window, and whether she is up in the air. */
   lift: number; aloft: boolean;
 }
 /** `plain`: nothing else is written over the pet's head. */
@@ -91,7 +91,7 @@ export class Chatter {
     const speaker = next && this.pets.get(next[0]);
     if (speaker) this.speech = {
       id: next[0], text: next[1], until: now + readingTime(next[1]),
-      plain: speaker.status.mood === "idle" || speaker.status.mood === "sleep", lift: speaker.lift,
+      plain: !speaker.status.quota && (speaker.status.mood === "idle" || speaker.status.mood === "sleep"), lift: speaker.lift,
     };
     return this.speech;
   }

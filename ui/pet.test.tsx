@@ -71,9 +71,16 @@ test("an undrawn action falls back to the standard row, or to idle in an unfinis
   assert.deepEqual(seen(rich, "fly", "left"), [30, null, false]);
   assert.deepEqual([seen(rich, "walk", "left"), seen(rich, "walk")], [[40, null, true], [40, null, false]]);
   assert.equal(petClip(rich, "prop_hover"), null);
-  // Up in the air she needs something to stand on, unless the drawing shows it.
-  assert.deepEqual([needsRide("ground", "idle"), needsRide("middle", "coding"), needsRide("high", "scared")], [false, true, false]);
-  assert.deepEqual([needsRide("middle", "hover", skin(true)), needsRide("high", "high", rich), needsRide("high", "coding", rich)], [true, false, true]);
+  // Up in the air Claude 娘 needs something to stand on, unless the drawing shows it. GPT 娘 has wings.
+  const rides = (...rest: [Parameters<typeof needsRide>[1], Parameters<typeof needsRide>[2], PetSkin?]) => needsRide("claude", ...rest);
+  assert.deepEqual([rides("ground", "idle"), rides("middle", "coding"), rides("high", "scared")], [false, true, false]);
+  assert.deepEqual([rides("middle", "hover", skin(true)), rides("high", "high", rich), rides("high", "coding", rich)], [true, false, true]);
+  const withProp = { ...rich, actions: [...rich.actions, action("prop_hover", [52])] };
+  assert.deepEqual([needsRide("codex", "middle", "coding", rich), needsRide("codex", "middle", "coding", withProp)], [false, true]);
+  // The same action can have cells of its own for the air, which stand-ins use as well.
+  const winged = { ...skin(false), actions: [{ ...action("idle", [0, 1]), air: { cells: [30, 60], ms: [90, 90] } }] };
+  const inAir = (pose: Parameters<typeof petClip>[1], aloft: boolean) => petClip(winged, pose, "right", true, aloft)!.cells;
+  assert.deepEqual([inAir("idle", false), inAir("idle", true), inAir("hover", true)], [[0, 1], [30, 60], [30, 60]]);
 });
 
 test("only quick turns from side to side make a pet dizzy", () => {
