@@ -387,7 +387,10 @@ function createPet({
         tell();
       }, 500);
     });
-  /** Pets stay where they are standing now, not where they were last put. */
+  /**
+   * Pets stay where they are standing now, not where they were last put. One that is
+   * just falling finishes its fall first: nobody wants it to hang over the taskbar.
+   */
   function fix(fixed) {
     const places = ids.filter((id) => fixed && windowOf(id)?.isVisible()).map((id) => {
       halt(id);
