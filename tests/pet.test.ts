@@ -556,3 +556,38 @@ test("pets go on to the next screen, on foot or through the air, and back when i
   pass(1000);
   assert.deepEqual([codex.feet, codex.x, claude.x], [760, 1212, 1212]);
 });
+
+test("unplugging the screen both pets stand on leaves room for both, even after a refresh", async (t) => {
+  const { codex, claude, drop, pass, screen, command, from } = await outside(t, area, { ...area, x: area.width });
+  await drop(codex, 1600, 760);
+  await drop(claude, 2300, 760);
+  const extra = screen.getAllDisplays().pop()!;
+  screen.emit("display-removed");
+  pass(1000);
+  assert.deepEqual([codex.feet, claude.feet], [760, 760]);
+  assert.equal(codex.bounds.x + codex.bounds.width, claude.bounds.x);
+  assert.equal(claude.bounds.x + claude.bounds.width, area.width);
+  await command(from(codex), "pinned", false);
+  assert.equal(codex.bounds.x + codex.bounds.width, claude.bounds.x);
+  screen.getAllDisplays().push(extra);
+  screen.emit("display-added");
+  pass(1000);
+  assert.deepEqual([codex.x, claude.x], [1600, 2300]);
+});
+
+test("a returning pet fits beside a fixed one without displacing it or undoing a manual drop", async (t) => {
+  const { codex, claude, drop, pass, screen, command, from } = await outside(t, area, { ...area, x: -area.width });
+  await command(from(codex), "fixed", true);
+  await command(from(codex), "claudeScale", 1.75);
+  await drop(codex, 68, 640);
+  await drop(claude, -400, 640);
+  screen.getAllDisplays().pop();
+  screen.emit("display-removed");
+  pass(1000);
+  assert.deepEqual([codex.x, codex.feet, claude.bounds.x, claude.feet], [68, 640, 136, 640]);
+  await drop(codex, 400, 640);
+  await drop(claude, 400, 640);
+  screen.emit("display-metrics-changed");
+  pass(1000);
+  assert.deepEqual([codex.x, claude.x], [400, 400]);
+});

@@ -6,7 +6,8 @@ import { PassThrough } from "node:stream";
 import { test, type TestContext } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import { ModelCheckups } from "../server/model-checkup.js";
-import { codexAsk, readEvents, servedModels, type Ask, type Reply } from "../server/model-test-codex.js";
+import { quotaCommandArgs, QuotaRpc, QuotaTimeoutError } from "../collector/quota-wire.js";
+import { codexAsk, codexModels, readEvents, servedModels, type Ask, type Reply } from "../server/model-test-codex.js";
 
 const temp = (t: TestContext) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aiwm-model-checkup-"));
@@ -130,6 +131,79 @@ test("调用 Codex：只读、不留会话、关掉工具和 MCP，读出换模�
   await assert.rejects(hanging);
   await assert.rejects(codexAsk(async () => [], [path.join(dir, "missing")])({ model: "m", effort: "", prompt: "x", signal }), /找不到 Codex/);
   assert.equal(readEvents("not json\n{}\n").text, "");
+});
+
+test("Codex 功能列表读取失败、残缺或没有可识别的工具开关时，体检不发送题目", async (t) => {
+  const dir = temp(t), script = path.join(dir, "features.mjs"), sent = path.join(dir, "sent");
+  fs.writeFileSync(script, `
+    import fs from "node:fs";
+    const [sample, command] = process.argv.slice(2);
+    if (command === "features") {
+      if (sample === "exit") { console.log("hooks stable true"); process.exitCode = 1; }
+      else console.log(sample);
+    } else fs.writeFileSync(new URL("sent", import.meta.url), command);`);
+  for (const sample of ["exit", "", "hooks stable true\nshell_tool stable", "unknown stable true"]) {
+    const ask = codexAsk(async () => [], [process.execPath, script, sample]);
+    await assert.rejects(ask({ model: "m", effort: "", prompt: "题目", signal: new AbortController().signal }), /功能列表.*未发送题目/);
+    assert.equal(fs.existsSync(sent), false);
+  }
+});
+
+test("读取模型列表复用 Codex 的数据库位置，保留只读参数和临时日志目录", async (t) => {
+  const dir = temp(t), script = path.join(dir, "models.mjs"), record = path.join(dir, "calls.json");
+  fs.writeFileSync(script, `
+    import { writeFileSync } from "node:fs";
+    import { createInterface } from "node:readline";
+    const calls = [];
+    createInterface({ input: process.stdin }).on("line", (line) => {
+      const { id, method } = JSON.parse(line);
+      calls.push(method);
+      if (method === "initialized") return;
+      const data = [
+        { model: "test", displayName: "Test", isDefault: true, defaultReasoningEffort: "high",
+          supportedReasoningEfforts: [{ reasoningEffort: "high" }] },
+        { model: "hidden", hidden: true },
+      ];
+      writeFileSync(new URL("calls.json", import.meta.url), JSON.stringify({ calls, cwd: process.cwd(),
+        args: process.argv.slice(2), sqlite: process.env.CODEX_SQLITE_HOME, secret: process.env.AIWM_SECRET }));
+      console.log(JSON.stringify({ id, result: method === "model/list" ? { data } : {} }));
+    });`);
+  const oldHome = process.env.CODEX_SQLITE_HOME, oldSecret = process.env.AIWM_SECRET;
+  t.after(() => {
+    if (oldHome === undefined) delete process.env.CODEX_SQLITE_HOME; else process.env.CODEX_SQLITE_HOME = oldHome;
+    if (oldSecret === undefined) delete process.env.AIWM_SECRET; else process.env.AIWM_SECRET = oldSecret;
+  });
+  process.env.AIWM_SECRET = "test-only";
+  for (const home of [undefined, dir]) {
+    if (home === undefined) delete process.env.CODEX_SQLITE_HOME; else process.env.CODEX_SQLITE_HOME = home;
+    assert.deepEqual(await codexModels([process.execPath, script]), [
+      { id: "test", name: "Test", isDefault: true, defaultEffort: "high", efforts: ["high"] },
+    ]);
+    const { calls, cwd, args, sqlite, secret } = JSON.parse(fs.readFileSync(record, "utf8"));
+    assert.deepEqual(calls, ["initialize", "initialized", "model/list"]);
+    assert.equal(sqlite, home);
+    assert.equal(secret, undefined);
+    // On macOS the actual cwd can start with /private even when the argument does not.
+    assert.deepEqual([args[0], ...args.slice(2)], ["-c", ...quotaCommandArgs]);
+    assert.match(args[1], /^log_dir=/);
+    const logDir = JSON.parse(args[1].slice("log_dir=".length));
+    assert.match(path.basename(cwd), /^aiwm-model-list-/);
+    assert.equal(path.basename(logDir), path.basename(cwd));
+    assert.equal(fs.existsSync(cwd), false);
+  }
+});
+
+test("列表真正超时时，提示对应的模型查询阶段", async (t) => {
+  const script = path.join(temp(t), "waiting.mjs");
+  fs.writeFileSync(script, "process.stdin.resume();");
+  for (const [stage, expected] of [["initialize", /模型列表服务启动超时/], ["model/list", /读取 Codex 模型列表超时/]] as const) {
+    const request = t.mock.method(QuotaRpc.prototype, "request", async (method: string) => {
+      if (method === stage) throw new QuotaTimeoutError(method);
+      return {};
+    });
+    await assert.rejects(codexModels([process.execPath, script]), expected);
+    request.mock.restore();
+  }
 });
 
 test("只从日志里取服务返回的模型名，断开的行和别的内容都不影响", async () => {
