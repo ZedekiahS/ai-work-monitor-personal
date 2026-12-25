@@ -140,6 +140,15 @@ function createPet({
       event.preventDefault();
       hide().catch(() => reportError("PET_PREFERENCES_WRITE_FAILED"));
     });
+    // Some programs minimize every other window. A pet has no taskbar button to
+    // bring it back with, so it returns by itself once they had time to finish.
+    let returning = null;
+    window.on("minimize", () => {
+      clearTimeout(returning);
+      returning = setTimeout(() => {
+        if (!isQuitting() && windowOf(id)?.isMinimized()) refresh().catch(() => reportError("PET_OPEN_FAILED"));
+      }, 4000);
+    });
     try {
       await window.loadURL(base + "/?view=pet&pet=" + id + "&launch=" + launchToken);
     } catch (error) {
@@ -159,6 +168,8 @@ function createPet({
       if (!windowOf(id)) await create(id);
       // The choice may have changed while the page was loading.
       if (!preferences.visible || !preferences[id]) continue;
+      // Its place on screen belongs to the restored window, not to the minimized one.
+      if (windowOf(id).isMinimized()) windowOf(id).showInactive();
       // Displays may also have changed while the pet was hidden.
       dress(id);
       // A pet turning up must not take the keyboard away from what the user is typing in.
@@ -168,11 +179,14 @@ function createPet({
   }
   // One change at a time, so two quick ones cannot each create a window.
   let queue = Promise.resolve();
-  function change(value) {
-    save(value);
+  function refresh() {
     const done = queue.then(apply);
     queue = done.catch(() => {});
     return done;
+  }
+  function change(value) {
+    save(value);
+    return refresh();
   }
   const show = () => change({ visible: true });
   const hide = async () => {

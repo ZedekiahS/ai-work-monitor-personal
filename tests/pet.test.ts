@@ -237,12 +237,14 @@ test("each pet has its own window; dragging moves one, and only our pages may co
     constructor(options: any) { super(); this.bounds = options; windows.push(this); }
     isDestroyed() { return false; }
     isVisible() { return this.visible; }
+    minimized = false;
+    isMinimized() { return this.minimized; }
     getBounds() { return this.bounds; }
     setBounds(b: any) { this.bounds = b; }
     setOpacity() {}
     setAlwaysOnTop() {}
     async loadURL(url: string) { this.webContents.mainFrame = { url: url.replace(/&launch.*/, "") }; }
-    showInactive() { this.visible = true; }
+    showInactive() { this.visible = true; this.minimized = false; }
     hide() { this.visible = false; }
     destroy() {}
   }
@@ -288,7 +290,22 @@ test("each pet has its own window; dragging moves one, and only our pages may co
   menu[0].click();
   await new Promise(setImmediate);
   assert.deepEqual(opened, ["live?session=a%20b"]);
+  // Minimized by another program, a pet comes back by itself; without a taskbar button nobody could fetch it.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const w of [codex, claude]) { w.minimized = true; w.emit("minimize"); }
+  t.mock.timers.tick(1000);
+  await new Promise(setImmediate);
+  assert.deepEqual([codex.minimized, claude.minimized], [true, true]);
+  t.mock.timers.tick(5000);
+  await new Promise(setImmediate);
+  assert.deepEqual([codex.minimized, claude.minimized], [false, false]);
+  // Put away in the meantime, it stays away.
+  claude.minimized = true;
+  claude.emit("minimize");
   await command(from(codex), "claude", false);
+  t.mock.timers.tick(5000);
+  await new Promise(setImmediate);
+  t.mock.timers.reset();
   assert.deepEqual([codex.visible, claude.visible], [true, false]);
   await assert.rejects(command(from(codex), "codex", false), /至少保留一只/);
   await assert.rejects(command(from(codex), "scale", 5));
