@@ -158,7 +158,7 @@ export function trackShake(press: Press, x: number, time: number) {
 
 /** Short things a pet does in answer to something, and how long they last. */
 const reactions = {
-  petted: 1800, greet: 1750, wake: 1350, dizzy: 2650, scared: 3500, hover_start: 1100, high_five: 1000, yawn: 2400,
+  petted: 1800, greet: 1750, wake: 1350, dizzy: 2650, scared: 1500, hover_start: 1100, high_five: 1000, yawn: 2400,
 };
 type Reaction = {
   pose: keyof typeof reactions;

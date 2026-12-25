@@ -178,7 +178,7 @@ export function PetPage() {
           onChange={(e) => send("cross", e.target.checked)} />可以去旁边的屏幕（在地上就走过去，在空中就飞过去）</label>
         <label className="check"><input type="checkbox" checked={preferences.fixed} disabled={disabled}
           onChange={(e) => send("fixed", e.target.checked)} />固定在原处，不下落也不走动</label>
-        <p className="muted">放在屏幕下面三分之一会落到任务栏上；放在中间会停在空中，GPT 娘扇翅膀，Claude 娘踩着魔法飞盘；放到最上面会先害怕几秒，再慢慢缓过来。</p>
+        <p className="muted">放在屏幕下面三分之一会落到任务栏上；放在中间会停在空中，GPT 娘扇翅膀，Claude 娘踩着魔法飞盘；放到最上面会先害怕一下，再缓过来。</p>
         <label className="pet-talk">说话
           <select value={preferences.talk} disabled={disabled} onChange={(e) => send("talk", e.target.value)}>
             <option value="off">不说话</option><option value="some">偶尔</option><option value="often">经常</option>
