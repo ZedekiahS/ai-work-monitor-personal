@@ -118,6 +118,56 @@ test("回答不够、用了工具或参考里没有的模型，都不下结论",
   assert.equal(stateOf(checkup({ reasoning: 516 }), "思考量").state, "watch");
 });
 
+test("按有效答案计数，工具回答和过短的数字串不能凑够样本或建立基线", () => {
+  const excluded = checkup({ change: (a) => { a.usedTools = true; } });
+  assert.equal(reviewOf(excluded)[0].level, "unfinished");
+  const short = checkup({ change: (a) => { if (a.kind === "numbers") a.text = "1,2,3"; } });
+  const [first, second] = reviewOf(short, checkup({ minute: 10, reasoning: 200 }));
+  assert.equal(first.level, "unfinished");
+  assert.equal(second.findings[4].state, "unknown");
+  assert.equal(second.level, "clear");
+  assert.doesNotMatch(second.advice, /隔开测了两次/);
+  const minimum = checkup({ change: (a, i) => { if (i === 0 || i === 5) a.usedTools = true; } });
+  assert.equal(reviewOf(minimum)[0].level, "clear");
+  minimum.answers[1].usedTools = true;
+  assert.equal(reviewOf(minimum)[0].level, "unfinished");
+});
+
+test("中断后的一次错答不能触发疑点或影响下次对比，已收到的正式换模型提示单独保留", () => {
+  const partial = checkup({ change: (a, i) => {
+    if (!i) a.text = "12";
+    else { a.state = "stopped"; delete a.text; }
+  } });
+  const [first, second] = reviewOf(partial, checkup({ minute: 10, numbers: swapped }));
+  assert.deepEqual([first.level, first.again], ["unfinished", false]);
+  assert.equal(second.title, "有疑点，再测一次看看");
+  partial.answers[0].served = [swapped];
+  assert.equal(reviewOf(partial)[0].level, "unfinished");
+  partial.answers[0].rerouted = { from: picked, to: swapped, reason: "" };
+  assert.equal(reviewOf(partial)[0].level, "other");
+});
+
+test("选做画图的返回模型和换模型提示均不影响五项线索、总评和后续对比", () => {
+  const run = checkup(), later = checkup({ minute: 10 });
+  const expected = reviewOf(run, later);
+  const drawing: Answer = { ...checkupAnswers(true).at(-1)!, state: "done", text: "<svg></svg>", served: [swapped] };
+  run.answers.push(drawing);
+  assert.deepEqual(reviewOf(run, later), expected);
+  drawing.rerouted = { from: picked, to: swapped, reason: "" };
+  assert.deepEqual(reviewOf(run, later), expected);
+  drawing.state = "failed";
+  assert.deepEqual(reviewOf(run, later), expected);
+});
+
+test("被排除的工具回答不能通过返回模型名或官方提示影响总评", () => {
+  const run = checkup();
+  const ignored = run.answers[0];
+  ignored.usedTools = true;
+  ignored.served = [swapped];
+  ignored.rerouted = { from: picked, to: swapped, reason: "" };
+  assert.deepEqual(reviewOf(run), reviewOf({ ...run, answers: run.answers.slice(1) }));
+});
+
 test("鹈鹕只取 SVG，超大或不完整的不要", () => {
   assert.equal(drawingOf("好的\n```svg\n<svg viewBox='0 0 1 1'></svg>\n```"), "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox='0 0 1 1'></svg>");
   assert.equal(drawingOf("<svg viewBox='0 0 1 1'>"), null);

@@ -58,7 +58,7 @@ const widthOf = (id, preferences) => Math.round(baseWidth * preferences[id + "Sc
  * A position is the middle of the feet, so resizing never lifts a pet off its spot.
  * In the lowest third of a screen a pet stands on the ground, unless it is to stay where it was put.
  */
-function petPlace(id, preferences, screen) {
+function ownPlace(id, preferences, screen) {
   const width = widthOf(id, preferences),
     height = Math.round(baseHeight * preferences[id + "Scale"]);
   const x = preferences[id + "X"],
@@ -72,15 +72,34 @@ function petPlace(id, preferences, screen) {
     : ids.slice(ids.indexOf(id)).reduce((edge, other) => edge - widthOf(other, preferences), right - 24);
   const low = placed ? Math.max(area.y + height, Math.min(feet, floor)) : floor;
   const level = levelAt({ top: area.y, floor }, low, height);
+  const clipped = Math.max(area.x, Math.min(left, right - width));
   return {
     level,
+    area,
+    displaced: placed && (clipped !== left || low !== feet),
     bounds: {
       width,
       height,
-      x: Math.max(area.x, Math.min(left, right - width)),
+      x: clipped,
       y: Math.max(area.y, (level === "ground" && !preferences.fixed ? floor : low) - height),
     },
   };
+}
+/** A missing screen can push both windows into one corner. Keep the saved places for when it comes back. */
+function petPlace(id, preferences, screen) {
+  const place = ownPlace(id, preferences, screen);
+  if (!place.displaced) return place;
+  const other = ids.find((one) => one !== id);
+  if (!preferences[other]) return place;
+  const friend = ownPlace(other, preferences, screen);
+  // If both had to move, only the first one makes room.
+  if (friend.displaced && id !== ids[0]) return place;
+  const { area, bounds: here } = place, there = friend.bounds;
+  if (bottom(here) <= there.y || bottom(there) <= here.y || here.x + here.width <= there.x || there.x + there.width <= here.x) return place;
+  const left = there.x - here.width, right = there.x + there.width;
+  if (left >= area.x) here.x = left;
+  else if (right + here.width <= area.x + area.width) here.x = right;
+  return place;
 }
 const petBounds = (id, preferences, screen) => petPlace(id, preferences, screen).bounds;
 const middle = ({ x, width }) => x + width / 2;
@@ -490,7 +509,7 @@ function createPet({
           [id + "Feet"]: Math.round(y + height + point.y - drag.cursor.y),
         };
         // In the hand, a pet goes wherever the hand does.
-        const bounds = petBounds(id, { ...preferences, ...place, fixed: true }, screen);
+        const { bounds } = ownPlace(id, { ...preferences, ...place, fixed: true }, screen);
         window.setBounds(bounds);
         if (speaker?.id === id) placeTalk();
         if (action === "dragEnd") {

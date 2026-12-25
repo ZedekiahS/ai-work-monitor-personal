@@ -28,10 +28,12 @@ export function reasoningSignal(points: Iterable<{ model: string; reasoning: num
 
 export type QuotaPoint = { accountId: string | null; remainingPercent: number | null; resetsAt: string | null; observedAt: string };
 /**
- * Cost of one percent of the weekly quota, as a low and high value, from stretches
- * where the quota fell while the recorded use is known. Null without enough history.
+ * Both inputs must belong to one billing account. A rate across different
+ * accounts is meaningless even if their weekly windows reset together.
  */
 export function costPerPercent(quota: QuotaPoint[], costs: { at: string; cost: number }[]): [number, number] | null {
+  const accountId = quota[0]?.accountId;
+  if (!accountId || accountId.startsWith("unknown:") || quota.some((q) => q.accountId !== accountId)) return null;
   const stretches = new Map<string, { from: QuotaPoint; to: QuotaPoint }>();
   for (const q of [...quota].sort((a, b) => a.observedAt.localeCompare(b.observedAt))) {
     if (typeof q.remainingPercent !== "number" || !q.resetsAt) continue;

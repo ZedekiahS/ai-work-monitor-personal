@@ -7,6 +7,7 @@ import { reviewAll, checkupAnswers, type Answer, type Checkup } from "../core/mo
 import type { CheckupDetail, CheckupSummary } from "../server/model-checkup";
 import type { CheckupList, LeaderboardView } from "../server/model-test-routes";
 import { ModelTestPage } from "./src/model-test";
+import numberAnswers from "../tests/fixtures/number-answers.json" with { type: "json" };
 
 Object.assign(globalThis, { React, IS_REACT_ACT_ENVIRONMENT: true });
 const text = (node: ReactTestInstance | string): string => typeof node === "string" ? node : node.children.map(text).join("");
@@ -68,7 +69,12 @@ test("体检先给预计用量和剩余额度，确认后才开始；结果逐�
 });
 
 test("切换记录看不同的体检；鹈鹕只当图片显示，补测后会换成新的", async (t) => {
-  const newer = checkup("6", (a, i) => { if (i === 0) a.state = "stopped"; }), older = checkup("4", (a) => { if (a.kind === "candy") a.text = "29"; });
+  const newer = checkup("6", (a, i) => { if (i === 0) a.state = "stopped"; });
+  const numbers = [...numberAnswers["gpt-6.2-astra"]];
+  const older = checkup("4", (a) => {
+    if (a.kind === "candy") a.text = "29";
+    if (a.kind === "numbers") a.text = numbers.shift()!.join(",");
+  });
   let svg = "<svg onload='alert(1)'></svg>";
   const { page, root, click } = await open(t, (url) => {
     if (url === "/api/model-test") return listOf(newer, older);
@@ -76,6 +82,8 @@ test("切换记录看不同的体检；鹈鹕只当图片显示，补测后会�
     if (url.includes("/run?")) { const run = url.endsWith("6") ? newer : older; return { ...run, answers: run.answers.map((a) => (a.kind === "drawing" ? { ...a, svg } : a)) } satisfies CheckupDetail; }
   });
   const title = () => text(root.findByProps({ className: "checkup-result" }).findByType("h3"));
+  assert.equal(title(), "没测完，还下不了结论");
+  assert.match(page(), /本次分别有 4 次和 0 组/);
   await act(async () => root.findByProps({ className: "checkup-detail" }).props.onToggle({ currentTarget: { open: true } }));
   const image = () => root.findByType("img").props.src;
   assert.equal(image(), "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg));

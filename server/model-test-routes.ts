@@ -41,27 +41,52 @@ export class ModelTestRoutes {
     const price = this.store.priceLookup()(model)?.price;
     return (usage: Usage) => estimateCost(usage, price && { ...price, above: undefined });
   };
-  private perPercent = kept(() => {
-    const quota = this.store.db.prepare(`SELECT account_id accountId, json_extract(json,'$.remainingPercent') remainingPercent,
+  private currentWeek() {
+    // The latest log entry might be another account's, even after a login switch.
+    const probe = this.store.getSetting<{ accountId?: string; sourceId?: string; lastSuccessAt?: string; failures?: number }>("quotaRefresh", {});
+    if (!probe.sourceId || !probe.accountId || probe.failures || this.store.getSetting<string[]>("inactiveQuotaSources", []).includes(probe.sourceId)) return;
+    return this.store.quotas().find((q) => q.pool === "codex" && q.window === weekMinutes && (q.provider ?? "codex") === "codex"
+      && q.sourceId === probe.sourceId && q.observedAt === probe.lastSuccessAt && q.freshness === "fresh"
+      && (q.accountId === probe.accountId || q.identityEvidence === "manual"));
+  }
+  // Re-evaluate when the user asks for an estimate. Both login and manual
+  // assignments can change between confirmations, even within a minute.
+  private perPercent(accountId: string) {
+    const since = this.since();
+    const bindings = this.store.db.prepare(`SELECT source_id source,account_id account,from_at start,to_at end FROM resolved_bindings
+      WHERE revoked=0 AND evidence='manual' AND to_at>? ORDER BY from_at DESC`)
+      .all(since) as { source: string; account: string; start: string; end: string }[];
+    const assigned = (source: string, at: string) =>
+      bindings.find((b) => b.source === source && b.start <= at && b.end > at)?.account;
+    const history = this.store.db.prepare(`SELECT account_id accountId, json_extract(json,'$.sourceId') source, json_extract(json,'$.remainingPercent') remainingPercent,
       json_extract(json,'$.resetsAt') resetsAt, observed_at observedAt FROM quotas
       WHERE pool='codex' AND window=? AND observed_at>=? AND coalesce(json_extract(json,'$.provider'),'codex')='codex'`)
-      .all(weekMinutes, this.since()) as QuotaPoint[];
-    if (!quota.length) return null;
+      .all(weekMinutes, since) as (QuotaPoint & { source: string })[];
+    const quota = history.map((q) => ({ ...q, accountId: assigned(q.source, q.observedAt) ?? q.accountId })).filter((q) => q.accountId === accountId);
+    if (quota.length < 2) return null;
+    const points = this.store.db.prepare(`SELECT account_id accountId, occurred_at at, model, usage,
+      json_extract(event_json,'$.sourceId') source, json_extract(event_json,'$.data.accountEvidence') evidence
+      FROM usage_points WHERE occurred_at>=? AND json_extract(event_json,'$.provider')='codex'`)
+      .all(since) as { accountId: string | null; at: string; model: string; usage: string; source: string; evidence: string }[];
     const costs = new Map<string, (usage: Usage) => number | null>();
-    return costPerPercent(quota, this.store.reportPoints(this.since(), "9999", "codex").flatMap((point) => {
+    return costPerPercent(quota, points.flatMap((point) => {
+      // Match SyncClient.wire: a session's creator does not prove who paid for this response.
+      const creator = ["session_creator_only", "database_creator_account_id", "session_header"].includes(point.evidence);
+      const billed = (creator ? null : point.accountId) ?? assigned(point.source, point.at);
+      if (billed !== accountId) return [];
       if (!costs.has(point.model)) costs.set(point.model, this.costOf(point.model));
       const cost = costs.get(point.model)!(JSON.parse(point.usage));
       return cost === null ? [] : [{ at: point.at, cost }];
     }));
-  });
+  }
   private estimate(model: string, effort: string, drawing: boolean): Estimate & { left: QuotaLeft | null } {
-    const left = this.store.db.prepare(`SELECT json_extract(json,'$.remainingPercent') percent, json_extract(json,'$.resetsAt') resetsAt FROM quotas
-      WHERE pool='codex' AND window=? AND coalesce(json_extract(json,'$.provider'),'codex')='codex' ORDER BY observed_at DESC LIMIT 1`).get(weekMinutes) as QuotaLeft | undefined;
+    const current = this.currentWeek();
+    const rate = current?.accountId && !current.accountId.startsWith("unknown:") ? this.perPercent(current.accountId) : null;
     return {
       // A drawing is a much longer answer than the others.
-      ...estimateRun(checkupRequests + (drawing ? 3 : 0), this.checkups.measured(model, effort), this.costOf(model), this.perPercent()),
-      // A figure from before the reset says nothing about now.
-      left: left && typeof left.percent === "number" && Date.parse(left.resetsAt ?? "") > Date.now() ? left : null,
+      ...estimateRun(checkupRequests + (drawing ? 3 : 0), this.checkups.measured(model, effort), this.costOf(model), rate),
+      left: current?.resetsAt && typeof current.remainingPercent === "number"
+        ? { percent: current.remainingPercent, resetsAt: current.resetsAt } : null,
     };
   }
   private withUsed(board: Leaderboard): LeaderboardView {

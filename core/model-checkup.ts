@@ -108,31 +108,46 @@ const median = (values: number[]) => {
   return sorted.length ? (sorted.length % 2 ? sorted[half] : (sorted[half - 1] + sorted[half]) / 2) : null;
 };
 const percent = (share: number) => (share >= 0.995 ? "99% 以上" : share < 0.01 ? "不到 1%" : `${Math.round(share * 100)}%`);
-const usable = (run: Checkup, kind: AnswerKind) => run.answers.filter((a) => a.kind === kind && a.state === "done" && !a.usedTools);
+/** Only the two mandatory tasks count. Use the same samples for the findings and the verdict. */
+function samples(run: Checkup) {
+  const answers: Answer[] = [], candy: number[] = [], lists: number[][] = [];
+  for (const a of run.answers) {
+    if (a.state !== "done" || a.usedTools || a.kind === "drawing") continue;
+    if (a.kind === "numbers") {
+      const numbers = readNumbers(a.text ?? "", a.wanted);
+      if (!a.wanted || numbers.length < enoughNumbers(a.wanted)) continue;
+      lists.push(numbers);
+    } else {
+      const value = readCandy(a.text ?? "");
+      if (value === null) continue;
+      candy.push(value);
+    }
+    answers.push(a);
+  }
+  return { answers, candy, lists };
+}
 /** The same model, apart from the date of its version. */
 const sameModel = (served: string, picked: string) =>
   served === picked || (served.startsWith(picked) && /^-\d{4}(-?\d{2}){0,2}$/.test(served.slice(picked.length)));
 
-function noticeFinding(run: Checkup): Finding {
-  const title = "官方换模型提示", seen = run.answers.flatMap((a) => a.rerouted ?? []), done = run.answers.filter((a) => a.state === "done").length;
+function noticeFinding(seen: Reroute[], done: number): Finding {
+  const title = "官方换模型提示";
   if (seen.length) {
     const why = seen[0].reason === "HighRiskCyberActivity" ? "账号被标记为疑似高风险的网络安全活动" : seen[0].reason;
     return { title, state: "other", text: `收到 ${seen.length} 次。Codex 提示请求从 ${seen[0].from} 换到了 ${seen[0].to}${why && `，原因是${why}`}。` };
   }
-  return done ? { title, state: "ok", text: `${done} 次请求都没有收到。` } : { title, state: "unknown", text: "还没有完成的请求。" };
+  return done ? { title, state: "ok", text: `${done} 次有效请求都没有收到。` } : { title, state: "unknown", text: "还没有能用的回答。" };
 }
-function servedFinding(run: Checkup): Finding {
+function servedFinding(answers: Answer[], model: string): Finding {
   const title = "返回的模型名", times = new Map<string, number>();
-  for (const answer of run.answers) for (const name of answer.served ?? []) times.set(name, (times.get(name) ?? 0) + 1);
+  for (const answer of answers) for (const name of answer.served ?? []) times.set(name, (times.get(name) ?? 0) + 1);
   if (!times.size) return { title, state: "unknown", text: "这次没有读到，不能说明什么。" };
-  const others = [...times].filter(([name]) => !sameModel(name, run.model));
-  return others.length ? { title, state: "other", text: `选的是 ${run.model}，返回的是 ${others.map(([name, n]) => `${name}（${n} 次）`).join("、")}。` }
+  const others = [...times].filter(([name]) => !sameModel(name, model));
+  return others.length ? { title, state: "other", text: `选的是 ${model}，返回的是 ${others.map(([name, n]) => `${name}（${n} 次）`).join("、")}。` }
     : { title, state: "ok", text: `返回的就是 ${[...times.keys()].join("、")}。` };
 }
-function fingerprintFinding(run: Checkup): Finding {
+function fingerprintFinding(run: Checkup, lists: number[][]): Finding {
   const title = "数字指纹";
-  const lists = usable(run, "numbers").map((a) => ({ wanted: a.wanted!, numbers: readNumbers(a.text ?? "", a.wanted) }))
-    .filter((l) => l.numbers.length >= enoughNumbers(l.wanted)).map((l) => l.numbers);
   if (lists.length < 2) return { title, state: "unknown", text: `能用的回答有 ${lists.length} 次，至少要 2 次才能比对。` };
   const matches = matchFingerprint(lists), [top] = matches, reference = referenceOf(run.model);
   const name = (id: string) => [id, ...fingerprintBank.models.find((m) => m.id === id)!.also].join(" 或 ");
@@ -142,16 +157,16 @@ function fingerprintFinding(run: Checkup): Finding {
   return own < farOff ? { title, state: "other", text: `更像 ${name(top.id)}，可能性 ${percent(top.share)}；像 ${run.model} 的可能性${own < 0.01 ? "" : " "}${percent(own)}。` }
     : { title, state: "unknown", text: `在 ${name(top.id)} 和 ${run.model} 之间分不清。` };
 }
-function candyFinding(run: Checkup): Finding & { right: number; of: number } {
-  const title = "糖果题", answers = usable(run, "candy").map((a) => readCandy(a.text ?? "")), of = answers.length;
-  const right = answers.filter((n) => n === candyAnswer).length, wrong = [...new Set(answers.filter((n) => n !== candyAnswer))].map((n) => n ?? "没有数字");
+function candyFinding(answers: number[]): Finding & { right: number; of: number } {
+  const title = "糖果题", of = answers.length;
+  const right = answers.filter((n) => n === candyAnswer).length, wrong = [...new Set(answers.filter((n) => n !== candyAnswer))];
   if (!of) return { title, state: "unknown", text: "还没有能用的回答。", right, of };
   return { title, state: right * 2 < of ? "watch" : "ok", right, of, text: `${of} 次答对 ${right} 次（正确答案 ${candyAnswer}）${wrong.length ? `，答错的写了 ${wrong.join("、")}` : ""}。` };
 }
 /** Answers cut off at exactly this many reasoning tokens were reported by users. */
 export const stuckAt = 516;
-function reasoningFinding(run: Checkup, earlier: number[]): Finding & { typical: number | null } {
-  const title = "思考量", used = usable(run, "candy").filter((a) => a.usage), counts = used.map((a) => a.usage!.reasoning), typical = median(counts);
+function reasoningFinding(answers: Answer[], earlier: number[]): Finding & { typical: number | null } {
+  const title = "思考量", used = answers.filter((a) => a.kind === "candy" && a.usage), counts = used.map((a) => a.usage!.reasoning), typical = median(counts);
   if (typical === null) return { title, state: "unknown", text: "没有读到用量。", typical };
   const usual = median(earlier), stuck = counts.filter((n) => n === stuckAt).length, seconds = Math.round((median(used.map((a) => a.ms ?? 0)) ?? 0) / 1_000);
   const now = `做糖果题每次约思考 ${Math.round(typical)} Token，用时约 ${seconds} 秒`;
@@ -161,23 +176,26 @@ function reasoningFinding(run: Checkup, earlier: number[]): Finding & { typical:
 }
 
 function review(run: Checkup, earlier: number[], previous?: { run: Checkup; level: Review["level"] }): Review {
-  const candy = candyFinding(run), reasoning = reasoningFinding(run, earlier), notice = noticeFinding(run);
-  const findings = [notice, servedFinding(run), fingerprintFinding(run), candy, reasoning].map(({ title, state, text }): Finding => ({ title, state, text }));
+  const { answers, candy: values, lists } = samples(run), seen = answers.flatMap((a) => a.rerouted ?? []);
+  const candy = candyFinding(values), reasoning = reasoningFinding(answers, earlier), notice = noticeFinding(seen, answers.length);
+  const findings = [notice, servedFinding(answers, run.model), fingerprintFinding(run, lists), candy, reasoning].map(({ title, state, text }): Finding => ({ title, state, text }));
   const strong = findings.filter((f) => f.state === "other").length, weak = findings.filter((f) => f.state === "watch").length;
   const facts = { again: true, findings, candy: { right: candy.right, of: candy.of }, reasoning: reasoning.typical };
   const minutes = previous ? (Date.parse(run.createdAt) - Date.parse(previous.run.finishedAt ?? previous.run.createdAt)) / 60_000 : 0;
   /** An earlier look at the same model, far enough apart to count as a second one. */
   const before = previous && minutes >= waitMinutes && minutes <= 7 * 24 * 60 ? previous.level : null;
-  if (notice.state === "other") return {
-    ...facts, again: false, level: "other", title: `Codex 提示这次换成了 ${run.answers.find((a) => a.rerouted)!.rerouted!.to}`,
+  if (seen.length) return {
+    ...facts, again: false, level: "other", title: `Codex 提示这次换成了 ${seen[0].to}`,
     advice: "这是 Codex 自己给出的说明。如果是误判，可以到 chatgpt.com/cyber 申请验证。",
+  };
+  if (candy.of < candyTimes - 1 || lists.length < 2) return {
+    ...facts, again: false, level: "unfinished", title: "没测完，还下不了结论",
+    advice: `至少需要 ${candyTimes - 1} 次有效糖果题和 2 组足量数字，本次分别有 ${candy.of} 次和 ${lists.length} 组。可以补测未完成的请求，或重新体检。`,
   };
   if (strong >= 2 || (strong && weak)) return { ...facts, level: "other", title: "多项证据指向别的模型", advice: `这些仍是间接证据。隔 ${waitMinutes} 分钟以上再测一次，如果还是这样，可以带着结果去问 OpenAI。` };
   if (strong || weak) return before === "watch" || before === "other"
     ? { ...facts, level: "watch", title: "连续两次有疑点", advice: "看看两次有疑点的是不是同一项。如果是，出问题的可能更大，但还不能算证明。" }
     : { ...facts, level: "watch", title: "有疑点，再测一次看看", advice: `单独一项可能只是运气。隔 ${waitMinutes} 分钟以上再测一次，看是不是还这样。` };
-  const done = (kind: AnswerKind) => run.answers.filter((a) => a.kind === kind && a.state === "done").length;
-  if (done("candy") < candyTimes - 1 || done("numbers") < 2) return { ...facts, again: false, level: "unfinished", title: "没测完，还下不了结论", advice: "可以补测没完成的，或者重新测一次。" };
   return { ...facts, again: before !== "clear", level: "clear", title: "没看到异常", advice: before === "clear" ? "隔开测了两次，都没有看到异常。"
     : `只说明这次没看出问题。有用户反映，停用几分钟后会短暂恢复正常，想更放心可以隔 ${waitMinutes} 分钟以上再测一次。` };
 }

@@ -5,7 +5,7 @@ import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { quotaCommandArgs, QuotaRpc } from "../collector/quota-wire.js";
+import { quotaCommandArgs, QuotaRpc, QuotaTimeoutError } from "../collector/quota-wire.js";
 import type { Reroute } from "../core/model-checkup.js";
 import type { Usage } from "../core/model.js";
 import { cliCommand } from "./environment.js";
@@ -51,12 +51,24 @@ export function servedModels(stream: NodeJS.ReadableStream) {
 
 /** Codex refuses to start when told to switch a feature it does not know. */
 async function knownFeatures([command, ...prefix]: Command) {
-  const text = await new Promise<string>((resolve) => {
+  const text = await new Promise<string>((resolve, reject) => {
     const child = execFile(command, [...prefix, "features", "list"], { encoding: "utf8", timeout: 15_000, windowsHide: true, env: childEnv() },
-      (error, stdout) => resolve(error ? "" : stdout));
+      (error, stdout) => {
+        if (!error) resolve(stdout);
+        else if (error.code === "ENOENT") reject(Error("找不到 Codex 程序，请先安装 Codex"));
+        else reject(Error("读取 Codex 功能列表失败，无法确认能否禁用工具，未发送题目"));
+      });
     child.stdin?.end();
   });
-  return new Set(text.split(/\r?\n/).map((line) => line.trim().split(/\s+/)[0]));
+  const known = new Set<string>();
+  for (const line of text.trim().split(/\r?\n/)) {
+    // A feature's stage may have several words, e.g. "under development".
+    const row = line.trim().match(/^([\w.-]+)\s+.+?\s+(?:true|false)$/);
+    if (!row) throw Error("无法解析 Codex 功能列表，未发送题目");
+    known.add(row[1]);
+  }
+  if (!unwanted.some((name) => known.has(name))) throw Error("Codex 功能列表中没有可识别的工具开关，未发送题目");
+  return known;
 }
 
 /** What `codex exec --json` prints, one event per line. */
@@ -145,8 +157,10 @@ export async function codexModels(selected?: Command): Promise<CodexModel[]> {
   const temp = await mkdtemp(path.join(os.tmpdir(), "aiwm-model-list-"));
   try {
     const [command, ...prefix] = selected ?? await cliCommand("codex");
-    const child = spawn(command, [...prefix, "-c", "sqlite_home=" + JSON.stringify(temp), "-c", "log_dir=" + JSON.stringify(temp), ...quotaCommandArgs],
-      { cwd: temp, env: { ...childEnv(), CODEX_SQLITE_HOME: temp }, windowsHide: true, stdio: "pipe" });
+    // Keep logs and cwd separate. A fresh SQLite home on every lookup can stall
+    // initialization on large histories, so use Codex's own location as the quota reader does.
+    const child = spawn(command, [...prefix, "-c", "log_dir=" + JSON.stringify(temp), ...quotaCommandArgs],
+      { cwd: temp, env: childEnv(), windowsHide: true, stdio: "pipe" });
     const closed = new Promise<void>((resolve) => child.once("close", () => resolve()));
     const rpc = new QuotaRpc(child);
     try {
@@ -160,6 +174,10 @@ export async function codexModels(selected?: Command): Promise<CodexModel[]> {
             .map((e: any) => e?.reasoningEffort).filter((e: unknown) => typeof e === "string"),
           defaultEffort: typeof m.defaultReasoningEffort === "string" ? m.defaultReasoningEffort : "",
         }]);
+    } catch (error) {
+      if (error instanceof QuotaTimeoutError)
+        throw Error(error.stage === "initialize" ? "Codex 模型列表服务启动超时，请稍后重试。" : "读取 Codex 模型列表超时，请稍后重试。");
+      throw error;
     } finally {
       rpc.close();
       await closed;
