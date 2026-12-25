@@ -52,6 +52,10 @@ export interface PetStatus {
   /** The task a click should open; null when the mood is not about one task. */
   sessionId: string | null;
   title: string | null;
+  /** When the news in `mood` happened, which tells one piece of news from the next. */
+  at: string | null;
+  /** The work that goes on while a finished task is announced. */
+  next: { mood: PetMood; sessionId: string; title: string } | null;
   /** Tasks being worked on or waiting, most urgent first. Subagents belong to their task. */
   tasks: PetTask[];
   quota: { remaining: number; window: string; resetsAt: string | null; low: boolean } | null;
@@ -152,19 +156,23 @@ export function petStatus(
     ...waits.map(({ s, mood }) => ({ id: s.id, title: s.title, mood })),
     ...(mains.length || waits.length ? mains : working.slice(0, 1)).map((s) => ({ id: s.id, title: s.title, mood: workMood(s) })),
   ];
-  const status = (mood: PetMood, s: { id: string; title: string } | null = null): PetStatus => ({
-    id, mood, sessionId: s?.id ?? null, title: s?.title ?? null, tasks, quota,
+  const status = (mood: PetMood, s: { id: string; title: string } | null = null, at: string | null = null): PetStatus => ({
+    id, mood, sessionId: s?.id ?? null, title: s?.title ?? null, at, next: null, tasks, quota,
   });
   if (waits.length) return status(waits[0].mood, waits[0].s);
   const failed = outcome("failed", failureFor),
     done = outcome("completed", newsFor);
   const news = [failed && age(failed.stateAt) < newsFor ? failed : null, done].filter((s) => s !== null);
   const latest = newest(news);
-  if (latest) return status(latest === done ? "done" : "failed", latest);
-  if (age(input.breakAt) < breakFor) return status("break");
+  if (latest && latest === done) {
+    const [s] = working;
+    return { ...status("done", done, done.stateAt), next: s ? { mood: workMood(s), sessionId: s.id, title: s.title } : null };
+  }
+  if (latest) return status("failed", latest, latest.stateAt);
+  if (age(input.breakAt) < breakFor) return status("break", null, input.breakAt);
   if (working.length) return status(workMood(working[0]), working[0]);
-  if (failed) return status("failed", failed);
-  if (age(input.resetAt) < resetFor) return status("reset");
+  if (failed) return status("failed", failed, failed.stateAt);
+  if (age(input.resetAt) < resetFor) return status("reset", null, input.resetAt);
   if (quota?.low) return status("tired");
   const quiet = Math.min(Infinity, ...sessions.map((s) => age(s.lastEventAt)));
   return status(quiet > sleepAfter ? "sleep" : "idle");

@@ -6,7 +6,7 @@ import { desktopBridge, type PetCommandValue, type PetPreferences } from "./desk
 import { quotaWindow } from "./observation";
 import { PetFigure, type PetPose } from "./pet-art";
 import { quotaText } from "./pet-chatter";
-import { PetSprite } from "./pet-sprite";
+import { petClipTime, PetSprite } from "./pet-sprite";
 import { usePetReport } from "./pet-talk";
 
 export const petNames: Record<PetId, string> = { codex: "GPT 娘", claude: "Claude 娘" };
@@ -34,11 +34,14 @@ export const defaultPets: PetPreferences = {
 };
 export type PetSkins = { skins: PetSkin[]; folder: string };
 
-export const quietPet = (id: PetId): PetStatus => ({ id, mood: "idle", sessionId: null, title: null, tasks: [], quota: null });
+export const quietPet = (id: PetId): PetStatus => ({ id, mood: "idle", sessionId: null, title: null, at: null, next: null, tasks: [], quota: null });
 
+/** `finished`: a task announced a moment ago, which a click should still find. */
+type ShownStatus = PetStatus & { finished?: PetTask };
 /** What a click offers: the task the pet is talking about first, then the others. */
-export function petTasks(status: PetStatus): PetTask[] {
-  const { sessionId, tasks } = status;
+export function petTasks(status: ShownStatus): PetTask[] {
+  const { sessionId, finished } = status;
+  const tasks = finished ? [...status.tasks, finished] : status.tasks;
   if (!sessionId) return tasks;
   const current = tasks.find((task) => task.id === sessionId) ?? { id: sessionId, title: status.title ?? "", mood: status.mood };
   return [current, ...tasks.filter((task) => task !== current)];
@@ -59,7 +62,7 @@ export function PetCharacter({ id, pose, skin, facing, onBroken }: {
 }
 
 export function Pet({ status, skin, pose, facing, onOpen, onTasks, onPet }: {
-  status: PetStatus; skin?: PetSkin; pose: PetPose; facing?: "left" | "right";
+  status: ShownStatus; skin?: PetSkin; pose: PetPose; facing?: "left" | "right";
   onOpen: (sessionId: string) => void; onTasks: (tasks: PetTask[]) => void; onPet: () => void;
 }) {
   const { quota } = status, tasks = petTasks(status);
@@ -93,6 +96,33 @@ function usePastime(enabled: boolean) {
     return () => clearTimeout(timer);
   }, [enabled, pose]);
   return enabled ? pose : null;
+}
+
+/** Things that happened, as opposed to what is going on. */
+const news = new Set<PetMood>(["done", "failed", "reset", "break"]);
+const encores = 3;
+/** A task that keeps finishing, turn after turn, is cheered for only this often. */
+const cheerAgainAfter = 5 * 60_000;
+/** News is acted out a few times. Then the pet stands still under its words, or goes back to its other work. */
+export function useNews(status: PetStatus, once: number): { status: ShownStatus; told: boolean } {
+  const { mood, sessionId, at, next } = status;
+  const key = news.has(mood) ? [mood, sessionId, at].join(" ") : null;
+  const [phase, setPhase] = useState<{ key: string; over: boolean } | null>(null);
+  const cheered = useRef(new Map<string | null, number>());
+  useEffect(() => {
+    if (!key) return;
+    const again = mood === "done" && Date.now() - (cheered.current.get(sessionId) ?? -Infinity) < cheerAgainAfter;
+    if (again) setPhase({ key, over: false });
+    const timer = setTimeout(() => {
+      if (mood === "done" && !again) cheered.current.set(sessionId, Date.now());
+      setPhase({ key, over: true });
+    }, once * encores);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, once]);
+  if (!key || phase?.key !== key) return { status, told: false };
+  if (!next || !phase.over) return { status, told: true };
+  return { status: { ...status, ...next, next: null, finished: { id: sessionId!, title: status.title ?? "", mood } }, told: false };
 }
 
 type Press = { x: number; y: number; moved: boolean; edge: number; way: number; turns: number[]; shaken: boolean };
@@ -129,7 +159,9 @@ export function PetWindow({ id }: { id: PetId }) {
   const chosen = preferences[`${id}Skin`];
   const skins = useResource<PetSkins>(chosen ? "/api/pet/skins" : null);
   const known = (!pets.error && pets.data?.pets) || [];
-  const real = known.find((p) => p.id === id) ?? quietPet(id);
+  const skin = skins.data?.skins.find((s) => s.id === chosen);
+  const latest = known.find((p) => p.id === id) ?? quietPet(id);
+  const { status: real, told } = useNews(latest, (skin && petClipTime(skin, latest.mood)) || 1000);
   // Touching a sleeping pet wakes it for a while.
   const status = real.mood === "sleep" && Date.now() < awakeUntil.current ? { ...real, mood: "idle" as const } : real;
   const busy = known.some((p) => p.mood === "waiting_approval" || p.mood === "waiting_user");
@@ -194,7 +226,7 @@ export function PetWindow({ id }: { id: PetId }) {
     press.current = null;
   };
   const act = dragging ? (shaken ? "dizzy" : "dragged") : reaction?.pose ?? null;
-  const pose: PetPose = act ?? pastime ?? status.mood;
+  const pose: PetPose = act ?? pastime ?? (told ? "idle" : status.mood);
   usePetReport(pets.data && !pets.error ? { id, status, act } : null);
   return <main className="pet-window" style={{ zoom: preferences[`${id}Scale`] }}
     onContextMenu={(e) => { e.preventDefault(); send("menu", menuItems(petTasks(status))); }}
@@ -218,7 +250,7 @@ export function PetWindow({ id }: { id: PetId }) {
       send("dragMove");
     }}
     onPointerUp={release} onPointerCancel={release}>
-    <Pet status={status} skin={skins.data?.skins.find((s) => s.id === chosen)} pose={pose} facing={dragging ?? undefined}
+    <Pet status={status} skin={skin} pose={pose} facing={dragging ?? undefined}
       onOpen={(sessionId) => send("open", sessionId)}
       onTasks={(tasks) => send("tasks", menuItems(tasks))}
       onPet={() => react(status.mood === "sleep" ? "wake" : "petted")} />

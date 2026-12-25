@@ -39,7 +39,10 @@ test("each pet follows its own AI, and waiting outranks failure, completion and 
   assert.equal(codex.sessionId, "wait");
   assert.deepEqual(codex.tasks.map((x) => [x.id, x.mood]), [["wait", "waiting_approval"], ["work", "thinking"]]);
   assert.deepEqual(status(sessions, {}, "claude").tasks.map((x) => x.id), ["other"]);
-  assert.equal(status(sessions.slice(0, 2)).mood, "done");
+  // Other work goes on behind a finished task.
+  const done = status(sessions.slice(0, 2));
+  assert.deepEqual([done.mood, done.at, done.next?.mood, done.next?.sessionId], ["done", ago(10), "thinking", "work"]);
+  assert.equal(status([sessions[1]]).next, null);
   assert.equal(status([sessions[0], session("done", "completed", 60)]).mood, "thinking");
   // A failure gives way to other work after a moment, but stays when nothing else happens.
   assert.equal(status([sessions[0], session("bad", "failed", 120)]).mood, "thinking");

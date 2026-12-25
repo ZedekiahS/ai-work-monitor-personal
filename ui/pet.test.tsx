@@ -6,13 +6,13 @@ import type { PetStatus } from "../core/pet";
 import type { PetSkin } from "../server/pet-skins";
 import { Chatter, type Company, type PetReport } from "./src/pet-chatter";
 import { chats, lines } from "./src/pet-lines";
-import { Pet, petTasks, pressAt, trackShake } from "./src/pet";
+import { Pet, petTasks, pressAt, trackShake, useNews } from "./src/pet";
 import { petClip, sheetRows, standardRows } from "./src/pet-sprite";
 
 Object.assign(globalThis, { React, IS_REACT_ACT_ENVIRONMENT: true });
 
 const status = (extra: Partial<PetStatus>): PetStatus =>
-  ({ id: "codex", mood: "idle", sessionId: null, title: null, tasks: [], quota: null, ...extra });
+  ({ id: "codex", mood: "idle", sessionId: null, title: null, at: null, next: null, tasks: [], quota: null, ...extra });
 
 test("a click pets an idle pet, opens a single task, and offers a list for several", async () => {
   const calls: unknown[] = [];
@@ -71,7 +71,44 @@ test("only quick turns from side to side make a pet dizzy", () => {
   assert.equal(drag([[8, 100], [-8, 200], [8, 300], [-8, 400], [8, 500]]), false);
 });
 
+const noon = new Date(2026, 11, 25, 12).getTime();
 const both = (talk: Company["talk"] = "often"): Company => ({ talk, codex: true, claude: true });
+test("news is acted out three times, and a task that keeps finishing is cheered for once", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: noon });
+  let shown!: ReturnType<typeof useNews>, app!: ReactTestRenderer;
+  const Probe = (props: { value: PetStatus }) => { shown = useNews(props.value, 2000); return null; };
+  const show = (value: PetStatus) => act(async () => {
+    if (app) app.update(<Probe value={value} />); else app = create(<Probe value={value} />);
+  });
+  const pass = (ms: number) => act(async () => t.mock.timers.tick(ms));
+  const done = (at: string, extra: Partial<PetStatus> = {}) => status({ mood: "done", sessionId: "a", title: "A", at, ...extra });
+  await show(done("1"));
+  await pass(5900);
+  assert.deepEqual([shown.status.mood, shown.told], ["done", false]);
+  // The words stay, the jumping stops.
+  await pass(200);
+  assert.deepEqual([shown.status.mood, shown.told], ["done", true]);
+  // The same task a minute later: only the words.
+  await pass(60_000);
+  const next = { mood: "coding" as const, sessionId: "w", title: "W" };
+  await show(done("2", { next }));
+  assert.deepEqual([shown.status.mood, shown.told], ["done", true]);
+  await pass(6100);
+  assert.equal(shown.status.mood, "coding");
+  // Another task is cheered for, and then the pet returns to its work.
+  await show(done("3", { sessionId: "b", title: "B", next, tasks: [{ id: "w", title: "W", mood: "coding" }] }));
+  assert.deepEqual([shown.status.mood, shown.told], ["done", false]);
+  await pass(6100);
+  assert.deepEqual([shown.status.mood, shown.status.title, shown.told], ["coding", "W", false]);
+  assert.deepEqual(petTasks(shown.status).map((x) => [x.id, x.mood]), [["w", "coding"], ["b", "done"]]);
+  // After a while the first one is worth a cheer again.
+  await pass(5 * 60_000);
+  await show(done("4"));
+  await pass(100);
+  assert.equal(shown.told, false);
+  await act(async () => app.unmount());
+});
+
 /** Plays a stretch of time and returns every line that was said. */
 function listen(chatter: Chatter, reports: PetReport[], from: number, seconds: number, company = both()) {
   const said: [string, string][] = [];
@@ -84,7 +121,6 @@ function listen(chatter: Chatter, reports: PetReport[], from: number, seconds: n
   }
   return said;
 }
-const noon = new Date(2026, 11, 25, 12).getTime();
 const report = (id: "codex" | "claude", mood: PetStatus["mood"], extra: Partial<PetStatus> = {}, act: PetReport["act"] = null): PetReport =>
   ({ id, act, status: status({ id, mood, ...extra }) });
 const quota = (remaining: number) => ({ remaining, window: "7d", resetsAt: null, low: false });

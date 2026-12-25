@@ -36,6 +36,7 @@ export function PetTalkWindow() {
   useEffect(() => {
     document.documentElement.classList.add("pet-mode");
     document.body.classList.add("pet-mode");
+    document.title = "AI 桌宠 · 对话";
     let company: Company = { talk: "off", codex: false, claude: false };
     const bridge = desktopBridge(), brain = chatter.current!;
     bridge?.pet?.("state").then((state) => { company = state; }).catch(() => {});
