@@ -100,3 +100,43 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 ## 2026-10-30 独立仓库许可
 
 个人客户端、本人同步服务、公共协议和透明员工连接器的项目自有贡献，经权利人确认采用 MIT，版权署名 Copyright (c) 2026 ZedekiahS。原有第三方署名与许可不改变。公司目录与其专用后台、报表和管理代码不因个人组件采用 MIT 而开放许可。独立源仓库的精确依赖以本仓库锁文件与 DEPENDENCIES.json 为准；此前安装包记录仍是历史验证，不代表本次重新打包。
+
+## 模型测试的数字指纹
+
+「模型体检」的数字指纹采用 ModelTrace（https://github.com/xqy2006/ModelTrace ）和 Dubias（https://github.com/Ikaleio/dubias ）的方法。`core/model-fingerprint-bank.json` 由 npm 包 lmfpd 0.0.1798136798414 附带的参考数据整理而来，只保留 GPT 系列，并重新计算了各模型的中心和置信度；`core/model-checkup.ts` 中的数字题沿用其中的题面。以下为完整许可：
+
+MIT License
+
+Copyright (c) 2026 xqy2006
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+## 模型测试的榜单数据
+
+「六维图」使用 Arena 发布的公开榜单数据（https://huggingface.co/datasets/lmarena-ai/leaderboard-dataset ），许可为 Creative Commons Attribution 4.0 International（https://creativecommons.org/licenses/by/4.0/ ）。`core/leaderboard-snapshot.json` 是其中 `text_style_control` 和 `webdev` 两个子集的节选：每个模型只保留总分最高的一档，评分取整，胜率由本项目按评分换算。Arena 未参与也未认可本项目。
+
+「更新成绩」用 hyparquet 1.35.3 读取榜单文件，MIT 许可，未修改。来源：https://github.com/hyparam/hyparquet 。以下为完整许可：
+
+The MIT License (MIT)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

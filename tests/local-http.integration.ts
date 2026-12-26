@@ -262,6 +262,18 @@ test(
           assert.equal((await request(endpoint, "POST", { folder })).status, 404);
         }
       });
+      await t.test("模型测试：体检记录、预计用量、六维图数据都能读到，未登录不能访问", async () => {
+        assert.equal((await fetch(base + "/api/model-test")).status, 401);
+        const { data } = await request("/api/model-test");
+        assert.deepEqual([data.requests, data.waitMinutes, data.runs], [8, 5, []]);
+        const [signal, estimate, board] = await Promise.all(["/signal", "/estimate?model=demo&effort=", "/leaderboard"].map((route) => request("/api/model-test" + route)));
+        assert.deepEqual([signal.data.rows, estimate.data.percent, estimate.data.left], [[], null, null]);
+        assert.deepEqual([board.data.axes.length, board.data.used], [6, []]);
+        assert.match(board.data.dates.web, /^\d{4}-\d{2}-\d{2}$/);
+        assert.equal((await request("/api/model-test/start", "POST", { model: "a b" })).status, 400);
+        assert.equal((await request("/api/model-test/run?id=missing")).status, 400);
+        assert.equal((await request("/api/model-test/missing")).status, 404);
+      });
       await t.test("缓存读取占比的可核对输入在每日明细和用量报表中一致", async () => {
         for (const [url, field] of [["/api/usage", "days"], ["/api/usage/report", "rows"]]) {
           const { status, data } = await request(url + "?platform=codex&from=" + at.slice(0, 10));

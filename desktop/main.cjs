@@ -310,7 +310,7 @@ ready
       win.webContents.setWindowOpenHandler(({ url }) => {
         if (
           url === "https://skills.sh/" ||
-          /^https:\/\/(github\.com|learn\.chatgpt\.com|developers\.openai\.com)\//.test(
+          /^https:\/\/(github\.com|learn\.chatgpt\.com|developers\.openai\.com|artificialanalysis\.ai|arena\.ai|marginlab\.ai|pelicanscore\.com|www\.modeltool\.cn|modeldial\.com|xqy2006\.github\.io|huggingface\.co|creativecommons\.org)\//.test(
             url,
           )
         )

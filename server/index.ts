@@ -52,6 +52,7 @@ import { MigrationRestore, MigrationConflict } from "./migration-restore.js";
 import { scanMigrationMcp, selectMcp, validateMcp, compareMcp } from "./migration-mcp.js";
 import { McpConflict, McpManager } from "./mcp-manager.js";
 import { ProcessMonitor } from "./process-usage.js";
+import { ModelTestRoutes } from "./model-test-routes.js";
 // The macOS package runs this server with Electron's Node runtime. Keep that
 // setting local to our own Node processes; an external desktop app may use Electron too.
 const bundledElectronNode = process.platform === "darwin" && !!process.versions.electron;
@@ -93,6 +94,7 @@ const petSkins = new PetSkins(path.join(dataDir, "pets"));
 const claudeWaits = new ClaudeWaits(dataDir);
 const processMonitor = new ProcessMonitor(async () => (await mcpManager.scan()).servers.flatMap(
   ({ client, name, command, args }) => command ? [{ client, name, command, args }] : []));
+const modelTests = new ModelTestRoutes(dataDir, store, mcpManager);
 const skillInventory = new SkillInventory();
 const skillImporter = new SkillImporter();
 const migrationInventory = new MigrationInventory();
@@ -503,6 +505,13 @@ const server = http.createServer(async (req, res) => {
         json(res, 200, await processMonitor.report());
         return;
       }
+      if (/^\/api\/model-test(\/|$)/.test(p)) {
+        const result = await modelTests.get(p.slice(15), url.searchParams);
+        if (result) {
+          json(res, 200, result);
+          return;
+        }
+      }
       if (p === "/api/pet") {
         json(res, 200, { pets: store.pets(Date.now(), claudeWaits.read()) });
         return;
@@ -839,6 +848,13 @@ const server = http.createServer(async (req, res) => {
       if (p === "/api/session-references/config") {
         json(res, 200, sessionReferenceConfig(v?.folder, root, store.file));
         return;
+      }
+      if (p.startsWith("/api/model-test/")) {
+        const result = await modelTests.post(p.slice(15), v);
+        if (result) {
+          json(res, 200, result);
+          return;
+        }
       }
       if (p === "/api/mcp/scan") {
         json(res, 200, await mcpManager.scan(v?.folder));
@@ -1484,6 +1500,7 @@ const shutdown = async () => {
   clearInterval(searchTimer);
   priceUpdater.stop();
   updateChecker.stop();
+  await modelTests.stop();
   // Let a transaction-backed recovery finish; do not close its live connection
   // halfway through preparing a consistent backup or applying the transaction.
   while (historyRecovery.busy) await new Promise((resolve) => setTimeout(resolve, 20));

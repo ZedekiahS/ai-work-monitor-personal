@@ -41,6 +41,12 @@ export const tools = [
     description: "管理 Codex 和 Claude 的 MCP 服务",
   },
   {
+    id: "model-test",
+    title: "模型测试",
+    icon: "radar",
+    description: "查 Codex 有没有换模型，看各家强项",
+  },
+  {
     id: "references",
     title: "只读会话引用",
     icon: "conversation",
