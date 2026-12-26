@@ -556,3 +556,66 @@ test("pets go on to the next screen, on foot or through the air, and back when i
   pass(1000);
   assert.deepEqual([codex.feet, codex.x, claude.x], [760, 1212, 1212]);
 });
+
+test("unplugging the screen both pets stand on leaves room for both, even after a refresh", async (t) => {
+  const { codex, claude, drop, pass, screen, command, from } = await outside(t, area, { ...area, x: area.width });
+  await drop(codex, 1600, 760);
+  await drop(claude, 2300, 760);
+  const extra = screen.getAllDisplays().pop()!;
+  screen.emit("display-removed");
+  pass(1000);
+  assert.deepEqual([codex.feet, claude.feet], [760, 760]);
+  assert.equal(codex.bounds.x + codex.bounds.width, claude.bounds.x);
+  assert.equal(claude.bounds.x + claude.bounds.width, area.width);
+  await command(from(codex), "pinned", false);
+  assert.equal(codex.bounds.x + codex.bounds.width, claude.bounds.x);
+  screen.getAllDisplays().push(extra);
+  screen.emit("display-added");
+  pass(1000);
+  assert.deepEqual([codex.x, claude.x], [1600, 2300]);
+});
+
+test("a returning pet fits beside a fixed one without displacing it or undoing a manual drop", async (t) => {
+  const { codex, claude, drop, pass, screen, command, from } = await outside(t, area, { ...area, x: -area.width });
+  await command(from(codex), "fixed", true);
+  await command(from(codex), "claudeScale", 1.75);
+  await drop(codex, 68, 640);
+  await drop(claude, -400, 640);
+  screen.getAllDisplays().pop();
+  screen.emit("display-removed");
+  pass(1000);
+  assert.deepEqual([codex.x, codex.feet, claude.bounds.x, claude.feet], [68, 640, 136, 640]);
+  await drop(codex, 400, 640);
+  await drop(claude, 400, 640);
+  screen.emit("display-metrics-changed");
+  pass(1000);
+  assert.deepEqual([codex.x, claude.x], [400, 400]);
+});
+
+test("growing a pet in the corner does not send it to the other side of its friend", async (t) => {
+  const { codex, claude, drop, pass, command, from } = await outside(t, area);
+  await drop(codex, 1070, 760);
+  await drop(claude, 1212, 760);
+  pass(1000);
+  await command(from(claude), "claudeScale", 1.35);
+  assert.equal(claude.bounds.x + claude.bounds.width, area.width);
+  assert.equal(codex.x, 1070);
+});
+
+test("a pet that made room stays where it stands when the other one leaves", async (t) => {
+  const { codex, claude, drop, pass, screen, stroll, command, from } = await outside(t, area, { ...area, x: area.width });
+  await drop(codex, 1600, 760);
+  await drop(claude, 2300, 760);
+  screen.getAllDisplays().pop();
+  screen.emit("display-removed");
+  pass(1000);
+  const stood = codex.x;
+  await stroll(claude, 0.9, 0.1, 0.9);
+  pass(9000);
+  assert.ok(claude.x < stood - 136);
+  await command(from(codex), "fixed", true);
+  assert.equal(codex.x, stood);
+  await command(from(codex), "fixed", false);
+  await stroll(codex, 0.9, 0.9, 0.9);
+  assert.ok(Math.abs(pass(16)[0].x - stood) < 5);
+});
