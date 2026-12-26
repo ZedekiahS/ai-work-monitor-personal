@@ -591,3 +591,31 @@ test("a returning pet fits beside a fixed one without displacing it or undoing a
   pass(1000);
   assert.deepEqual([codex.x, claude.x], [400, 400]);
 });
+
+test("growing a pet in the corner does not send it to the other side of its friend", async (t) => {
+  const { codex, claude, drop, pass, command, from } = await outside(t, area);
+  await drop(codex, 1070, 760);
+  await drop(claude, 1212, 760);
+  pass(1000);
+  await command(from(claude), "claudeScale", 1.35);
+  assert.equal(claude.bounds.x + claude.bounds.width, area.width);
+  assert.equal(codex.x, 1070);
+});
+
+test("a pet that made room stays where it stands when the other one leaves", async (t) => {
+  const { codex, claude, drop, pass, screen, stroll, command, from } = await outside(t, area, { ...area, x: area.width });
+  await drop(codex, 1600, 760);
+  await drop(claude, 2300, 760);
+  screen.getAllDisplays().pop();
+  screen.emit("display-removed");
+  pass(1000);
+  const stood = codex.x;
+  await stroll(claude, 0.9, 0.1, 0.9);
+  pass(9000);
+  assert.ok(claude.x < stood - 136);
+  await command(from(codex), "fixed", true);
+  assert.equal(codex.x, stood);
+  await command(from(codex), "fixed", false);
+  await stroll(codex, 0.9, 0.9, 0.9);
+  assert.ok(Math.abs(pass(16)[0].x - stood) < 5);
+});

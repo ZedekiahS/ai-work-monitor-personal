@@ -64,7 +64,7 @@ function ownPlace(id, preferences, screen) {
   const x = preferences[id + "X"],
     feet = preferences[id + "Feet"];
   const placed = Number.isFinite(x) && Number.isFinite(feet);
-  const area = (placed ? screen.getDisplayNearestPoint({ x, y: feet - 1 }) : screen.getPrimaryDisplay()).workArea;
+  const { bounds: whole, workArea: area } = placed ? screen.getDisplayNearestPoint({ x, y: feet - 1 }) : screen.getPrimaryDisplay();
   const right = area.x + area.width,
     floor = area.y + area.height;
   // At first they stand side by side on the taskbar, in the bottom right corner.
@@ -72,34 +72,35 @@ function ownPlace(id, preferences, screen) {
     : ids.slice(ids.indexOf(id)).reduce((edge, other) => edge - widthOf(other, preferences), right - 24);
   const low = placed ? Math.max(area.y + height, Math.min(feet, floor)) : floor;
   const level = levelAt({ top: area.y, floor }, low, height);
-  const clipped = Math.max(area.x, Math.min(left, right - width));
   return {
     level,
     area,
-    displaced: placed && (clipped !== left || low !== feet),
+    // Its place is on a screen that is gone.
+    stranded: placed && (x < whole.x || x >= whole.x + whole.width || feet <= whole.y || feet > whole.y + whole.height),
     bounds: {
       width,
       height,
-      x: clipped,
+      x: Math.max(area.x, Math.min(left, right - width)),
       y: Math.max(area.y, (level === "ground" && !preferences.fixed ? floor : low) - height),
     },
   };
 }
-/** A missing screen can push both windows into one corner. Keep the saved places for when it comes back. */
+/**
+ * A missing screen can push both pets into one corner. Then one steps aside,
+ * and the saved places are kept for when the screen comes back.
+ */
 function petPlace(id, preferences, screen) {
   const place = ownPlace(id, preferences, screen);
-  if (!place.displaced) return place;
   const other = ids.find((one) => one !== id);
-  if (!preferences[other]) return place;
+  if (!place.stranded || !preferences[other]) return place;
   const friend = ownPlace(other, preferences, screen);
   // If both had to move, only the first one makes room.
-  if (friend.displaced && id !== ids[0]) return place;
-  const { area, bounds: here } = place, there = friend.bounds;
+  if (friend.stranded && id !== ids[0]) return place;
+  const { area, bounds: here } = place,
+    there = friend.bounds;
   if (bottom(here) <= there.y || bottom(there) <= here.y || here.x + here.width <= there.x || there.x + there.width <= here.x) return place;
-  const left = there.x - here.width, right = there.x + there.width;
-  if (left >= area.x) here.x = left;
-  else if (right + here.width <= area.x + area.width) here.x = right;
-  return place;
+  const x = [there.x - here.width, there.x + there.width].find((x) => x >= area.x && x + here.width <= area.x + area.width);
+  return x === undefined ? place : { ...place, aside: true, bounds: { ...here, x } };
 }
 const petBounds = (id, preferences, screen) => petPlace(id, preferences, screen).bounds;
 const middle = ({ x, width }) => x + width / 2;
@@ -175,6 +176,16 @@ function createPet({
     preferences = next;
     tell();
   }
+  /** Remembers a pet's new place. One that had stepped aside for it stays where it stands. */
+  function settle(id, x, feet) {
+    const friend = ids.find((other) => other !== id),
+      { aside, bounds } = petPlace(friend, preferences, screen);
+    save({
+      ...(aside && { [friend + "X"]: middle(bounds), [friend + "Feet"]: bottom(bounds) }),
+      [id + "X"]: x,
+      [id + "Feet"]: feet,
+    });
+  }
   /** Stops a pet where it is and remembers the place. */
   function halt(id) {
     const motion = moving.get(id);
@@ -182,7 +193,7 @@ function createPet({
     motion.stop();
     moving.delete(id);
     windowOf(id)?.webContents.send("aiwm-pet-motion", null);
-    save({ [id + "X"]: motion.x, [id + "Feet"]: motion.feet });
+    settle(id, motion.x, motion.feet);
   }
   /** `then` is called once it got there, and not when it was stopped on the way. */
   function move(id, start, what, { then, ...options }) {
@@ -514,7 +525,7 @@ function createPet({
         if (speaker?.id === id) placeTalk();
         if (action === "dragEnd") {
           drag = null;
-          save({ [id + "X"]: middle(bounds), [id + "Feet"]: bottom(bounds) });
+          settle(id, middle(bounds), bottom(bounds));
           land(id, () => meet(id, false));
         }
       }
