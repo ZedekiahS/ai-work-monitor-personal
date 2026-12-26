@@ -4,7 +4,8 @@ import type { PetId, PetMood } from "../../core/pet";
 // The built-in pets: simple chibi drawings of our own after the community's GPT
 // and Claude characters. They are placeholders for finished art, which can be
 // swapped in as a Codex-format pet (see pet-sprite.tsx).
-export type PetPose = PetMood | "petted" | "dragged" | "dizzy" | "greet" | "wake" | "stretch" | "play";
+export type PetPose = PetMood | "petted" | "dragged" | "dizzy" | "greet" | "wake" | "stretch" | "play"
+  | "walk" | "hover" | "high" | "fly" | "hover_start" | "scared" | "look_down" | "yawn" | "high_five" | "wait";
 
 type Look = {
   hair: string; hairShade: string; hairLight: string; iris: string; irisDark: string;
@@ -26,6 +27,16 @@ type Face = "open" | "closed" | "happy" | "sad" | "worried" | "focus" | "dizzy";
 type Arms = "rest" | "tea" | "type" | "think" | "wave" | "cheer" | "book" | "stretch";
 const poses: Record<PetPose, { face: Face; arms: Arms }> = {
   idle: { face: "open", arms: "rest" },
+  walk: { face: "open", arms: "rest" },
+  hover: { face: "open", arms: "rest" },
+  high: { face: "open", arms: "rest" },
+  fly: { face: "happy", arms: "rest" },
+  hover_start: { face: "happy", arms: "wave" },
+  scared: { face: "worried", arms: "tea" },
+  look_down: { face: "focus", arms: "rest" },
+  yawn: { face: "closed", arms: "think" },
+  high_five: { face: "happy", arms: "wave" },
+  wait: { face: "open", arms: "tea" },
   sleep: { face: "closed", arms: "rest" },
   thinking: { face: "focus", arms: "think" },
   reading: { face: "focus", arms: "book" },
@@ -135,9 +146,11 @@ function Flower({ look }: { look: Look }) {
 }
 function Body({ id, look }: { id: PetId; look: Look }) {
   return <g stroke={look.line} strokeWidth="1.8" strokeLinejoin="round">
-    <path d="M70 150 v17 M90 150 v17" stroke={look.line} strokeWidth="12" strokeLinecap="round" />
-    <path d="M70 150 v16 M90 150 v16" stroke={skin} strokeWidth="8.6" strokeLinecap="round" />
-    <path d="M63 166 h13 v3 q-7 5 -14 1Z M97 166 h-13 v3 q7 5 14 1Z" fill={look.trim} />
+    {[[70, "M63 166 h13 v3 q-7 5 -14 1Z"], [90, "M97 166 h-13 v3 q7 5 14 1Z"]].map(([x, shoe]) => <g key={x} className="pet-leg">
+      <path d={`M${x} 150 v17`} stroke={look.line} strokeWidth="12" strokeLinecap="round" />
+      <path d={`M${x} 150 v16`} stroke={skin} strokeWidth="8.6" strokeLinecap="round" />
+      <path d={String(shoe)} fill={look.trim} />
+    </g>)}
     <path d="M67 104 C62 122 54 138 48 153 q8 6 16 1 q8 6 16 1 q8 5 16 -1 q8 5 16 -1 C106 138 98 122 93 104Z" fill={look.dress} />
     <path d="M52 146 q7 5 13 1 q8 5 15 1 q7 4 15 -1 q7 4 13 -1" fill="none" stroke={look.trim} strokeWidth="2" />
     <path d="M74 112 q-2 20 -8 34 M86 112 q2 20 8 34" fill="none" stroke={look.dressShade} strokeWidth="2" />
@@ -156,6 +169,15 @@ function Arm({ from, to, look, className }: { from: [number, number]; to: [numbe
     <path d={`M${sleeve.join(" ")} L${to.join(" ")}`} stroke={skin} strokeWidth="6.4" />
     <path d={d} stroke={look.line} strokeWidth="13.6" />
     <path d={d} stroke={look.dress} strokeWidth="10.2" />
+  </g>;
+}
+const airborne = new Set<PetPose>(["hover", "high", "fly", "hover_start"]);
+/** What Claude 娘 stays up in the air with. */
+function Wand({ x, y }: { x: number; y: number }) {
+  return <g transform={`translate(${x} ${y})`} stroke="#6d3a2b" strokeLinejoin="round">
+    <path d="M-3 8 L10 -20" stroke="#6d3a2b" strokeWidth="4.6" strokeLinecap="round" />
+    <path d="M-3 8 L10 -20" stroke="#c98a52" strokeWidth="2" strokeLinecap="round" />
+    <path transform="translate(12 -25)" d="M0 -9 L2.6 -2.8 L9 -2.6 L4 1.6 L5.8 8 L0 4.4 L-5.8 8 L-4 1.6 L-9 -2.6 L-2.6 -2.8Z" fill="#ffd166" strokeWidth="1.3" />
   </g>;
 }
 function Prop({ pose, look }: { pose: PetPose; look: Look }) {
@@ -177,33 +199,41 @@ function Prop({ pose, look }: { pose: PetPose; look: Look }) {
 function Sign({ pose }: { pose: PetPose }) {
   const text = (value: string, fill: string) =>
     <text className="pet-sign" x="138" y="46" fontSize="30" fontWeight="800" textAnchor="middle" fill={fill} stroke="#fff" strokeWidth="5" paintOrder="stroke" strokeLinejoin="round">{value}</text>;
-  if (pose === "waiting_approval" || pose === "waiting_user") return text("?", "#d98a1f");
-  if (pose === "failed") return text("!", "#d8433f");
+  // She holds this one up.
+  if (pose === "waiting_approval" || pose === "waiting_user") return <g className="pet-sign">
+    <path d="M131 92 V44" stroke="#8a5a34" strokeWidth="4" strokeLinecap="round" />
+    <rect x="110" y="8" width="44" height="37" rx="6" fill="#fff7e2" stroke="#8a5a34" strokeWidth="2.4" />
+    <text x="132" y="36" fontSize="27" fontWeight="800" textAnchor="middle" fill="#d98a1f">{pose === "waiting_user" ? "?" : "!"}</text>
+  </g>;
+  if (pose === "failed") return text("?", "#d8433f");
   if (pose === "thinking") return <g className="pet-dots" fill="#fff" stroke="#5a6580" strokeWidth="1.6">
     <circle cx="124" cy="46" r="3" /><circle cx="133" cy="37" r="4.5" /><circle cx="145" cy="25" r="6.5" /></g>;
   if (pose === "sleep") return <g className="pet-zzz" fill="none" stroke="#7d8fc4" strokeWidth="3" strokeLinejoin="round" strokeLinecap="round">
     <path d="M124 44 h9 l-9 10 h9" /><path d="M137 24 h12 l-12 13 h12" /></g>;
-  if (pose === "done" || pose === "reset" || pose === "dizzy") return <g className="pet-sparks" fill="#ffd166" stroke="#c98d1d" strokeWidth="1">
+  if (["done", "reset", "dizzy", "high_five", "hover_start"].includes(pose)) return <g className="pet-sparks" fill="#ffd166" stroke="#c98d1d" strokeWidth="1">
     {["translate(20 40)", "translate(143 34) scale(1.25)", "translate(134 66) scale(.7)"].map((transform) =>
       <path key={transform} transform={transform} d="M0 -9 L2.4 -2.4 L9 0 L2.4 2.4 L0 9 L-2.4 2.4 L-9 0 L-2.4 -2.400Z" />)}</g>;
   if (pose === "petted") return <path className="pet-sign" d="M138 46 c-12 -9 -11 -18 -5 -19 q4 0 5 5 q1 -5 5 -5 c6 1 7 10 -5 19Z" fill="#f2798f" stroke="#fff" strokeWidth="2" />;
-  if (pose === "tired" || pose === "command" || pose === "dragged") return <path d="M122 50 q8 10 1 14 q-8 -2 -1 -14Z" fill="#9ad4f5" stroke="#4a86b0" strokeWidth="1.4" />;
+  if (pose === "tired" || pose === "command" || pose === "dragged" || pose === "scared") return <path d="M122 50 q8 10 1 14 q-8 -2 -1 -14Z" fill="#9ad4f5" stroke="#4a86b0" strokeWidth="1.4" />;
   return null;
 }
 
-export function PetFigure({ id, pose }: { id: PetId; pose: PetPose }) {
+export function PetFigure({ id, pose, facing }: { id: PetId; pose: PetPose; facing?: "left" | "right" }) {
   const look = looks[id], { face, arms } = poses[pose];
   const [lx, ly, rx, ry] = hands[arms];
   const drooping = pose === "failed" || pose === "tired" || pose === "sleep";
-  return <svg className={`pet-figure pose-${pose}`} viewBox="0 0 160 180" aria-hidden="true"
+  // Drawn with the tail on the right, which should trail behind.
+  const mirrored = (pose === "walk" || pose === "fly") && facing === "right";
+  return <svg className={`pet-figure pose-${pose} ${mirrored ? "mirrored" : ""}`} viewBox="0 3 160 180" aria-hidden="true"
     style={{ "--tilt": drooping ? "5deg" : pose === "thinking" ? "-4deg" : "0deg" } as CSSProperties}>
-    <ellipse cx="80" cy="172" rx="34" ry="5" fill="#0b1020" opacity=".22" />
+    <ellipse className="pet-shade" cx="80" cy="172" rx="34" ry="5" fill="#0b1020" opacity=".22" />
     <g className="pet-body">
       <BackHair id={id} look={look} />
       {id === "codex" && <><DragonWings look={look} /><DragonTail look={look} /></>}
       <Body id={id} look={look} />
       {ly > 100 && <Arm from={[67, 113]} to={[lx, ly]} look={look} />}
       <Prop pose={pose} look={look} />
+      {id === "claude" && airborne.has(pose) && <Wand x={rx} y={ry} />}
       {arms === "type" && [lx, rx].map((x) => <circle key={x} className="pet-hand" cx={x} cy={ly + 2} r="4" fill={skin} stroke={look.line} strokeWidth="1.5" />)}
       {ry > 100 && arms !== "think" && <Arm from={[93, 113]} to={[rx, ry]} look={look} />}
       <g className="pet-head">

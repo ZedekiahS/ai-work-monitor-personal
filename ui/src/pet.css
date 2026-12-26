@@ -1,12 +1,12 @@
 html.pet-mode, body.pet-mode { margin: 0; min-width: 0; overflow: hidden; background: transparent; }
 body.pet-mode #root { min-height: 0; }
 /* The pages' own margins would push a pet out of its window. */
-.pet-window { width: 136px; height: 188px; padding: 0; user-select: none; }
+.pet-window { width: 136px; height: 174px; padding: 0; user-select: none; }
 .pet {
   position: relative;
   display: block;
   width: 136px;
-  height: 188px;
+  height: 174px;
   padding: 0;
   border: 0;
   background: none;
@@ -20,9 +20,10 @@ body.pet-mode #root { min-height: 0; }
 .pet-bubble {
   position: absolute;
   z-index: 2;
-  top: 3px;
+  bottom: 131px;
   left: 50%;
   translate: -50% 0;
+  overflow: hidden;
   padding: 2px 10px;
   border: 1px solid #ffffff26;
   border-radius: 12px;
@@ -32,14 +33,28 @@ body.pet-mode #root { min-height: 0; }
   white-space: nowrap;
 }
 .pet-bubble[hidden] { display: none; }
+.pet-bubble.raised { bottom: 145px; }
+.pet-bubble.quiet { min-width: 30px; padding: 0 8px 2px; font-size: 10px; line-height: 15px; text-align: center; }
 .pet-bubble:is(.mood-waiting_approval, .mood-waiting_user) { background: #f0b24a; color: #2b1c05; font-weight: 600; }
 .pet-bubble.mood-failed { background: #c8443f; }
 .pet-bubble:is(.mood-done, .mood-reset) { background: #1f7a62; }
-.pet-stage { position: absolute; inset: 28px 0 20px; display: flex; justify-content: center; }
+/* The remaining quota is a number in the bubble and a line along its bottom, so that nothing is under the feet. */
+.pet-quota { font-weight: 600; opacity: .85; }
+:not(.quiet) > .pet-quota { margin-left: 5px; }
+.pet-quota.low { color: #ffa198; opacity: 1; }
+.pet-quota i { position: absolute; inset: auto 9px 1px; height: 2px; border-radius: 1px; overflow: hidden; background: #ffffff30; }
+.pet-quota i::before { content: ""; display: block; width: var(--left); height: 100%; background: #46c5a2; }
+.pet-quota.low i::before { background: #ff6d63; }
+.pet-bubble:is(.mood-waiting_approval, .mood-waiting_user) .pet-quota i { background: #2b1c0530; }
+.pet-bubble:is(.mood-waiting_approval, .mood-waiting_user) .pet-quota:not(.low) i::before { background: #1f7a62; }
+.pet-bubble:is(.mood-failed, .mood-done, .mood-reset) .pet-quota i::before { background: #fff; }
+.pet-bubble:is(.mood-waiting_approval, .mood-waiting_user, .mood-failed, .mood-done, .mood-reset) .pet-quota { color: inherit; }
+/* The window's bottom is the ground. Drawings have some room below the feet, which goes under it. */
+.pet-stage { position: absolute; inset: auto 0 -9px; height: 140px; display: flex; justify-content: center; }
 .pet-count {
   position: absolute;
   z-index: 2;
-  top: 34px;
+  bottom: 105px;
   left: 6px;
   min-width: 20px;
   padding: 0 5px;
@@ -49,28 +64,26 @@ body.pet-mode #root { min-height: 0; }
   font-weight: 700;
   line-height: 20px;
 }
-.pet-quota {
-  position: absolute;
-  bottom: 3px;
-  left: 50%;
-  translate: -50% 0;
-  overflow: hidden;
-  width: 62px;
-  height: 15px;
-  border-radius: 8px;
-  background: #1a202ce6;
-  font-size: 10px;
-  line-height: 15px;
-}
-.pet-quota i { position: absolute; inset: 0 auto 0 0; background: #2a8f74; }
-.pet-quota.low i { background: #c8443f; }
-.pet-quota b { position: relative; font-weight: 600; }
-
+/* With something to stand on in the air she is a little higher, to leave room for it. */
+.pet-scene { position: relative; display: flex; justify-content: center; height: 100%; }
+.pet-scene.aloft { animation: pet-hover 3.4s ease-in-out infinite; }
+.pet-scene.riding > :is(.pet-sprite, .pet-figure) { translate: 0 -10%; }
+.pet-scene.leaning-left { rotate: -6deg; }
+.pet-scene.leaning-right { rotate: 6deg; }
+.pet-ride { position: absolute; inset: 0; display: flex; justify-content: center; align-items: flex-end; animation: pet-appear .6s ease-out; }
+.pet-ride svg { width: auto; height: 14.5%; translate: 0 -45%; overflow: visible; }
+.pet-rune { animation: pet-rune 1.6s linear infinite; }
 .pet-sprite { position: relative; height: 100%; aspect-ratio: 192 / 208; }
 .pet-cell { width: 100%; height: 100%; background-repeat: no-repeat; transform-origin: 50% 93%; }
 .motion-hop { animation: pet-hop .95s ease-out both; }
 .motion-swing { transform-origin: 50% 8%; animation: pet-dangle .5s ease-in-out infinite alternate; }
 .motion-wobble { animation: pet-dangle .45s ease-in-out infinite alternate; }
+.motion-waddle { animation: pet-waddle .5s ease-in-out infinite; }
+.motion-tremble { animation: pet-tremble .16s linear infinite; }
+.motion-peek { animation: pet-peek 2.4s ease-in-out both; }
+.motion-clap { animation: pet-clap 1s ease-in-out both; }
+.to-left { --way: -1; }
+.pet-sprite.mirrored, .pet-figure.mirrored { transform: scaleX(-1); }
 .motion-sway { animation: pet-doze 3.2s ease-in-out infinite alternate; }
 .pet-effect i {
   position: absolute;
@@ -86,8 +99,11 @@ body.pet-mode #root { min-height: 0; }
 }
 .pet-effect i:nth-child(2) { left: 48%; animation-delay: .12s; }
 .pet-effect i:nth-child(3) { left: 72%; animation-delay: .24s; }
-.effect-greet i { color: #ffe08a; }
+:is(.effect-greet, .effect-high_five, .effect-hover_start) i { color: #ffe08a; }
 .effect-dizzy i { color: #ffd166; animation-iteration-count: infinite; }
+.effect-failed i { left: 74%; color: #ff8b80; font-size: 24px; font-weight: 800; animation-duration: 1.6s; animation-iteration-count: infinite; }
+.effect-scared i { left: 20%; font-size: 12px; animation-iteration-count: infinite; }
+.effect-scared i:nth-child(2) { left: 74%; }
 .effect-sleep i { left: 70%; color: #d7e2ff; font-size: 13px; animation-duration: 2.4s; animation-iteration-count: infinite; }
 .effect-sleep i:nth-child(2) { left: 80%; font-size: 17px; animation-delay: 1.2s; }
 .pet-figure { height: 100%; aspect-ratio: 160 / 180; overflow: visible; }
@@ -109,6 +125,13 @@ body.pet-mode #root { min-height: 0; }
 .pet-zzz path, .pet-dots circle { animation: pet-twinkle 1.6s ease-in-out infinite alternate; }
 :is(.pet-zzz path, .pet-dots circle):nth-child(2) { animation-delay: -.8s; }
 :is(.pose-stretch, .pose-break) .pet-body { animation: pet-stretch 2.4s ease-in-out infinite; }
+.pose-walk .pet-body { animation: pet-waddle .5s ease-in-out infinite; }
+.pose-walk .pet-leg { animation: pet-step .25s ease-in-out infinite alternate; }
+.pose-walk .pet-leg + .pet-leg { animation-direction: alternate-reverse; }
+.aloft .pet-wings { animation: pet-beat 1.3s ease-in-out infinite; }
+.aloft .pet-shade, .pose-dragged .pet-shade, .pose-scared .pet-shade { display: none; }
+.pose-scared .pet-body { animation: pet-tremble .16s linear infinite; }
+.pose-look_down .pet-head { animation: pet-peek 2.4s ease-in-out both; }
 .pose-dragged .pet-body { transform-origin: 80px 30px; animation: pet-dangle .5s ease-in-out infinite alternate; }
 :is(.pose-petted, .pose-dizzy) .pet-head { animation: pet-nod .6s ease-in-out infinite alternate; }
 .pet-steam { animation: pet-twinkle 1.2s ease-in-out infinite alternate; }
@@ -123,11 +146,20 @@ body.pet-mode #root { min-height: 0; }
 @keyframes pet-twinkle { from { opacity: .35; } to { opacity: 1; } }
 @keyframes pet-stretch { 50% { transform: scaleY(1.05); } }
 @keyframes pet-dangle { from { transform: rotate(-5deg); } to { transform: rotate(5deg); } }
+@keyframes pet-waddle { 0%, 100% { transform: rotate(-3deg); } 25%, 75% { transform: translateY(-2.5px); } 50% { transform: rotate(3deg); } }
+@keyframes pet-step { from { transform: translateY(-6px); } to { transform: none; } }
+@keyframes pet-hover { 50% { transform: translateY(-4%); } }
+@keyframes pet-beat { 50% { transform: scaleX(1.12) rotate(-3deg) translateY(-3px); } }
+@keyframes pet-appear { from { opacity: 0; transform: scale(.3); } }
+@keyframes pet-rune { to { stroke-dashoffset: -22; } }
+@keyframes pet-tremble { 0%, 100% { transform: translateX(-1.2px); } 50% { transform: translateX(1.2px); } }
+@keyframes pet-peek { 0%, 100% { transform: none; } 25%, 75% { transform: translateY(2.5%) rotate(8deg); } }
+@keyframes pet-clap { 0%, 100% { transform: none; } 30% { transform: translateX(calc(var(--way, 1) * -4%)); } 50% { transform: translateX(calc(var(--way, 1) * 9%)) rotate(calc(var(--way, 1) * 4deg)); } }
 @keyframes pet-nod { from { transform: rotate(-3deg); } to { transform: rotate(3deg); } }
 @keyframes pet-hop { 0%, 60%, 100% { transform: none; } 20% { transform: translateY(-8%); } 42% { transform: translateY(-3%); } }
 @keyframes pet-doze { from { transform: rotate(-1.5deg); } to { transform: rotate(1.5deg); } }
 @keyframes pet-float { 0% { opacity: 0; transform: scale(.4); } 25% { opacity: 1; transform: translateY(-9px) scale(1.1); } 100% { opacity: 0; transform: translateY(-34px) rotate(14deg) scale(.8); } }
-@media (prefers-reduced-motion: reduce) { :is(.pet-figure, .pet-sprite) * { animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { .pet-scene, .pet-scene * { animation: none !important; } }
 
 .talk-bubble {
   --face: #fffdf9;
