@@ -412,7 +412,7 @@ export class Store {
     const settings = this.alertSettings();
     const threshold = Number(this.getSetting<any>("preferences", {}).notifications?.quotaThreshold ?? 15);
     const out: Alert[] = [];
-    const quotas = this.quotas();
+    const quotas = this.quotas(false);
     if (settings.quota) {
       const result = quotaAlerts(quotas, { quota: true, forecast: settings.forecast, threshold }, this.getSetting<FiredAlert[]>("quotaAlertsFired", []), now);
       this.setSetting("quotaAlertsFired", result.fired);
@@ -545,7 +545,10 @@ export class Store {
       petStatus("claude", { sessions, quotas, lowThreshold, resetAt: resetAt("claude-code"), breakAt }, now),
     ];
   }
-  quotas(): Quota[] {
+  // The Claude window has no billing identity. Display its meters only while the
+  // file is out of date. Never put them in the history, sync or account alerts.
+  claudeMeters: Quota[] = [];
+  quotas(includeMeters = true): Quota[] {
     const now = Date.now();
     const windows = this.quotaHistory.read(this.db, now);
     const visible = windows.filter(
@@ -553,7 +556,7 @@ export class Store {
         w.group !== "observation:legacy-local-quota-probe" ||
         !windows.some((other) => other.latest.displaySourceId && w.pool === other.pool && w.window === other.window),
     );
-    return visible.map(({ latest: q, ...w }) => {
+    const stored = visible.map(({ latest: q, ...w }) => {
       const accountId = w.assigned ?? q.accountId;
       return {
         ...q,
@@ -572,6 +575,9 @@ export class Store {
             : "stale",
       };
     });
+    if (!includeMeters || !this.claudeMeters?.length || stored.some(q => q.pool === "claude-code" && q.freshness === "fresh")) return stored;
+    const live = this.claudeMeters.filter(q => now - Date.parse(q.observedAt) < 120_000);
+    return [...stored, ...live.map(q => ({ ...q, displayGroup: q.sourceId, unbound: true }))];
   }
   allEvents(id: string): Event[] {
     return (

@@ -212,7 +212,7 @@ export function ProjectInstructionsPage({ initialFolder = "" }: { initialFolder?
     if (preview.kind === "unlock") {
       setUnlocked(previous => [...new Set([...previous, target.path])]);
       setPreview(null);
-      setNotice(`${target.path} 已解锁，可以编辑。保存前仍会显示改动预览。`);
+      setNotice(`${target.path} 已解锁。`);
       return;
     }
     if (preview.kind === "discard") {
@@ -266,8 +266,7 @@ export function ProjectInstructionsPage({ initialFolder = "" }: { initialFolder?
         {error && <ErrorBox message={error}/>}
         {conflict && project && <Button disabled={busy} icon="refresh" onClick={() => open(project.folder, conflict)}>重新读取并比较 {conflict}</Button>}
         {notice && <p role="status" className="instruction-notice">{notice}</p>}
-        {!project ? <Empty icon="tools" title={busy ? "正在读取项目…" : "选择项目文件夹"}
-          description="打开一个项目，在这里并排查看和编辑 Agent 的指令文件。"/> : <>
+        {!project ? <Empty icon="tools" title={busy ? "正在读取项目…" : "选择项目文件夹"}/> : <>
           <header className="instruction-project-heading"><div><h2>{projectLabel(project.folder, known.data)}</h2><small>{project.folder}</small></div>
             <Button icon="refresh" disabled={busy} onClick={() => open(project.folder)}>重新读取</Button></header>
           <div className="instruction-editors">
@@ -291,7 +290,7 @@ export function ProjectInstructionsPage({ initialFolder = "" }: { initialFolder?
               <p role="alert" className="instruction-issue">编辑期间磁盘版本有变化。请核对最新内容，确认后才会写入草稿。</p>}
             {preview.kind === "append" && target.references.includes(preview.source) &&
               <p className="instruction-issue">目标文件已引用 {preview.source}。追加后，这一段也将直接保存在目标文件中。</p>}
-            {preview.kind === "unlock" ? <p>这是 {agents(target)} 的全局指令，会影响这台电脑上的所有项目。解锁后可以在这里编辑，每次保存前都会自动备份当前版本。</p> :
+            {preview.kind === "unlock" ? <p>{agents(target)} 的全局指令影响本机所有项目。每次保存前会自动备份当前版本。</p> :
               preview.kind === "restore" ? <p>恢复 {date(preview.createdAt)} 的版本。当前磁盘版本将留存为备份。</p> :
               preview.kind === "discard" ? <p>放弃这份未保存的修改，恢复为上次读取的内容。</p> :
               <Difference before={preview.kind === "save" ? target.text : draftFor(target)}

@@ -32,7 +32,7 @@ export const tools = [
     id: "skills",
     title: "我的 Skills",
     icon: "skills",
-    description: "按项目浏览、预览和导入本地 Skills",
+    description: "按项目预览和导入本地 Skills",
   },
   {
     id: "mcp",
@@ -44,7 +44,7 @@ export const tools = [
     id: "model-test",
     title: "模型测试",
     icon: "radar",
-    description: "查 Codex 有没有换模型，看各家强项",
+    description: "检查 Codex 模型切换迹象，对比模型表现",
   },
   {
     id: "references",
@@ -62,7 +62,7 @@ export const tools = [
     id: "pet",
     title: "桌宠",
     icon: "pet",
-    description: "让 GPT 娘和 Claude 娘在桌面演出 AI 的状态",
+    description: "用 GPT 娘和 Claude 娘显示 AI 状态",
   },
 ] as const;
 

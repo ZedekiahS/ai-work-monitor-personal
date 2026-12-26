@@ -32,7 +32,7 @@ type Props = {
 function sessionDescription(files: Files["sessions"], archived = false, claude = false) {
   switch (files) {
     case "found":
-      return "已找到可打开的会话日志文件，不代表已收录。收录情况见下方「已采集会话」。";
+      return "已找到可打开的会话日志文件，不代表已收录。";
     case "empty":
       return archived
         ? "暂无归档日志文件"
@@ -157,7 +157,7 @@ function SourceCheck({
                   report.latest
                     ? date(report.latest)
                     : report.sessions === "found" || report.archived === "found"
-                      ? "已找到日志文件，Monitor 暂无此来源的会话记录。请到「监控设置」重新扫描来源，再回到任务页查看。"
+                      ? "暂无此来源的会话记录。请到「监控设置」重新扫描来源。"
                       : "暂无该来源的会话记录"
                 }
               />
@@ -244,7 +244,7 @@ function CodexDoctor() {
   return (
     <Panel
       title="Codex 诊断"
-      subtitle="手动运行本机 Codex 官方诊断，会检查网络连接。页面仅显示检查分类和统计。"
+      subtitle="运行时会检查网络连接，仅显示分类和统计。"
     >
       <div className="settings-form">
         <Button onClick={check} disabled={busy}>
@@ -302,7 +302,7 @@ function SourcePanel({ sources, initialSourceId, onSourceSettings }: Props) {
         active.length
           ? selectedSource || selected
             ? undefined
-            : "有多个采集来源时不会自动选择，请先选择要检查的来源。"
+            : "有多个来源，不会自动选择。"
           : selected
             ? "原采集来源已停用或移除。可检查本机 CLI 和 Hooks，或在来源设置中添加目录。"
             : "尚无启用的采集来源。可检查本机 CLI 和 Hooks，或在来源设置中添加 Codex 或 Claude Code 历史目录。"
@@ -376,7 +376,7 @@ function InstructionsCheck() {
   return (
     <Panel
       title="指令文件一致性"
-      subtitle="比较所选文件夹里的 AGENTS.md（Codex 读取）和 CLAUDE.md（Claude Code 读取）。只比较这个文件夹里的两份文件，另外会查看上级目录有没有 CLAUDE.md，不看子目录；只读取，不修改文件。"
+      subtitle="只读对比当前目录的 AGENTS.md 和 CLAUDE.md，检查上级目录是否有 CLAUDE.md，跳过子目录。"
     >
       <div className="settings-form">
         <FormField label="项目文件夹">

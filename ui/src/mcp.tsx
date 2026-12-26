@@ -77,7 +77,7 @@ function Files({ files, busy, onRestore }: { files: McpFile[]; busy: boolean; on
   const [confirm, setConfirm] = useState<{ file: McpFile; id: string } | null>(null);
   return <details className="skills-panel skills-roots" open={files.some(f => f.issue) || undefined}>
     <summary>配置文件与备份</summary>
-    <p>每次修改前都会把原文件备份到本平台的数据目录，每个文件保留最近 20 份。恢复备份也会先备份当前内容。</p>
+    <p>修改或恢复前自动备份到本机数据目录，每个文件保留最近 20 份。</p>
     <ul>{files.map(file => <li key={file.path}>
       {fileLabel(file)} · {file.issue ? <span className="skills-warning">{file.issue}</span> : file.exists ? "已读取" : "未找到"}
       <code>{file.path}</code>
@@ -134,8 +134,7 @@ export function McpPage() {
   const blocked = loading || busy;
   const disabledCount = inventory?.servers.filter(s => s.enabled === false).length ?? 0;
   return <div className="skills-page mcp-page">
-    <header className="page-heading"><div><h1>MCP 管理</h1>
-      <p className="muted">集中查看 Codex、Claude Code 和 Claude 桌面版配置的 MCP 服务，并按需启用或停用。密钥默认隐藏。</p></div></header>
+    <header className="page-heading"><h1>MCP 管理</h1></header>
     <section className="skills-panel skills-context" aria-label="项目范围">
       <form onSubmit={e => { e.preventDefault(); if (!blocked) void scan(folderInput.trim()); }}>
         <label className="skills-field">项目文件夹
@@ -148,7 +147,7 @@ export function McpPage() {
         {inventory?.folder && <Button disabled={blocked} type="button" onClick={() => scan("")}>仅看用户级</Button>}
       </form>
       {inventory && <p className="muted">{inventory.folder ? `当前项目 · ${inventory.folder}` :
-        "当前仅查看用户级配置。打开项目后可查看项目级 MCP，并开关 Claude Code 的服务（Claude Code 按项目开关）。"}</p>}
+        "仅显示用户级配置。打开项目后可启停 Claude Code 服务。"}</p>}
     </section>
     {error && <ErrorBox message={error} onRetry={() => scan(inventory?.folder ?? folderInput.trim())}/>}
     {notice && <p role="status" className="skills-notice">{notice}</p>}
@@ -179,7 +178,7 @@ export function McpPage() {
               onChange={() => void toggle(server, !server.enabled)}/>}
           </li>)}</ul> :
             <Empty icon="search" title={client || status || query ? "没有匹配的 MCP 服务" : "没有找到 MCP 服务"}
-              description={client || status || query ? "调整筛选条件后重试。" : "下方列出了本次读取的配置文件。"}/>}
+              description={client || status || query ? "请调整筛选条件。" : undefined}/>}
         </section>
         {selected && <Detail key={selected.id + selected.revision} server={selected} folder={inventory.folder} busy={blocked} onToggle={toggle}/>}
       </div>

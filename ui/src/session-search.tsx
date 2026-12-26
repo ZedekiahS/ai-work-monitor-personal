@@ -142,7 +142,7 @@ export function SessionSearchPage({ initialQuery = "", scopeSelector, onSelect, 
         {error && <ErrorBox message={error} onRetry={refresh} />}
         {!query ? (
           <Empty icon="search" title="按聊过的内容找会话"
-            description="搜索你和 Codex、Claude Code 说过的话。多个关键词用空格隔开，完整短语加英文双引号。工具的参数和输出不在搜索范围内。" />
+            description="用空格分隔关键词，用英文双引号匹配短语。仅搜索对话，不含工具参数和输出。" />
         ) : !data ? (
           !error && <Loading />
         ) : data.items.length ? (

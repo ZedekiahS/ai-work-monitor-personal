@@ -97,7 +97,7 @@ export function AlertSettingsPanel({
   return (
     <Panel
       title="额度与预算提醒"
-      subtitle="Codex（命令行和桌面版）与 Claude 的账号额度变少和重置时发系统通知，每个额度周期每档只提醒一次。免打扰时段内不提醒。"
+      subtitle="适用于 Codex 和 Claude。每个额度周期内，每档只提醒一次。"
     >
       <form onSubmit={save} className="settings-form alert-settings">
         <label className="check">
@@ -129,13 +129,13 @@ export function AlertSettingsPanel({
                 disabled={busy}
                 onChange={(e) => setDraft({ ...draft, forecast: e.target.checked })}
               />
-              按最近用量预计会在重置前用完时提前提醒（估算，需要来源提供重置时间）
+              预计在重置前用完时提醒（仅限有重置时间的额度）
             </label>
           </>
         )}
         <FormField
           label="额度重置提醒"
-          hint="Codex 到原定重置时间就提醒；Claude 不提供重置时间，要等读到额度回升才提醒，会晚一些。Codex 不定期的提前重置暂不提醒。"
+          hint="Codex 仅按原定时间提醒，提前重置不提醒。Claude 检测到额度回升后提醒，可能延迟。"
         >
           <select
             value={draft.reset}
@@ -149,7 +149,7 @@ export function AlertSettingsPanel({
         </FormField>
         <FormField
           label="周额度浪费提醒（剩余 %，留空不提醒）"
-          hint="周额度在 24 小时内重置、剩余不少于此值时提醒一次。目前只支持 Codex，Claude 不提供重置时间。"
+          hint="仅限 Codex。重置前 24 小时内，剩余额度不低于此值时提醒。"
         >
           <input
             type="number"
@@ -182,7 +182,7 @@ export function AlertSettingsPanel({
             />
           </FormField>
         </div>
-        <p className="muted">预算按用量报告的价格表估算，到 80% 和 100% 时各提醒一次，不是实际账单。</p>
+        <p className="muted">按报表价格估算，达到预算的 80% 和 100% 时各提醒一次。</p>
         <Button type="submit" variant="primary" disabled={busy || !dirty}>
           保存提醒设置
         </Button>

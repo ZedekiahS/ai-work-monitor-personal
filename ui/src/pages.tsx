@@ -82,7 +82,7 @@ export function OverviewPage({
   accounts: Accounts | null;
 }) {
   const o = useResource<Overview>("/api/overview", revision);
-  const [refreshing, setRefreshing] = useState(false);
+  const [refreshing, setRefreshing] = useState<Platform | null>(null);
   const d = o.data;
   const { active: activeSources, issues } = collectionStatus(d?.sources ?? []);
   const activeKinds = activeSources
@@ -107,7 +107,7 @@ export function OverviewPage({
         .filter((q) => q.forecast?.status === "exhausts" && quotaRemaining(q, !!o.error) !== null)
         .sort((a, b) => (a.forecast as any).exhaustsAt.localeCompare((b.forecast as any).exhaustsAt))[0];
       const shown = exhausting ?? tightest?.quota;
-      const text = shown && quotaForecastText(shown, !!o.error);
+      const text = shown && shown.sourceId !== "claude-desktop-meter" && quotaForecastText(shown, !!o.error);
       const forecast = text && {
         ...text,
         window: exhausting && exhausting !== tightest?.quota ? quotaWindow(exhausting.window) + "：" : "",
@@ -137,16 +137,22 @@ export function OverviewPage({
   const runningTree = activity.filter((s) => runningIds.has(s.id));
   const checkSources = () => onNavigate(issues.length === 1
     ? `environment?source=${encodeURIComponent(issues[0].id)}` : "environment");
-  const refreshQuota = async () => {
-    setRefreshing(true);
+  const refreshQuota = async (platform: Platform) => {
+    setRefreshing(platform);
     try {
-      await mutate("/api/quota/refresh");
-      notify("额度已查询");
+      if (platform === "claude-code") {
+        const result = await mutate<{ windows: number; followUp: boolean }>("/api/quota/claude");
+        if (!result.windows) notify("没有最新读数。请在 Claude 桌面版打开用量面板后重试。", true);
+        else notify(result.followUp ? "已读到 5 小时额度。请展开 Claude 侧栏的用量面板，12 秒后补读周额度。" : "已读取 Claude 额度");
+      } else {
+        await mutate("/api/quota/refresh");
+        notify("已查询 Codex 额度");
+      }
       onChanged();
     } catch (e) {
       notify((e as Error).message, true);
     } finally {
-      setRefreshing(false);
+      setRefreshing(null);
     }
   };
   const quotaCards = (quotas: Quota[]) => (
@@ -229,15 +235,16 @@ export function OverviewPage({
           />
           <Panel
             title="当前额度"
-            subtitle="按剩余额度从低到高排列，展开查看各账号和额度窗口。"
             action={
-              <Button
-                icon="refresh"
-                disabled={refreshing}
-                onClick={refreshQuota}
-              >
-                {refreshing ? "查询中…" : "刷新 Codex"}
-              </Button>
+              <div className="actions">
+                <Button icon="refresh" disabled={!!refreshing} onClick={() => refreshQuota("codex")}>
+                  {refreshing === "codex" ? "查询中…" : "刷新 Codex"}
+                </Button>
+                {quotaPlatforms.some(p => p.platform === "claude-code") &&
+                  <Button icon="refresh" disabled={!!refreshing} onClick={() => refreshQuota("claude-code")}>
+                    {refreshing === "claude-code" ? "读取中…" : "刷新 Claude"}
+                  </Button>}
+              </div>
             }
           >
             <div className="quota-platforms">
@@ -288,11 +295,15 @@ export function OverviewPage({
                     )}
                   </summary>
                   {p.current.length ? (
-                    quotaCards(p.current)
+                    <>
+                      {p.current.some(q => q.sourceId === "claude-desktop-meter") &&
+                        <p className="muted">Claude 侧栏读数仅供参考。{!p.current.some(q => q.window === "10080") && "打开用量面板可读取周额度。"}</p>}
+                      {quotaCards(p.current)}
+                    </>
                   ) : (
                     <div className="compact-empty">
                       {p.platform === "claude-code"
-                        ? "额度来自 Claude 桌面版的用量记录，它只在最近 24 小时内打开过托盘里的用量面板时才更新。打开一次即可恢复。"
+                        ? "请打开 Claude 桌面版的用量面板，再点「刷新 Claude」。"
                         : p.other.length
                           ? "额度已过期，请刷新。"
                           : "暂无额度数据，请刷新。"}
@@ -351,9 +362,9 @@ export function OverviewPage({
             <Panel
               title="正在运行"
               subtitle={
-                o.error
-                  ? "暂时无法获取任务状态"
-                  : `${running.filter((s) => s.relation !== "spawn").length} 个主任务 · ${running.filter((s) => s.relation === "spawn").length} 个子任务`
+                !o.error && running.length
+                  ? `${running.filter((s) => s.relation !== "spawn").length} 个主任务 · ${running.filter((s) => s.relation === "spawn").length} 个子任务`
+                  : undefined
               }
               action={
                 <button
@@ -406,7 +417,6 @@ export function OverviewPage({
             </Panel>
             <Panel
               title="今日用量"
-              subtitle="按本机时区的今天统计"
               action={
                 <button
                   className="text-button"
@@ -578,7 +588,7 @@ export function UsagePage({
             onChange={(e) => setTo(e.target.value)}
           />
         </label>
-        <span className="muted small">按本机时区的日期统计</span>
+        <span className="muted small">本机时区</span>
       </div>
       {view === "report" && (
         <UsageReportView query={q} revision={revision} notify={notify} />
@@ -597,7 +607,6 @@ export function UsagePage({
           )}
           <Panel
             title="每日用量"
-            subtitle="按有记录的日期展示，悬停查看当日用量。"
             action={
               <div className="chart-total">
                 <strong>{d.usageUncertain && "至少 "}{compact(total)} <small>Token</small></strong>
@@ -681,9 +690,14 @@ export function UsagePage({
           </Panel>
           <div className="usage-breakdown">
             <UsageHeatmap days={d.days} hours={d.hours} from={start} to={to || localDate()} />
-            {!!d.platforms?.length && <Panel title="按平台" subtitle={d.platforms.some(p => p.platform === "claude-code")
-              ? "Claude Code 按日志中的回复计量。输入包含缓存写入和读取，输出包含已报告的推理用量。" : undefined}>
+            {!!d.platforms?.length && <Panel title="按平台">
               <RankList rows={platformRows(d.platforms)} />
+              {d.platforms.some(p => p.platform === "claude-code") && (
+                <details className="help-details">
+                  <summary>Claude Code 统计说明</summary>
+                  <p>按日志中的回复计量。输入含缓存读写，输出含已报告的推理用量。</p>
+                </details>
+              )}
             </Panel>}
           </div>
           <div className="two-columns">
@@ -708,7 +722,7 @@ export function UsagePage({
             <summary>账号累计用量</summary>
             <Panel
               title="官方账号汇总"
-              subtitle="最近一次 Codex 账号查询结果，不随日期和平台筛选变化。"
+              subtitle="Codex 最近一次查询结果，不受日期和平台筛选影响。"
             >
               {official ? (
                 <>
@@ -762,7 +776,7 @@ export function UsagePage({
                         <tr key={v.id || i}>
                           <td>
                             <strong>
-                              {accounts?.accounts.find(
+                              {v.sourceId === "claude-desktop-meter" ? "Claude 桌面版 · 用量面板" : accounts?.accounts.find(
                                 (a) => a.id === v.accountId,
                               )?.label || accountName(v.accountId)}
                             </strong>
@@ -799,7 +813,7 @@ export function UsagePage({
             </Panel>
             <Panel
               title="额度历史"
-              subtitle="最近 200 条记录，仅供查看当时额度。"
+              subtitle="最近 200 条记录"
             >
               {d.quotaHistory?.length ? (
                 <div className="table-wrap">
@@ -1070,7 +1084,6 @@ export function AccountsPage({
               description="采集器启动后自动登记本机环境。"
             />
           )}
-          <p className="panel-note">在下方「连接其他电脑」设置跨设备同步。</p>
         </Panel>
       </div>
       <SyncStatus revision={revision} />
@@ -1506,8 +1519,8 @@ export function SettingsPage({
         <>
           <div>
             <Panel
-              title="通知与安静时段"
-              subtitle="任务完成、失败或需要操作时提醒。免打扰时段也适用于额度与预算提醒、休息提醒。"
+              title="通知与免打扰"
+              subtitle="免打扰时段内暂停任务、额度、预算和休息提醒。"
             >
               <form onSubmit={save} className="settings-form">
                 <label className="check">
@@ -1731,7 +1744,7 @@ export function SettingsPage({
 
               <Panel
                 title="联系支持"
-                subtitle="遇到问题时，可导出不含对话正文和凭据的支持文件。"
+                subtitle="导出文件不含对话正文和凭据。"
               >
                 <Button
                   onClick={async () => {
@@ -1837,7 +1850,6 @@ export function SettingsPage({
                 <div className="maintenance-grid">
                   <div>
                     <h3>创建备份</h3>
-                    <p>保存当前监控记录，便于以后恢复。</p>
                     <Button
                       icon="download"
                       disabled={!!busy}

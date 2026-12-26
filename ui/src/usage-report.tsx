@@ -208,7 +208,7 @@ export function UsageReportView({
   };
   return (
     <>
-      <div className="filter-line">
+      <div className="filter-line section-gap">
         <div className="segmented">
           {periods.map(([id, title]) => (
             <button key={id} className={period === id ? "active" : ""} onClick={() => setPeriod(id)}>
@@ -258,7 +258,7 @@ export function UsageReportView({
           )}
           <Panel
             title="用量报表"
-            subtitle={`按本机时区的日期归入周期${period === "day" ? "" : "，首尾的周或月只含所选时间范围内的部分"}。估算费用按下方本机价格表计算，只作参考，不是账单；订阅计划的实际扣费方式不同。`}
+            subtitle={`费用按本机价格表估算，实际扣费以账单为准。${period === "day" ? "" : "首尾周期仅统计所选日期。"}`}
             action={
               <div className="chart-total">
                 <strong>{compact(total.total)}</strong>
@@ -436,7 +436,7 @@ function PriceTable({
       <summary>价格表（美元 / 百万 Token，只存在本机）</summary>
       <Panel
         title="价格表"
-        subtitle="优先使用手填单价，其次使用自动价格，缺少自动价格时使用可用的内置价格。自动价格来自 LiteLLM，每天更新一次。能确认单次回复用量时按对应阶梯计价。Claude 的缓存写入按输入单价估算，缓存读取留空时按输入单价计。"
+        subtitle="手填单价优先，其次使用自动价格或内置价格。"
         action={
           <Button disabled={busy} onClick={save}>
             {busy ? "保存中…" : "保存价格表"}
@@ -463,6 +463,11 @@ function PriceTable({
             )}
           </div>
         )}
+        <details className="help-details">
+          <summary>计价规则</summary>
+          <p>启用自动价格后，每天从 LiteLLM 更新一次。单次回复用量明确时按阶梯计价。</p>
+          <p>Claude 缓存写入按输入单价估算。缓存读取单价留空时，按输入单价计。</p>
+        </details>
         <div className="table-wrap">
           <table className="price-table">
             <thead>

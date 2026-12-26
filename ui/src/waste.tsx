@@ -97,7 +97,7 @@ export function WasteView({
   return (
     <Panel
       title="耗额度最多的会话"
-      subtitle={`所选时间共 ${d.sessionCount} 条会话用了 ${compact(d.total)} Token，下面是前 ${d.sessions.length} 条${flagged ? `，其中 ${flagged} 条有可改进的地方` : ""}。`}
+      subtitle={`共 ${d.sessionCount} 条会话用了 ${compact(d.total)} Token${d.sessions.length < d.sessionCount ? ` · 展示前 ${d.sessions.length} 条` : ""}${flagged ? ` · ${flagged} 条有优化建议` : ""}`}
     >
       <ol className="waste-list">
         {d.sessions.map((s, i) => {
@@ -140,7 +140,7 @@ export function WasteView({
                   {s.hints.length ? (
                     <HintList hints={s.hints} />
                   ) : (
-                    <p className="muted small">从用量数字上看没有明显问题，耗得多可能只是任务本身大。</p>
+                    <p className="muted small">用量未见明显异常。</p>
                   )}
                   <TranscriptCheck id={s.sessionId} />
                   {onOpenSession && (

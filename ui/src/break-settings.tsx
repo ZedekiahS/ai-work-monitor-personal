@@ -66,7 +66,7 @@ export function BreakSettingsPanel({
   return (
     <Panel
       title="休息提醒"
-      subtitle="按你实际动键盘和鼠标的时间计时，连续用太久就发系统通知。AI 自己在跑、你不在电脑前时不计时。免打扰时段内不提醒。"
+      subtitle="按键鼠活动计时，离开电脑时暂停。"
     >
       <form onSubmit={save} className="settings-form break-settings">
         <label className="check">
@@ -80,7 +80,7 @@ export function BreakSettingsPanel({
         </label>
         {draft.enabled && (
           <div className="two-fields">
-            <FormField label="连续使用多久提醒（分钟）" hint="没有休息的话，每再用满这么久会再提醒一次。">
+            <FormField label="提醒间隔（分钟）" hint="连续使用期间重复提醒。">
               <input
                 type="number"
                 min={10}
@@ -92,7 +92,7 @@ export function BreakSettingsPanel({
                 onChange={(e) => setDraft({ ...draft, work: e.target.value })}
               />
             </FormField>
-            <FormField label="离开多久算休息过（分钟）" hint="这么久没动键盘鼠标就重新计时，看视频不动也算离开。">
+            <FormField label="休息时长（分钟）" hint="键鼠闲置满此时长后重新计时，看视频不操作也算闲置。">
               <input
                 type="number"
                 min={1}
@@ -115,7 +115,7 @@ export function BreakSettingsPanel({
                 : `目前已连续使用约 ${status.activeMinutes} 分钟。`}
           </p>
         )}
-        <p className="muted">只读取距离上次操作过了多久，不读取按键内容，也不保存或同步使用记录。</p>
+        <p className="muted">仅读取闲置时长，不读按键内容，不保存或同步使用记录。</p>
         <Button type="submit" variant="primary" disabled={busy || !dirty}>
           保存休息提醒
         </Button>

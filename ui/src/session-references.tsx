@@ -24,7 +24,7 @@ function ReferenceSetup({ folder }: { folder: string }) {
   </>;
   return <section className="reference-config" aria-label="客户端配置">
     <h3>客户端配置</h3>
-    <p>在 <code>{config.project}</code> 的客户端配置中加入以下服务。连接后，可以在对话中按关键词查找另一边的会话，并引用选定消息。引用的文字会交给当前 AI。</p>
+    <p>项目路径 <code>{config.project}</code>。引用的消息会发送给当前 AI。</p>
     <label className="field">客户端
       <select value={client} onChange={e => setClient(e.target.value === "claude" ? "claude" : "codex")}>
         <option value="codex">Codex</option><option value="claude">Claude Code</option>
@@ -50,11 +50,8 @@ export function SessionReferencesPage() {
     } catch (e) { setError(message(e)); }
   }
   return <>
-    <header className="page-heading"><div>
-      <h1>只读会话引用</h1>
-      <p>让 Codex 和 Claude Code 查找并引用本项目的历史消息。</p>
-    </div></header>
-    <Panel title="选择项目">
+    <header className="page-heading"><h1>只读会话引用</h1></header>
+    <Panel title="Codex 与 Claude Code">
       <div className="reference-config">
         <label className="field">项目文件夹
           <input list="reference-projects" value={folder} placeholder="输入项目的完整路径"

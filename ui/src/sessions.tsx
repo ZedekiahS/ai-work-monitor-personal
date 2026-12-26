@@ -1042,7 +1042,6 @@ export function SessionDetail({
                 ))}
               {tab === "agents" && (
                 <>
-                  <p className="muted small">查看此任务的子任务与分支。</p>
                   <AgentTree
                     sessions={[
                       d.session,

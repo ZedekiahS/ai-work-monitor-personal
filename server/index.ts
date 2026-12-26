@@ -1,7 +1,7 @@
 import { Connections } from "../collector/connections.js";
 import { appVersion } from "../core/version.js";
 import { QuotaScheduler } from "../collector/quota-scheduler.js";
-import { ClaudeQuotaImporter } from "../collector/claude-quota.js";
+import { ClaudeQuotaImporter, readClaudeMeters } from "../collector/claude-quota.js";
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
@@ -203,7 +203,7 @@ const claudeQuota = new ClaudeQuotaImporter(store, () => {
   tellPages();
   checkAlerts();
   void sync.once();
-});
+}, undefined, process.platform === "win32" && process.send ? readClaudeMeters : undefined, tellPages);
 async function pauseMonitorWrites() {
   maintenance = true;
   quotaScheduler.stop();
@@ -1316,6 +1316,16 @@ const server = http.createServer(async (req, res) => {
           200,
           sync.pause(decodeURIComponent(pause[1]), v.paused === true),
         );
+        return;
+      }
+      if (p === "/api/quota/claude") {
+        if (process.env.AIWM_QUOTA_DISABLED === "1") {
+          json(res, 400, { error: "已关闭额度采集" });
+          return;
+        }
+        await claudeQuota.refresh();
+        const current = store.quotas().filter(q => q.pool === "claude-code" && q.freshness === "fresh");
+        json(res, 200, { windows: current.length, followUp: claudeQuota.followUp() });
         return;
       }
       if (p === "/api/quota/refresh") {

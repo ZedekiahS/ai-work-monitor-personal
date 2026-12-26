@@ -22,12 +22,12 @@ function SiteCard({ site }: { site: Site }) {
 
 export function SiteGuide() {
   return <>
-    <Panel title="想知道什么，就去哪里" subtitle="都是第三方网站，点开后在浏览器里看">
+    <Panel title="第三方评测网站">
       <ul className="site-guide">{sites.map((site) => <SiteCard key={site.name} site={site}/>)}</ul>
     </Panel>
-    <Panel title="检测中转站是不是真模型">
+    <Panel title="中转站模型验证">
       <ul className="site-guide"><SiteCard site={{ question: "中转站给的是不是它说的那个模型", name: "modeltool.cn", url: "https://www.modeltool.cn/", how: "先用不填密钥的手动模式：复制题目，把回答贴回去。" }}/></ul>
-      <p className="muted">这类网站大多会要 API 密钥，这个网站也没有写明由谁运营。不要把常用的密钥填进去，非填不可就新建一个限额的，用完删掉。</p>
+      <p className="muted">该站未注明运营方，请勿提交常用 API 密钥。如需测试，请使用限额密钥并在用后撤销。</p>
     </Panel>
   </>;
 }

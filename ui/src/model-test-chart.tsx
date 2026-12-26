@@ -89,7 +89,7 @@ export function ScorePanel() {
     } catch (e) { setFailed((e as Error).message); }
     setBusy(false);
   }
-  return <Panel title="六维图" subtitle="按 Arena 公开盲测榜的成绩画，不是在你电脑上测的，也不耗额度"
+  return <Panel title="Arena 盲测偏好" subtitle="外圈 50% 表示与该项榜首持平。偏好率不代表正确率。"
     action={<div className="actions">{note && <small role="status" className="muted">{note}</small>}<Button icon="refresh" disabled={busy} onClick={update}>{busy ? "正在更新…" : "更新成绩"}</Button></div>}>
     {failed && <ErrorBox message={failed}/>}
     <div className="score-picks">{Array.from({ length: slots }, (_, slot) => <label key={slot} className={`field series-${slot}`}><span className="series-key"><i/>模型 {slot + 1}</span>
@@ -101,9 +101,11 @@ export function ScorePanel() {
       <Radar board={board} series={series}/>
       <ScoreTable board={board} series={series}/>
       <figcaption>
-        <p>百分比是和这一项的第一名一对一盲测时，预计有多少人更喜欢它。50% 就是打平，也是图的最外圈。这是网友投票的偏好，不等于答得对不对。同一个模型有几档时，取总分最高的一档。</p>
-        <p>数据来源：<a href="https://huggingface.co/datasets/lmarena-ai/leaderboard-dataset" target="_blank" rel="noreferrer">Arena 公开榜单</a>，做网页一项是 {board.dates.web} 的榜，其余是 {board.dates.text} 的榜，按 <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</a> 使用，百分比由本工具按评分换算。</p>
+        <details className="inline-details"><summary>数据来源与计算方式</summary>
+          <p>百分比为与单项榜首对比时的预计得票率。同一模型取总分最高的档位。使用公开数据，不消耗额度。</p>
+          <p>数据来源：<a href="https://huggingface.co/datasets/lmarena-ai/leaderboard-dataset" target="_blank" rel="noreferrer">Arena 公开榜单</a>，做网页一项是 {board.dates.web} 的榜，其余是 {board.dates.text} 的榜，按 <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</a> 使用，百分比由本工具按评分换算。</p>
+        </details>
       </figcaption>
-    </figure> : <Empty title="还没有选模型" description="在上面选一到三个模型，这里就会出图。"/>}
+    </figure> : <Empty title="请选择 1 至 3 个模型"/>}
   </Panel>;
 }

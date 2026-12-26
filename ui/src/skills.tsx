@@ -195,7 +195,7 @@ export function SkillsPage() {
         <Button type="submit" disabled={blocked || !folderInput.trim()}>打开项目</Button>
         {(collection?.folder || (!collection && !loading)) && <Button disabled={blocked} type="button" onClick={() => scan("")}>仅看用户级</Button>}
       </form>
-      {collection && <p className="muted">{collection.folder ? `当前项目 · ${collection.folder}` : "当前仅查看用户级 Skills。打开项目后可查看和导入项目级 Skills。"}</p>}
+      {collection && <p className="muted">{collection.folder ? `当前项目 · ${collection.folder}` : "仅显示用户级 Skills。打开项目后可导入。"}</p>}
       {projects.error && <ErrorBox message={projects.error} onRetry={projects.refresh}/>}
     </section>
     {error && <ErrorBox message={error} onRetry={() => scan(folderInput.trim())}/>}
@@ -222,7 +222,7 @@ export function SkillsPage() {
               <code>{skill.path}</code>
             </button></li>)}</ul> :
             <Empty icon="search" title={client || query ? "没有匹配的 Skill" : "扫描目录内未发现 Skill"}
-              description={client || query ? "调整客户端或搜索条件后重试。" : "可在下方查看本次扫描的目录。"}/>}
+              description={client || query ? "请调整客户端或关键词。" : undefined}/>}
         </section>
         {selected && <SkillFiles key={selected.id} skill={selected} folder={collection.folder} names={names}
           codex={verified[selected.id]} checking={checking} verify={checkCodex} verifyError={verifyError}/>}

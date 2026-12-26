@@ -41,6 +41,19 @@ async function open(t: TestContext, respond: (url: string, body: any) => unknown
 const models = { models: [{ id: "gpt-a", name: "GPT A", isDefault: false, efforts: ["low"], defaultEffort: "low" }, { id: "gpt-b", name: "GPT B", isDefault: true, efforts: ["low", "high"], defaultEffort: "high" }] };
 const estimate = { output: [8_000, 24_000], percent: [0.04, 1.6], measured: false, left: { percent: 4, resetsAt: "2099-01-01T00:00:00Z" } };
 
+test("未确认账号的本机估算显示依据，区分剩余额度和预计用量", async (t) => {
+  const { calls, page, click } = await open(t, url => {
+    if (url === "/api/model-test") return listOf();
+    if (url.endsWith("/models")) return models;
+    if (url.includes("/estimate")) return { ...estimate, percent: [0.106, 0.163], localEstimate: true };
+  });
+  await click("看预计用量");
+  assert.match(page(), /0\.1% 到 0\.2%/);
+  assert.match(page(), /账号未确认.*本机.*可计价.*粗估/);
+  assert.match(page(), /还剩 4%/);
+  assert.ok(!calls.some(c => c.url.endsWith("/start")));
+});
+
 test("体检先给预计用量和剩余额度，确认后才开始；结果逐条列出线索，没完成的能补测", async (t) => {
   let runs: Checkup[] = [];
   const started = checkup("5", (a, i) => { if (i === 7) { a.state = "failed"; a.error = "额度用完了"; } if (i < 5) a.rerouted = { from: "gpt-b", to: "gpt-c", reason: "HighRiskCyberActivity" }; });
