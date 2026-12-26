@@ -1,8 +1,8 @@
 // HTTP surface of 「模型测试」, kept apart so server/index.ts only hands requests over.
 import { axes, namesOnBoard, type Leaderboard } from "../core/leaderboard.js";
 import { checkupRequests, waitMinutes } from "../core/model-checkup.js";
-import { costPerPercent, estimateRun, reasoningSignal, type Estimate, type QuotaPoint } from "../core/model-test-usage.js";
-import type { Usage } from "../core/model.js";
+import { costPerPercent, estimateRun, localProbeSpan, matchingLocalSource, reasoningSignal, type Estimate, type QuotaPoint } from "../core/model-test-usage.js";
+import type { Quota, Usage } from "../core/model.js";
 import type { Store } from "../core/store.js";
 import { estimateCost } from "../core/usage-report.js";
 import { LeaderboardFile } from "./leaderboard.js";
@@ -11,6 +11,7 @@ import { ModelCheckups, type CheckupSummary } from "./model-checkup.js";
 import { codexAsk, codexModels, type CodexModel } from "./model-test-codex.js";
 
 const dayMs = 24 * 3_600_000, lookBackDays = 30, weekMinutes = "10080";
+const creatorOnly = (evidence: string) => ["session_creator_only", "database_creator_account_id", "session_header"].includes(evidence);
 const keepFor = 10 * 60_000;
 /** Holds on to a slow answer for a few minutes. A failure is asked again. */
 function kept<T>(load: () => T) {
@@ -71,20 +72,60 @@ export class ModelTestRoutes {
     const costs = new Map<string, (usage: Usage) => number | null>();
     return costPerPercent(quota, points.flatMap((point) => {
       // Match SyncClient.wire: a session's creator does not prove who paid for this response.
-      const creator = ["session_creator_only", "database_creator_account_id", "session_header"].includes(point.evidence);
-      const billed = (creator ? null : point.accountId) ?? assigned(point.source, point.at);
+      const billed = (creatorOnly(point.evidence) ? null : point.accountId) ?? assigned(point.source, point.at);
       if (billed !== accountId) return [];
       if (!costs.has(point.model)) costs.set(point.model, this.costOf(point.model));
       const cost = costs.get(point.model)!(JSON.parse(point.usage));
       return cost === null ? [] : [{ at: point.at, cost }];
     }));
   }
+  // Never turn a login guard or a matching reset time into an account binding.
+  // Use only the overlap of this probe run and one corroborating local log.
+  private localRate(current: Quota & { displaySourceId?: string }): [number, number] | null {
+    if (!current.accountId?.startsWith("unknown:codex:") || !current.displaySourceId) return null;
+    const login = this.store.getSetting<{ sourceId?: string; accountId?: string; fingerprint?: string }>(
+      "quotaIdentity:" + current.displaySourceId, {});
+    if (login.sourceId !== current.sourceId || login.accountId !== current.accountId || !login.fingerprint?.startsWith("local-login:")) return null;
+    const db = this.store.db, end = current.observedAt;
+    const older = db.prepare(`SELECT json FROM quotas WHERE account_id=? AND pool='codex' AND window=?
+      AND observed_at>=? AND observed_at<? ORDER BY observed_at DESC`)
+      .all(current.accountId, weekMinutes, new Date(Date.parse(end) - 7 * dayMs).toISOString(), end);
+    const span = localProbeSpan(current, older.map((q) => JSON.parse(String(q.json))));
+    if (!span) return null;
+    const start = span.probes[0].observedAt;
+    const logs = db.prepare(`SELECT json FROM quotas WHERE account_id IS NOT ? AND pool='codex' AND window=?
+      AND observed_at BETWEEN ? AND ? ORDER BY observed_at`).all(current.accountId, weekMinutes, start, end);
+    const source = matchingLocalSource(span.probes, logs.map((q) => JSON.parse(String(q.json))));
+    if (!source || db.prepare(`SELECT 1 FROM resolved_bindings WHERE revoked=0 AND source_id IN (?,?)
+      AND from_at<=? AND to_at>? LIMIT 1`).get(current.sourceId, source, end, start)) return null;
+
+    const prices = this.store.priceLookup(), creators = new Set<string>();
+    let tokens = 0, priced = 0, cost = 0;
+    const points = db.prepare(`SELECT account_id, model, usage, json_extract(event_json,'$.sourceId') source,
+      json_extract(event_json,'$.data.accountEvidence') evidence FROM usage_points
+      WHERE occurred_at>? AND occurred_at<=? AND json_extract(event_json,'$.provider')='codex'`);
+    for (const p of points.iterate(start, end)) {
+      if (p.source !== source || (p.account_id && !creatorOnly(String(p.evidence)))) return null;
+      if (p.account_id) creators.add(String(p.account_id));
+      if (creators.size > 1) return null;
+      const usage: Usage = JSON.parse(String(p.usage)), price = prices(String(p.model))?.price;
+      const amount = estimateCost(usage, price && { ...price, above: undefined });
+      tokens += usage.total;
+      if (amount !== null) { priced += usage.total; cost += amount; }
+    }
+    // Avoid calibrating on a small priced subset of the local workload.
+    if (cost <= 0 || priced < 0.9 * tokens) return null;
+    return [cost / span.drop, cost / span.drop];
+  }
   private estimate(model: string, effort: string, drawing: boolean): Estimate & { left: QuotaLeft | null } {
     const current = this.currentWeek();
-    const rate = current?.accountId && !current.accountId.startsWith("unknown:") ? this.perPercent(current.accountId) : null;
+    const local = current && this.localRate(current);
+    const rate = current?.accountId && !current.accountId.startsWith("unknown:") ? this.perPercent(current.accountId) : local ?? null;
+    // A drawing is a much longer answer than the others.
+    const estimate = estimateRun(checkupRequests + (drawing ? 3 : 0), this.checkups.measured(model, effort), this.costOf(model), rate);
     return {
-      // A drawing is a much longer answer than the others.
-      ...estimateRun(checkupRequests + (drawing ? 3 : 0), this.checkups.measured(model, effort), this.costOf(model), rate),
+      ...estimate,
+      ...(local && estimate.percent && { localEstimate: true }),
       left: current?.resetsAt && typeof current.remainingPercent === "number"
         ? { percent: current.remainingPercent, resetsAt: current.resetsAt } : null,
     };

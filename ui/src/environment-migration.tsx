@@ -38,7 +38,7 @@ function Warnings({ messages }: { messages: string[] }) {
 function McpChecklist({ entries }: { entries: McpCheck[] }) {
   if (!entries.length) return null;
   return <section className="migration-group"><h3>MCP 迁移清单</h3>
-    <p className="muted">在对应客户端完成下列核对。恢复文件后仍可查看此清单。</p>
+    <p className="muted">请在对应客户端核对以下项目。</p>
     <ul className="migration-rows">{entries.map(m => <li key={m.id} className="migration-mcp-check">
       <div><strong>{m.name}</strong><small>{clientName(m.client)} · {scopeName(m.scope)} · {m.transport}</small></div>
       <div><span>{mcpStates[m.targetState]}</span>
@@ -163,7 +163,7 @@ export function EnvironmentMigrationPage() {
         {picker && <Button onClick={browse} disabled={locked}>选择文件夹</Button>}
       </div>
       <datalist id="migration-projects"><ProjectOptions directory={projects.data}/></datalist>
-      <p id="migration-folder-help" className="muted">留空只处理用户级配置。选择项目后，也会{backup ? "扫描该项目的配置" : "把项目级文件映射到该目录"}。</p>
+      <p id="migration-folder-help" className="muted">留空仅处理用户级配置。{!backup && "项目级文件将恢复到所选目录。"}</p>
       <div><Button variant={scan || preview ? "" : "primary"} disabled={!!busy || (!backup && !file)} onClick={inspect}>
         {backup ? (busy === "scan" ? "正在扫描…" : "扫描可备份项目") : (busy === "preview" ? "正在比较…" : "预览恢复差异")}
       </Button></div>
@@ -193,7 +193,7 @@ export function EnvironmentMigrationPage() {
         </section>;
       })}
       {!!scan.mcp.length && <section className="migration-group"><h3>MCP 服务清单 <small>{scan.mcp.length}</small></h3>
-        <p className="muted">记录服务名、连接类型及待核对事项。启动参数和凭据由你在目标机器配置。</p>
+        <p className="muted">仅备份清单。启动参数和凭据需在目标电脑配置。</p>
         <ul className="migration-rows">{scan.mcp.map(m => <li key={m.id}><label className="migration-choice">
           <input type="checkbox" checked={mcpIds.includes(m.id)} disabled={locked} onChange={() => { setMcpIds(previous => toggle(previous, m.id)); setNotice(""); }}/>
           <span><strong>{m.name}</strong><small>{clientName(m.client)} · {scopeName(m.scope)}</small></span><small className="migration-meta">{m.transport}</small>
@@ -209,7 +209,7 @@ export function EnvironmentMigrationPage() {
       {applied && <p className="migration-notice" role="status">{notice}</p>}
       <Warnings messages={preview.warnings}/>
       {!applied && preview.items.some(item => item.kind === "skill") &&
-        <p className="muted">按备份包内的文件比较和恢复。目标 Skill 中仅本机存在的文件会保留。</p>}
+        <p className="muted">目标 Skill 中仅本机存在的文件会保留。</p>}
       {!applied && !!preview.items.length && <ul className="migration-rows">{preview.items.map(item => <li key={item.id}>
         <label className="migration-choice">
           <input type="checkbox" disabled={locked || item.status === "blocked" || item.status === "same"}

@@ -15,10 +15,14 @@ const shortDate = (value: string) => date(value, true).replace(/:\d{2}$/, "");
 const label = (run: Pick<CheckupSummary, "model" | "effort">) => `${run.model}${run.effort ? ` · ${run.effort}` : ""}`;
 
 type Choice = { model: string; effort: string };
-function estimateText({ output, percent: share, measured, left }: Estimate & { left: QuotaLeft | null }) {
-  const cost = share ? `约占每周额度的 ${percent(share[0])} 到 ${percent(share[1])}` : "平台里的额度记录或模型价格不够，算不出占多少额度";
-  return `预计输出 ${tokens(output[0])} 到 ${tokens(output[1])} Token，${cost}。${measured ? "按这个模型之前体检的实际用量估算。" : "这个模型还没测过，只是粗略估计。"}${
-    left ? `每周额度最近一次读到还剩 ${Math.round(left.percent)}%，${shortDate(left.resetsAt)} 重置。` : ""}`;
+function EstimateSummary({ output, percent: share, measured, left, localEstimate }: Estimate & { left: QuotaLeft | null }) {
+  const cost = share ? `约占每周额度的 ${percent(share[0])} 到 ${percent(share[1])}` : "额度、用量或单价数据不足，无法估算占比";
+  return <>
+    <p>预计输出 {tokens(output[0])} 到 {tokens(output[1])} Token，{cost}。</p>
+    {left && <p>上次查询时周额度还剩 {Math.round(left.percent)}%，{shortDate(left.resetsAt)} 重置。</p>}
+    <p className="muted">{measured ? "按过往体检用量估算。" : "缺少历史样本，输出仅供参考。"}
+      {localEstimate && "账号未确认，占比按本机本次登录的可计价记录粗估，可能受其他设备影响。"}</p>
+  </>;
 }
 
 function StartForm({ list, preset, onStarted, onClose }: {
@@ -38,7 +42,7 @@ function StartForm({ list, preset, onStarted, onClose }: {
     catch (e) { setError(message(e)); setConfirming(false); }
     setBusy(false);
   }
-  return <Panel title="开始一次体检" subtitle={`用你登录的 Codex 发 ${list.requests} 次固定的请求，从回答里找有没有换成别的模型的迹象。会用掉一点额度。`}
+  return <Panel title="检查模型切换迹象" subtitle={`基础体检发送 ${list.requests} 次请求，消耗当前 Codex 账号额度。`}
     action={onClose && <Button disabled={busy} onClick={onClose}>取消</Button>}>
     <fieldset className="model-test-form" disabled={busy || confirming}>
       <div className="two-fields">
@@ -50,14 +54,14 @@ function StartForm({ list, preset, onStarted, onClose }: {
         <label className="field">思考强度
           {chosen?.efforts.length ? <select value={level} onChange={(e) => setEffort(e.target.value)}>{chosen.efforts.map((e) => <option key={e}>{e}</option>)}</select>
             : <input value={effort} maxLength={40} placeholder="没有可以不填" onChange={(e) => setEffort(e.target.value)}/>}
-          <small>选你平时用的强度，以后都用同一档，前后才好比。</small></label>
+        </label>
       </div>
-      <label className="check"><input type="checkbox" checked={drawing} onChange={(e) => setDrawing(e.target.checked)}/>顺便画一只骑自行车的鹈鹕（只是看看，不算进结论，多用一些额度）</label>
+      <label className="check"><input type="checkbox" checked={drawing} onChange={(e) => setDrawing(e.target.checked)}/>加测绘图（额外消耗额度，不计入结论）</label>
     </fieldset>
     <div className="model-test-start">
       {error && <ErrorBox message={error}/>}
       {confirming ? <>
-        <p role="status">{estimate.data ? estimateText(estimate.data) : estimate.error || "正在估算用量…"}开始后可以随时停止。</p>
+        <div role="status">{estimate.data ? <EstimateSummary {...estimate.data}/> : estimate.error || "正在估算用量…"}</div>
         <div className="actions"><Button variant="primary" disabled={busy || estimate.loading || !modelId} onClick={start}>确认开始</Button>
           <Button disabled={busy} onClick={() => setConfirming(false)}>返回修改</Button></div>
       </> : <Button variant="primary" icon="play" disabled={busy || !modelId} onClick={() => setConfirming(true)}>看预计用量</Button>}
@@ -107,7 +111,7 @@ function ResultPanel({ run, revision, waitMinutes, onAgain, onChange }: {
   </div>}>
     {failed && <ErrorBox message={failed}/>}
     <div className="checkup-result">
-      {run.active ? <><h3 role="status">正在体检，已完成 {done} / {run.answers.length} 次</h3><p>通常要几分钟，可以先去做别的。</p></>
+      {run.active ? <h3 role="status">正在体检，已完成 {done} / {run.answers.length} 次</h3>
         : <><h3 role="status" className={tone[review.level]}>{review.title}</h3><p>{review.advice}{review.again && next > Date.now() && `最早 ${shortDate(new Date(next).toISOString())} 再测。`}</p></>}
       {errors.map((e) => <p key={e} className="amber">{e}</p>)}
     </div>
@@ -139,9 +143,9 @@ const signalNames: Record<SignalRow["verdict"], string> = { few: "记录太少�
 function SignalPanel() {
   const [asked, setAsked] = useState(false);
   const { data, error, loading, refresh } = useResource<{ days: number; rows: SignalRow[] }>(asked ? "/api/model-test/signal" : null);
-  return <Panel title="不耗额度的检查" subtitle="只统计平台已经记录的 Codex 用量，不发送任何请求"
+  return <Panel title="思考用量检查" subtitle="只查本机 Codex 记录，不消耗额度。"
     action={<Button disabled={asked && loading} onClick={() => asked ? refresh() : setAsked(true)}>{asked ? "重新检查" : "检查"}</Button>}>
-    <p className="muted">GPT-5.5 时期，有用户发现 Codex 的思考经常正好停在 516 Token 就草草作答，OpenAI 没有正式确认。这里看你的记录里有没有同样的情况。它只是一条线索，不能说明换了模型。</p>
+    <p className="muted">检查思考是否频繁停在 516 Token。仅凭这一项无法判断模型是否切换。</p>
     {error && <ErrorBox message={error}/>}
     {asked && loading && !data && <p className="muted" role="status">正在统计…</p>}
     {data && (data.rows.length ? <div className="table-wrap"><table>

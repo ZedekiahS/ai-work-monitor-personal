@@ -46,6 +46,11 @@ test("桌面端口冲突时服务只在实际绑定的本机端口接受请求",
   const base = "http://127.0.0.1:" + port;
   const auth = { Authorization: "Bearer " + key };
   assert.equal((await fetch(base + "/api/overview")).status, 401);
+  const refresh = base + "/api/quota/claude";
+  assert.equal((await fetch(refresh, { method: "POST" })).status, 401);
+  const disabled = await fetch(refresh, { method: "POST", headers: { ...auth, Origin: base } });
+  assert.equal(disabled.status, 400);
+  assert.match((await disabled.json()).error, /已关闭额度采集/);
   assert.equal((await fetch(base + "/api/overview", { headers: { ...auth, Origin: base } })).status, 200);
   assert.equal((await fetch(base + "/api/overview", {
     headers: { ...auth, Origin: "http://127.0.0.1:" + preferred },

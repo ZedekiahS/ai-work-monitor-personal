@@ -47,7 +47,7 @@ function Leftovers({ report }: { report: ProcessReport }) {
   return <Panel title="可能残留的后台进程"
     subtitle={items.length ? `${items.length} 项，共占用 ${memoryText(total)} 内存` : undefined}>
     {items.length ? <>
-      <p className="muted">启动它们的程序已经退出，它们还在运行。如果是你特意留在后台的，可以忽略；不需要的，可在{manager}中按 PID 结束。</p>
+      <p className="muted">启动这些进程的程序已退出。确认无需保留后，可在{manager}中按 PID 结束。</p>
       <div className="table-wrap"><table>
         <thead><tr><th>名称</th><th>PID</th><th>启动时间</th><th>CPU</th><th>内存</th></tr></thead>
         <tbody>{items.map(item => <tr key={item.pid}>
@@ -71,26 +71,24 @@ export function ProcessesPage() {
   }, [paused, refresh]);
   const running = data?.groups.filter(group => group.count) ?? [];
   return <div className="processes-page">
-    <header className="page-heading"><div><h1>电脑占用</h1>
-      <p>Codex、Claude 和 MCP 服务正在使用的 CPU 和内存</p></div>
+    <header className="page-heading"><h1>电脑占用</h1>
       <div className="actions">
         <Button onClick={() => setPaused(!paused)}>{paused ? "继续自动刷新" : "暂停自动刷新"}</Button>
         <Button icon="refresh" disabled={loading} onClick={refresh}>刷新</Button>
       </div>
     </header>
     {error && <ErrorBox message={error} onRetry={refresh}/>}
-    {!data && !error && <p role="status">正在读取本机进程，第一次需要几秒…</p>}
+    {!data && !error && <p role="status">正在读取本机进程…</p>}
     {data && <>
       <div className="metric-grid process-metrics">
-        <div className="metric"><span>内存合计</span><strong>{memoryText(data.memory)}</strong>
+        <div className="metric"><span>AI 工具内存合计</span><strong>{memoryText(data.memory)}</strong>
           <small>占本机 {memoryText(data.totalMemory)} 的 {share(data.memory, data.totalMemory)}</small></div>
-        <div className="metric"><span>CPU 合计</span><strong>{cpuText(data.cpu)}</strong>
+        <div className="metric"><span>AI 工具 CPU 合计</span><strong>{cpuText(data.cpu)}</strong>
           <small>占整机 {data.cores} 个逻辑核心的比例</small></div>
-        <div className="metric"><span>可能残留</span><strong>{data.leftovers.length}</strong>
-          <small>{data.leftovers.length ? "详见下方列表" : "没有发现残留进程"}</small></div>
+        <div className="metric"><span>疑似残留进程</span><strong>{data.leftovers.length}</strong></div>
       </div>
       {data.leftovers.length > 0 && <Leftovers report={data}/>}
-      <Panel title="各部分占用" subtitle="点开一行可查看进程编号和启动时间">
+      <Panel title="各部分占用">
         {running.length ? <div className="process-groups">
           <div className="process-columns" aria-hidden="true"><span/><span>CPU</span><span>内存</span></div>
           {running.map(group => <section key={group.id} aria-label={groupNames[group.id]}>
@@ -98,7 +96,7 @@ export function ProcessesPage() {
               <span>{cpuText(group.cpu)}</span><span>{memoryText(group.memory)}</span></div>
             <ul>{group.entries.map(entry => <EntryRow key={JSON.stringify([entry.name, entry.owner])} group={group} entry={entry}/>)}</ul>
           </section>)}
-        </div> : <Empty icon="processes" title="没有正在运行的 AI 工具" description="打开 Codex 或 Claude 后，这里会显示它们的占用。"/>}
+        </div> : <Empty icon="processes" title="没有正在运行的 AI 工具"/>}
       </Panel>
       <p className="muted process-note">
         更新于 {date(data.sampledAt)}，打开本页时每 10 秒更新一次，离开后不再读取。

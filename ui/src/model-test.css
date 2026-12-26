@@ -6,6 +6,7 @@
 .model-test-form { display: grid; gap: 18px; margin: 0; padding: 0 24px 18px; border: 0; min-width: 0; }
 .model-test-start { display: grid; justify-items: start; gap: 12px; padding: 0 24px 22px; font-size: 13px; }
 .model-test-start p { margin: 0; }
+.model-test-start p + p { margin-top: 6px; }
 
 .model-alarm { color: var(--danger); }
 .checkup-result { padding: 0 24px 16px; }

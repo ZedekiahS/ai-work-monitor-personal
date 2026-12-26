@@ -380,14 +380,15 @@ export function QuotaCard({
 }) {
   const expired = !!quota.resetsAt && Date.parse(quota.resetsAt) <= Date.now();
   const percent = quotaRemaining(quota);
-  const forecast = quotaForecastText(quota);
+  const meter = quota.sourceId === "claude-desktop-meter";
+  const forecast = meter ? null : quotaForecastText(quota);
   const unbound =
     quota.unbound || !quota.accountId || quota.accountId.startsWith("unknown:");
   return (
     <article className={`quota-card ${compactView ? "quota-compact" : ""}`}>
       <div className="between">
         <strong className="quota-account" title={label}>
-          {unbound
+          {meter ? "Claude 桌面版 · 用量面板" : unbound
             ? `${platformName(quotaPlatform(quota))} · 账号待确认`
             : label || "未命名账号"}
         </strong>
@@ -419,7 +420,7 @@ export function QuotaCard({
           {forecast.detail && <small className="muted"><br />{forecast.detail}</small>}
         </p>
       )}
-      {unbound && (
+      {unbound && !meter && (
         <div className="quota-binding">
           {onBind && (
             <button className="text-button" onClick={onBind}>
@@ -441,7 +442,9 @@ export function QuotaCard({
           <dd>{quota.pool || "未知"}</dd>
           <dt>来源</dt>
           <dd>
-            {quota.sourceId.startsWith("quota-probe:")
+            {meter ? "Claude 桌面版用量面板（仅供查看）"
+              : quota.sourceId === "claude-desktop-plan-usage" ? "Claude 桌面版用量记录"
+              : quota.sourceId.startsWith("quota-probe:")
               ? "本机查询"
               : "会话日志"}
           </dd>

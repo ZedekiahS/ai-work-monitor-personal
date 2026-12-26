@@ -262,6 +262,7 @@ export function WidgetView({
     ? quotas.filter((q) => widgetAccountKey(q) === widgetAccountKey(selected))
     : [];
   const label = (q: Quota) =>
+    q.sourceId === "claude-desktop-meter" ? "Claude 桌面版 · 用量面板" :
     platformName(quotaPlatform(q)) +
     " · " +
     (unbound(q)
@@ -380,7 +381,7 @@ export function WidgetView({
         </label>
         {!quotas.length && overview && (
           <p className="widget-muted">
-            还没有读到账号额度。请在 Codex 登录后刷新；Claude 额度需在 Claude 桌面版打开一次托盘用量面板。无法获取时显示未知。
+            请登录 Codex 或打开 Claude 桌面版的用量面板，再到总览刷新。
           </p>
         )}
         {preferences.quotaKey && !selected && (
@@ -436,7 +437,7 @@ export function WidgetView({
         {selected && (
           <p className="widget-muted">
             {unbound(selected) ? "账号待确认 · " : ""}
-            {relativeTime(selected.observedAt)}更新 · 重置时间来自额度记录
+            {relativeTime(selected.observedAt)}更新
           </p>
         )}
         <div className="widget-size">
@@ -467,7 +468,6 @@ export function WidgetView({
             ＋
           </button>
         </div>
-        <p className="widget-muted">选中一个窗口，水球显示它的剩余额度。</p>
         <footer>
           <button disabled={busy} onClick={onRefresh}>
             {busy ? "查询中…" : "刷新额度"}

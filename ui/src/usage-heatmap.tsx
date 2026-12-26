@@ -85,9 +85,6 @@ export function UsageHeatmap({
   return (
     <Panel
       title="活动热力图"
-      subtitle={mode === "day"
-        ? "每格一天，颜色越亮用量越多。"
-        : "按星期和本机时间的小时汇总所选时间内的用量。"}
       action={
         <div className="segmented" aria-label="热力图视图">
           <button className={mode === "day" ? "active" : ""} onClick={() => setMode("day")}>按日</button>

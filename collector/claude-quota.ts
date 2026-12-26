@@ -6,6 +6,8 @@
 // never reads the app's sign-in or calls any network endpoint. The file carries
 // no reset times, so forecasts stay "unknown".
 import fs from "node:fs";
+import { execFile } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import os from "node:os";
 import path from "node:path";
 import { hash, type Quota } from "../core/model.js";
@@ -13,6 +15,28 @@ import { Store } from "../core/store.js";
 
 const file = "plan-usage-history.json";
 const windows = { fh: "300", sd: "10080" } as const;
+
+/** Only numeric percentages cross the process boundary. No clipboard or input events. */
+export function readClaudeMeters(): Promise<unknown> {
+  const reader = fileURLToPath(new URL("./claude-meter.exe", import.meta.url));
+  return new Promise((resolve, reject) => {
+    execFile(reader, [], { windowsHide: true, timeout: 6000, maxBuffer: 256, encoding: "utf8" }, (error, stdout) => {
+      if (error) return reject(error);
+      try { resolve(JSON.parse(stdout)); } catch (e) { reject(e); }
+    });
+  });
+}
+
+function displayedQuotas(raw: unknown): Quota[] {
+  if (!raw || typeof raw !== "object") return [];
+  const sourceId = "claude-desktop-meter", observedAt = new Date().toISOString();
+  return Object.entries(windows).flatMap(([key, window]) => {
+    const used = (raw as Record<string, unknown>)[key];
+    if (typeof used !== "number" || !Number.isFinite(used) || used < 0 || used > 100) return [];
+    return [{ id: sourceId + ":" + window, sourceId, window, accountId: null, pool: "claude-code",
+      remainingPercent: 100 - used, observedAt, resetsAt: null, freshness: "fresh" }];
+  });
+}
 
 /** Data folders of installed Claude desktop apps, newest layout first. */
 export function claudeDesktopDataDirs(
@@ -73,21 +97,56 @@ export function claudeQuotaSnapshots(raw: string): Quota[] {
 
 /** Imports new samples whenever one of the history files changes. */
 export class ClaudeQuotaImporter {
+  private pending?: Promise<void>;
+  private retry?: ReturnType<typeof setTimeout>;
   private timer: ReturnType<typeof setInterval> | undefined;
   private seen = new Map<string, number>();
   constructor(
     private store: Store,
     private changed: () => void = () => {},
     private dirs: () => string[] = () => claudeDesktopDataDirs(),
+    private meters?: () => Promise<unknown>,
+    private displayChanged: () => void = () => {},
   ) {}
   start(intervalMs = 60_000) {
     this.stop();
-    this.tick();
-    this.timer = setInterval(() => this.tick(), intervalMs);
+    this.poll();
+    this.timer = setInterval(this.poll, intervalMs);
+  }
+  private poll = () => { void this.refresh().catch(() => console.warn("Claude 额度采集失败，将在下次轮询重试")); };
+  /** Clicking Monitor can close the Claude popover. Give the user time to reopen it. */
+  followUp() {
+    clearTimeout(this.retry);
+    if (!this.store.claudeMeters.some(q => q.window === "300") ||
+        this.store.claudeMeters.some(q => q.window === "10080")) return false;
+    this.retry = setTimeout(this.poll, 12_000);
+    return true;
   }
   stop() {
     clearInterval(this.timer);
+    clearTimeout(this.retry);
     this.timer = undefined;
+    this.pending = undefined;
+    this.store.claudeMeters = [];
+  }
+  async refresh() {
+    if (this.pending) return this.pending;
+    this.tick();
+    if (!this.meters || this.store.quotas(false).some(q => q.pool === "claude-code" && q.freshness === "fresh")) {
+      this.store.claudeMeters = [];
+      return;
+    }
+    const pending = this.meters().then(displayedQuotas, () => {
+      console.warn("Claude 用量面板读取失败，本次不显示面板额度");
+      return [];
+    }).then(next => {
+      if (this.pending !== pending) return; // paused for maintenance or shutdown
+      const previous = this.store.claudeMeters;
+      this.store.claudeMeters = next;
+      if (previous.length || next.length) this.displayChanged();
+    }).finally(() => { if (this.pending === pending) this.pending = undefined; });
+    this.pending = pending;
+    return pending;
   }
   tick() {
     let added = 0;

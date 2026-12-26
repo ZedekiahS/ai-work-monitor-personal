@@ -212,6 +212,19 @@ test("unknown and stale quota cards remain explicit without zero or raw pool clu
   assert.doesNotMatch(html, /0%/);
   assert.match(html, /<details/);
 });
+test("Claude 的面板读数标明来源，不提供关联账号或伪造重置时间", async () => {
+  const { createElement } = await import("react");
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { QuotaCard } = await import("./src/components.tsx");
+  const html = renderToStaticMarkup(createElement(QuotaCard, {
+    quota: { id: "x", sourceId: "claude-desktop-meter", accountId: null, pool: "claude-code", window: "300",
+      remainingPercent: 41, observedAt: new Date().toISOString(), resetsAt: null, freshness: "fresh" },
+    onBind: () => {},
+  }));
+  assert.match(html, /Claude 桌面版.*用量面板/);
+  assert.match(html, /41%/);
+  assert.doesNotMatch(html, /关联账号|会话日志/);
+});
 test("expired quota does not advertise its old percentage as available balance", async () => {
   const { createElement } = await import("react");
   const { renderToStaticMarkup } = await import("react-dom/server");
