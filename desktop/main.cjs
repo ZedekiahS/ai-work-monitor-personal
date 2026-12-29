@@ -34,6 +34,7 @@ let win,
   tray,
   child,
   preferences,
+  updater,
   secondLaunch = false,
   quitting = false;
 function rememberWindow() {
@@ -321,6 +322,7 @@ ready
         autoHideMenuBar: true,
         webPreferences: {
           preload: path.join(__dirname, "preload.cjs"),
+          additionalArguments: updater ? ["--aiwm-installed-updates"] : [],
           contextIsolation: true,
           nodeIntegration: false,
           sandbox: true,
@@ -376,6 +378,25 @@ ready
     };
     const supportsLogin = app.isPackaged && (process.platform === "win32" ||
       (process.platform === "darwin" && collectorEnv.AIWM_TRANSIENT_INSTALL !== "1"));
+    if (supportsLogin) {
+      const { createAppUpdater } = require("./app-updater.cjs");
+      updater = createAppUpdater({
+        userData, current: app.getVersion(), quit: () => app.quit(),
+        confirm: async version => {
+          const { response } = await dialog.showMessageBox(win, {
+            type: "question", message: "更新到 v" + version + "？",
+            detail: "请先保存未完成的工作。下载并校验成功后，应用将自动退出、安装并重新启动。",
+            buttons: ["更新并重启", "取消"], defaultId: 0, cancelId: 1,
+          });
+          return response === 0 && !quitting;
+        },
+      });
+      ipcMain.handle("aiwm-update", async (event, action, version) => {
+        if (quitting || !win || event.sender !== win.webContents || !widget.trusted(event))
+          throw Error("请在本机主窗口中更新应用。");
+        return updater.handle(action, version);
+      });
+    }
     let silent = process.platform === "win32" && process.argv?.includes(loginFlag);
     if (supportsLogin && process.platform === "darwin") {
       try {
@@ -584,6 +605,7 @@ ready
       if (preferences.get().restoreWidget && widget.state().visible) await widget.show();
     }
     if (restoreOverlays && preferences.get().restorePet && pet.state().visible) await showPet();
+    updater?.started();
     const showDefaultWindow = () =>
       (requestedView === "widget" ? widget.show() : openMonitor()).catch(() =>
         recordStartupFailure("WINDOW_OPEN_FAILED"),
@@ -637,6 +659,7 @@ ready
 let collectorStopping = false;
 app.on("before-quit", (event) => {
   quitting = true;
+  updater?.stop();
   rememberWindow();
   widget?.close();
   if (

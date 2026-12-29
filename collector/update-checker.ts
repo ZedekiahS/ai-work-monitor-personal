@@ -1,5 +1,5 @@
 // Looks for a newer desktop release on every start and every few hours after.
-// It only reports one; downloading and installing stay with the user.
+// The desktop process handles downloads and installation after user confirmation.
 import type { Store } from "../core/store.js";
 import { fetchLatestRelease, isNewer, type Release, type UpdateStatus } from "../core/update-check.js";
 

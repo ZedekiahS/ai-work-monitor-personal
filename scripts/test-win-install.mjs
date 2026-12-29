@@ -51,6 +51,7 @@ try {
     client.send(JSON.stringify({ id: request, method: "Runtime.evaluate", params: { expression, returnByValue: true, awaitPromise: true } }));
   });
   await waitFor(() => evaluate('document.querySelector("h1")?.textContent === "我的工具"'), "tools home");
+  assert.equal(await evaluate('window.aiwmDesktop.update("status").then(s => s.phase)'), "idle");
   const statuses = await evaluate('Promise.all(["/api/overview","/api/usage","/api/sources"].map(async u => (await fetch(u)).status))');
   assert.deepEqual(statuses, [200, 200, 200]);
   assert.equal(await evaluate('fetch("/api/sources").then(r => r.json()).then(data => data.hostPlatform)'), "win32");

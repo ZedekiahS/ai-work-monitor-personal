@@ -64,6 +64,7 @@ try {
     return result;
   }
   await waitFor(() => evaluate('document.querySelector("h1")?.textContent === "我的工具"'), "tools home");
+  assert.equal(await evaluate('window.aiwmDesktop.update("status").then(s => s.phase)'), "idle");
   const links = await evaluate('Array.from(document.querySelectorAll(".tool-card"), a => a.hash)');
   for (const link of ["#overview", "#environment", "#instructions", "#skills", "#references", "#migration"]) {
     assert.ok(links.includes(link), "Missing tool " + link);

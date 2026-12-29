@@ -1,5 +1,8 @@
 const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("aiwmDesktop", {
+  ...(process.argv.includes("--aiwm-installed-updates") && {
+    update: (action, version) => ipcRenderer.invoke("aiwm-update", action, version),
+  }),
   pickDirectory: () => ipcRenderer.invoke("aiwm-pick-directory"),
   loginItem: (enabled, silent) => ipcRenderer.invoke("aiwm-login-item", enabled, silent),
   preferences: (patch) => ipcRenderer.invoke("aiwm-app-preferences", patch),
