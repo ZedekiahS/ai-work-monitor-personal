@@ -11,3 +11,12 @@
 .update-banner > span { color: #a7c7b6; flex: 1 1 320px; font-size: 13px; }
 .update-banner strong { color: var(--text); margin-right: 10px; }
 .update-banner .actions { align-items: center; flex-wrap: wrap; }
+.update-banner > [role="alert"] { color: var(--amber); overflow-wrap: anywhere; }
+.update-progress {
+  align-items: center;
+  display: inline-flex;
+  flex-wrap: wrap;
+  font-variant-numeric: tabular-nums;
+  gap: 8px;
+}
+.update-progress progress { accent-color: var(--mint); height: 8px; width: clamp(90px, 15vw, 220px); }

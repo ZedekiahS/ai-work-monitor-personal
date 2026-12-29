@@ -40,6 +40,13 @@ export type PetMotion = "left" | "right" | "fall";
 export type PetCommandValue = string | boolean | number | { id: string; label: string }[] | { id: string; gap: number };
 export type LoginItemState = { enabled: boolean; silent?: boolean; note?: string };
 export type AppStorageSummary = { items: { label: string; bytes: number; note?: string }[]; cacheBytes: number };
+export type DesktopUpdate = {
+  phase: "idle" | "downloading" | "verifying" | "installing" | "failed";
+  version?: string;
+  received?: number;
+  total?: number;
+  error?: string;
+};
 export type AppPreferences = {
   closeAction: "tray" | "quit" | "ask";
   startPage: "home" | "overview" | "last";
@@ -59,6 +66,7 @@ declare global {
       preferences?(patch?: Partial<AppPreferences>): Promise<AppPreferences>;
       onPreferencesChange?(callback: (prefs: AppPreferences) => void): () => void;
       storage?(action: "summary" | "open" | "clearCache"): Promise<AppStorageSummary>;
+      update?(action: "status" | "start" | "cancel", version?: string): Promise<DesktopUpdate>;
       onLoginItemChange?(callback: () => void): () => void;
       widget(
         action: string,

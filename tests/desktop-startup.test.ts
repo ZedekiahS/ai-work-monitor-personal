@@ -86,6 +86,7 @@ async function runStartup(
   });
   const app = Object.assign(new EventEmitter(), {
     isPackaged: options.packaged ?? true,
+    getVersion: () => "0.2.6",
     setAppUserModelId() {},
     setPath() {},
     requestSingleInstanceLock: () => options.ownsLock ?? true,
@@ -182,6 +183,13 @@ async function runStartup(
   };
   const context = {
     require(name: string) {
+      if (name === "./app-updater.cjs") return {
+        createAppUpdater: () => ({
+          started: () => actions.push("update:ready"),
+          stop: () => actions.push("update:stop"),
+          handle: (action: string) => actions.push("update:" + action),
+        }),
+      };
       if (name === "./app-preferences.cjs") {
         const mod = { exports: {} };
         vm.runInNewContext(fs.readFileSync(new URL("../desktop/app-preferences.cjs", import.meta.url), "utf8"),
@@ -685,6 +693,21 @@ test("close actions ask, cancel, quit or keep monitoring, saving no sensitive UR
       assert.doesNotMatch(value, /private/);
     }
   }
+});
+
+test("only the installed main window can start an update, never a preview, transient DMG or overlay", async () => {
+  for (const platform of ["win32", "darwin"] as const) {
+    const r = await runStartup({ platform });
+    const update = r.handles.get("aiwm-update")!;
+    assert.ok(r.actions.includes("update:ready"));
+    await assert.rejects(update({ sender: {}, trusted: true }, "start", "0.2.7"));
+    await assert.rejects(update({ sender: r.monitorContents, trusted: false }, "start", "0.2.7"));
+    assert.ok(!r.actions.includes("update:start"));
+    await update({ sender: r.monitorContents, trusted: true }, "start", "0.2.7");
+    assert.ok(r.actions.includes("update:start"));
+  }
+  for (const options of [{ packaged: false }, { platform: "darwin", outsideApplications: true }, { platform: "linux" }])
+    assert.ok(!(await runStartup(options)).handles.has("aiwm-update"));
 });
 
 test("only main window controls storage, zoom and presentation, pending notifications are not acknowledged", async () => {

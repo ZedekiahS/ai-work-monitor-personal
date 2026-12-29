@@ -51,15 +51,11 @@ export function parseRelease(value: any, platform: string, arch: string): Releas
     : undefined;
   return { version: tag.slice(1), pageUrl, downloadUrl: asset?.browser_download_url ?? pageUrl };
 }
-export async function fetchLatestRelease(
-  fetcher: typeof fetch = fetch,
-  platform: string = process.platform,
-  arch: string = process.arch,
-): Promise<Release> {
+async function latestMetadata(fetcher: typeof fetch, signal?: AbortSignal) {
   let res: Response;
   try {
     res = await fetcher(latestReleaseUrl, {
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.any([AbortSignal.timeout(15_000), ...(signal ? [signal] : [])]),
       headers: { accept: "application/vnd.github+json", "user-agent": "ai-work-monitor" },
     });
   } catch {
@@ -68,5 +64,36 @@ export async function fetchLatestRelease(
   if (!res.ok) throw Error(res.status === 403 || res.status === 429
     ? "GitHub 暂时限制了查询次数，请稍后再试"
     : `GitHub 返回 HTTP ${res.status}`);
-  return parseRelease(await res.json(), platform, arch);
+  return await res.json();
+}
+export async function fetchLatestRelease(
+  fetcher: typeof fetch = fetch,
+  platform: string = process.platform,
+  arch: string = process.arch,
+): Promise<Release> {
+  return parseRelease(await latestMetadata(fetcher), platform, arch);
+}
+
+// Re-read the official release in the desktop main process. The renderer can
+// name a version, but never supplies a download URL, executable or digest.
+export async function installerAsset(
+  current: string, version: string, platform: string, arch: string, signal: AbortSignal, fetcher = fetch,
+) {
+  if (!/^\d+\.\d+\.\d+$/.test(version) || !isNewer(version, current))
+    throw Error("只能安装比当前版本更新的正式版。");
+  const name = platform === "win32" && arch === "x64" ? `AI.Work.Monitor.Setup.${version}.exe`
+    : platform === "darwin" && (arch === "arm64" || arch === "x64") ? `AI.Work.Monitor-${version}-mac-${arch}.dmg`
+    : null;
+  if (!name) throw Error("当前平台不支持应用内更新。");
+  const release = await latestMetadata(fetcher, signal);
+  if (release?.tag_name !== "v" + version || release.draft !== false || release.prerelease !== false)
+    throw Error("最新正式版已变化，请重新检查。");
+  const url = releasesPage + "download/v" + version + "/" + name;
+  const matches = Array.isArray(release.assets) ? release.assets.filter((a: any) => a?.name === name) : [];
+  const asset = matches[0];
+  if (matches.length !== 1 || asset.state !== "uploaded" || asset.browser_download_url !== url ||
+      !Number.isSafeInteger(asset.size) || asset.size <= 0 || asset.size > 1024 ** 3 ||
+      typeof asset.digest !== "string" || !/^sha256:[a-f0-9]{64}$/.test(asset.digest))
+    throw Error("未找到可校验的本机安装包，请前往发布页核对。");
+  return { url, size: asset.size as number, sha256: asset.digest.slice(7) as string };
 }
