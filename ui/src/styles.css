@@ -87,6 +87,27 @@ input[type="checkbox"] {
   margin: 0;
   flex-shrink: 0;
 }
+input.login-switch {
+  appearance: none;
+  width: 40px;
+  height: 23px;
+  padding: 3px;
+  border: 0;
+  border-radius: 20px;
+  background: #475365;
+  cursor: pointer;
+}
+input.login-switch::after {
+  content: "";
+  display: block;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: var(--text);
+}
+input.login-switch:checked { background: var(--mint); }
+input.login-switch:checked::after { transform: translateX(17px); background: var(--panel); }
+input.login-switch:disabled { opacity: .6; cursor: wait; }
 input[type="range"] {
   padding: 0;
   accent-color: var(--mint);

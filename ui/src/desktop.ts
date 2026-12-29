@@ -38,10 +38,28 @@ export type PetMeeting = { side: "left" | "right"; visit: boolean };
 /** Which way a pet is walking or flying, or that it is falling to the ground. */
 export type PetMotion = "left" | "right" | "fall";
 export type PetCommandValue = string | boolean | number | { id: string; label: string }[] | { id: string; gap: number };
+export type LoginItemState = { enabled: boolean; silent?: boolean; note?: string };
+export type AppStorageSummary = { items: { label: string; bytes: number; note?: string }[]; cacheBytes: number };
+export type AppPreferences = {
+  closeAction: "tray" | "quit" | "ask";
+  startPage: "home" | "overview" | "last";
+  rememberWindow: boolean;
+  restorePet: boolean;
+  restoreWidget: boolean;
+  zoom: number;
+  toolOrder: string[];
+  hiddenTools: string[];
+  presentation: boolean;
+};
 declare global {
   interface Window {
     aiwmDesktop?: {
       pickDirectory?(): Promise<string | null>;
+      loginItem?(enabled?: boolean, silent?: boolean): Promise<LoginItemState | null>;
+      preferences?(patch?: Partial<AppPreferences>): Promise<AppPreferences>;
+      onPreferencesChange?(callback: (prefs: AppPreferences) => void): () => void;
+      storage?(action: "summary" | "open" | "clearCache"): Promise<AppStorageSummary>;
+      onLoginItemChange?(callback: () => void): () => void;
       widget(
         action: string,
         value?: string | boolean | number,

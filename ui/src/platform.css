@@ -263,6 +263,7 @@
   transition: border-color .15s ease, background-color .15s ease;
 }
 .tool-environment { --tool-color: #7bbaff; }
+.tool-space { --tool-color: #a4d88b; }
 .tool-instructions { --tool-color: #f3b870; }
 .tool-skills { --tool-color: #b499ff; }
 .tool-mcp { --tool-color: #68dec4; }

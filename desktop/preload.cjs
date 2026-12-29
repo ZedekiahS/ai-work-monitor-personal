@@ -1,6 +1,19 @@
 const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("aiwmDesktop", {
   pickDirectory: () => ipcRenderer.invoke("aiwm-pick-directory"),
+  loginItem: (enabled, silent) => ipcRenderer.invoke("aiwm-login-item", enabled, silent),
+  preferences: (patch) => ipcRenderer.invoke("aiwm-app-preferences", patch),
+  onPreferencesChange: (callback) => {
+    const listener = (_event, prefs) => callback(prefs);
+    ipcRenderer.on("aiwm-preferences-changed", listener);
+    return () => ipcRenderer.removeListener("aiwm-preferences-changed", listener);
+  },
+  storage: (action) => ipcRenderer.invoke("aiwm-app-storage", action),
+  onLoginItemChange: (callback) => {
+    const listener = () => callback();
+    ipcRenderer.on("aiwm-login-item-changed", listener);
+    return () => ipcRenderer.removeListener("aiwm-login-item-changed", listener);
+  },
   widget: (action, value) => ipcRenderer.invoke("aiwm-widget", action, value),
   pet: (action, value) => ipcRenderer.invoke("aiwm-pet", action, value),
   onPetState: (callback) => {

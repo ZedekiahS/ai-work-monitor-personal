@@ -18,6 +18,7 @@ import { SkillsPage } from "./skills";
 import { McpPage } from "./mcp";
 import { ProcessesPage } from "./processes";
 import { ModelTestPage } from "./model-test";
+import { SpaceCleanupPage } from "./space-cleanup";
 import { SessionReferencesPage } from "./session-references";
 import { EnvironmentMigrationPage } from "./environment-migration";
 import { UsageWidget } from "./widget";
@@ -25,6 +26,8 @@ import { PetWindow } from "./pet";
 import { PetTalkWindow } from "./pet-talk";
 import { PetPage } from "./pet-page";
 import { UpdateBanner } from "./update";
+import { AppPreferencesProvider, useAppPreferences } from "./app-preferences";
+import { AppSettingsPage, PresentationScreen } from "./app-settings";
 import { MyTools, WorkspaceNav, navigation, tools } from "./workspace";
 
 const isMonitor = (id: string) =>
@@ -34,7 +37,7 @@ function readRoute(previousMonitor = "", visitedInstructions = false) {
   const id = hash.split("?")[0];
   if (isMonitor(id)) return { tool: "monitor", monitor: hash, hash, visitedInstructions };
   return {
-    tool: tools.some((item) => item.id === id) ? id : "home",
+    tool: id === "app-settings" || tools.some((item) => item.id === id) ? id : "home",
     monitor: previousMonitor,
     visitedInstructions: visitedInstructions || id === "instructions",
     hash,
@@ -81,6 +84,7 @@ function EnvironmentTool({ hash }: { hash: string }) {
   );
 }
 function Platform() {
+  const { prefs: { presentation } } = useAppPreferences();
   const [route, setRoute] = useState(() => readRoute());
   const [companyEnabled, setCompanyEnabled] = useState(
     () =>
@@ -101,15 +105,18 @@ function Platform() {
   useLayoutEffect(() => {
     document.getElementById("main")?.focus({ preventScroll: true });
     window.scrollTo(0, 0);
-    const title =
+    const title = route.tool === "app-settings" ? "应用设置" :
       tools.find((tool) => tool.id === route.tool)?.title || "我的工具";
-    document.title =
+    document.title = presentation ? "AI Work Monitor · 演示模式" :
       route.tool === "monitor"
         ? `${navigation.find((item) => item.id === route.monitor.split("?")[0])?.title || "任务"} · AI Monitor`
         : title;
-  }, [route]);
-  return (
+  }, [route, presentation]);
+  return <>
+    {presentation && <PresentationScreen />}
     <div
+      hidden={presentation}
+      inert={presentation}
       className={`app-shell platform-shell ${collapsed ? "rail-compact" : ""}`}
     >
       <a
@@ -132,6 +139,11 @@ function Platform() {
         }}
       />
       <UpdateBanner />
+      {route.tool === "app-settings" && (
+        <div className="platform-content">
+          <AppSettingsPage section={new URLSearchParams(route.hash.split("?")[1]).get("section") ?? undefined} />
+        </div>
+      )}
       {route.tool === "home" && (
         <div className="platform-content">
           <MyTools monitor={route.monitor} />
@@ -140,6 +152,11 @@ function Platform() {
       {route.tool === "environment" && (
         <div className="platform-content">
           <EnvironmentTool hash={route.hash} />
+        </div>
+      )}
+      {route.tool === "space" && (
+        <div className="platform-content">
+          <main id="main" tabIndex={-1}><SpaceCleanupPage /></main>
         </div>
       )}
       {route.visitedInstructions && (
@@ -183,7 +200,7 @@ function Platform() {
         <Monitor route={route.monitor} visible={route.tool === "monitor"} onEnableCompany={enableCompany} />
       )}
     </div>
-  );
+  </>;
 }
 function Monitor({ route, visible, onEnableCompany }: { route: string; visible: boolean; onEnableCompany: () => void }) {
   const [page, search] = route.split("?");
@@ -488,7 +505,7 @@ export function App() {
       ) : view === "pet-talk" ? (
         <PetTalkWindow />
       ) : (
-        <Platform />
+        <AppPreferencesProvider><Platform /></AppPreferencesProvider>
       )}
     </ErrorBoundary>
   );

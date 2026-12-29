@@ -18,7 +18,6 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { PreferenceControls } from "./preference-controls";
 import { AlertSettingsPanel } from "./alert-settings";
-import { UpdateSettingsPanel } from "./update";
 import { BreakSettingsPanel } from "./break-settings";
 import { changedPreferences, guardPreferencePatch, preferencePatch, preferencesOf, previewPreferences } from "./preferences";
 import {
@@ -1469,16 +1468,16 @@ export function SettingsPage({
         <div>
           <h1>监控设置</h1>
         </div>
-        {desktopBridge() && <Button onClick={() => desktopBridge()!.widget("show").catch(() => notify("浮窗未能打开，请重试。", true))}>打开用量浮窗</Button>}
-        <Button
-          icon="refresh"
-          disabled={!!busy}
-          onClick={() =>
-            action("/api/scan", undefined, "已请求扫描，进度会自动更新")
-          }
-        >
-          重新扫描来源
-        </Button>
+        <div className="actions">
+          {desktopBridge() && <Button onClick={() => desktopBridge()!.widget("show").catch(() => notify("浮窗未能打开，请重试。", true))}>打开用量浮窗</Button>}
+          <Button
+            icon="refresh"
+            disabled={!!busy}
+            onClick={() => action("/api/scan", undefined, "已请求扫描，进度会自动更新")}
+          >
+            重新扫描来源
+          </Button>
+        </div>
       </div>
       {r.error && <ErrorBox message={r.error} onRetry={r.refresh} />}{" "}
       {r.data?.hookCleanupError && (
@@ -1642,7 +1641,6 @@ export function SettingsPage({
                 }}
               />
             )}
-            <UpdateSettingsPanel notify={notify} />
             {r.data && (
               <BreakSettingsPanel
                 settings={r.data}
@@ -1739,7 +1737,6 @@ export function SettingsPage({
                 <p className="muted">
                   关闭窗口后继续监控。需要停止时，在任务栏托盘菜单选择“退出并停止本产品采集”。
                 </p>
-                <p className="panel-note">登录时启动可在托盘菜单中设置。</p>
               </Panel>
 
               <Panel

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { compact, number, useResource, type Overview } from "./api";
 import { Icon } from "./components";
+import { useAppPreferences } from "./app-preferences";
 import { MonitorArt } from "./monitor-art";
 import { collectionStatus } from "./observation";
 import { version } from "../../package.json";
@@ -12,8 +13,13 @@ export const navigation = [
   { id: "processes", title: "电脑占用", description: "Codex Claude MCP CPU 内存 残留进程" },
   { id: "accounts", title: "账号与设备" },
   { id: "company", title: "公司空间" },
-  { id: "settings", title: "监控设置" },
+  { id: "settings", title: "监控设置", description: "采集频率 数据来源 额度提醒 休息提醒 预算 免打扰" },
 ];
+
+const appSettings = {
+  id: "app-settings", title: "应用设置", icon: "settings",
+  description: "开机自启 开机启动 登录时启动 关闭窗口 托盘 启动页面 演示模式 缩放 存储 缓存 工具管理 隐藏 排序 更新",
+};
 
 export const tools = [
   {
@@ -21,6 +27,12 @@ export const tools = [
     title: "环境检查",
     icon: "environment",
     description: "检查日志目录、采集状态和本机 CLI",
+  },
+  {
+    id: "space",
+    title: "空间清理",
+    icon: "space",
+    description: "只读扫描项目磁盘占用，隔离与恢复文件",
   },
   {
     id: "instructions",
@@ -65,6 +77,82 @@ export const tools = [
     description: "用 GPT 娘和 Claude 娘显示 AI 状态",
   },
 ] as const;
+
+function useToolList() {
+  const { prefs, update, saving } = useAppPreferences();
+  // Drop retired IDs, keep each tool once and append new tools in their default order.
+  const ids = new Set([...prefs.toolOrder, ...tools.map(tool => tool.id)]);
+  const all = Array.from(ids, id => tools.find(tool => tool.id === id)).filter(tool => tool !== undefined);
+  const visible = all.filter(tool => !prefs.hiddenTools.includes(tool.id));
+  return { all, visible, update, saving };
+}
+
+export function ToolOrderSettings() {
+  const { all, visible, update, saving } = useToolList();
+  const [drag, setDrag] = useState<{ from: number; over: number } | null>(null);
+  const isDefault = visible.length === tools.length && all.every((tool, i) => tool === tools[i]);
+  function move(from: number, to: number) {
+    if (saving || from === to || to < 0 || to >= all.length) return;
+    const order = all.map(tool => tool.id);
+    order.splice(to, 0, ...order.splice(from, 1));
+    void update({ toolOrder: order });
+  }
+  return <section className="app-pref-section tool-order" aria-label="工具管理">
+    <div className="between">
+      <h2>工具管理</h2>
+      <button type="button" className="text-button" disabled={saving || isDefault}
+        onClick={() => void update({ toolOrder: [], hiddenTools: [] })}>
+        <Icon name="refresh" size={14}/>恢复默认
+      </button>
+    </div>
+    <p>拖动调整首页和侧栏顺序。隐藏的工具仍可通过搜索打开。</p>
+    <ol aria-label="工具顺序">
+      {all.map((tool, i) => {
+        const shown = visible.includes(tool);
+        const insert = drag && drag.over === i && drag.from !== i;
+        return <li key={tool.id} className={`tool-${tool.id}`}
+          data-insert={insert ? (drag.from < i ? "after" : "before") : undefined}
+          data-hidden={!shown || undefined}
+          onDragOver={event => {
+            if (!drag || saving) return;
+            event.preventDefault();
+            event.dataTransfer.dropEffect = "move";
+            if (drag.over !== i) setDrag({ ...drag, over: i });
+          }}
+          onDrop={event => {
+            if (!drag) return;
+            event.preventDefault();
+            move(drag.from, i);
+            setDrag(null);
+          }}>
+          <div className="tool-grip" title="拖动排序" draggable={!saving}
+            onDragStart={event => {
+              event.dataTransfer.effectAllowed = "move";
+              event.dataTransfer.setData("application/x-aiwm-tool", tool.id);
+              setDrag({ from: i, over: i });
+            }} onDragEnd={() => setDrag(null)}>
+            <Icon name={tool.icon} size={18}/>{tool.title}
+          </div>
+          {[-1, 1].map(step => {
+            const direction = step < 0 ? "上移" : "下移";
+            return <button key={step} type="button" className="icon-button" title={direction}
+              aria-label={direction + tool.title} aria-disabled={saving || !all[i + step]}
+              onClick={() => move(i, i + step)}>
+              <Icon name="chevron" size={16}/>
+            </button>;
+          })}
+          <input className="login-switch" type="checkbox" role="switch" aria-label={"显示" + tool.title}
+            aria-disabled={saving} checked={shown} onChange={event => {
+              if (saving) return;
+              const checked = event.currentTarget.checked;
+              const hiddenTools = all.filter(item => item === tool ? !checked : !visible.includes(item));
+              void update({ hiddenTools: hiddenTools.map(item => item.id) });
+            }}/>
+        </li>;
+      })}
+    </ol>
+  </section>;
+}
 
 const home = { id: "home", title: "我的工具", icon: "tools" };
 const logo = new URL("../../desktop/assets/icon.png", import.meta.url).href;
@@ -132,10 +220,11 @@ export function WorkspaceNav({ current, companyEnabled, collapsed, onToggle }: {
   }, [drawerOpen]);
   const monitor = navigation.filter(item => item.id !== "company" || companyEnabled || current === "company")
     .map(item => ({ ...item, icon: item.id }));
-  const settings = monitor.find(item => item.id === "settings")!;
-  const pages = monitor.filter(item => item !== settings);
+  const { all, visible } = useToolList();
+  const { prefs: { presentation } } = useAppPreferences();
   const collapseLabel = collapsed ? "展开侧栏" : "收起侧栏";
   useEffect(() => {
+    if (presentation) return;
     const shortcut = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         const target = event.target as HTMLElement | null;
@@ -148,7 +237,7 @@ export function WorkspaceNav({ current, companyEnabled, collapsed, onToggle }: {
     };
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, []);
+  }, [presentation]);
   const link = (item: Destination) => (
     <a className={monitor.some(page => page.id === item.id) ? "monitor-link" : "tool-link"}
       href={"#" + item.id} key={item.id} title={item.title} aria-label={item.title}
@@ -170,12 +259,12 @@ export function WorkspaceNav({ current, companyEnabled, collapsed, onToggle }: {
     {link(home)}
     <div className="nav-group" role="group" aria-label="AI Monitor">
       <p>AI Monitor</p>
-      {pages.map(link)}
+      {monitor.map(link)}
     </div>
-    <div className="nav-group" role="group" aria-label="管理工具">
+    {visible.length > 0 && <div className="nav-group" role="group" aria-label="管理工具">
       <p>管理工具</p>
-      {tools.map(link)}
-    </div>
+      {visible.map(link)}
+    </div>}
   </>;
   return <>
     <nav className="tool-rail" aria-label="工具导航">
@@ -183,7 +272,7 @@ export function WorkspaceNav({ current, companyEnabled, collapsed, onToggle }: {
       {search}
       <div className="nav-body">{links}</div>
       <div className="rail-footer">
-        {link(settings)}
+        {link(appSettings)}
         <button className="icon-button" aria-label={collapseLabel} aria-expanded={!collapsed} title={collapseLabel} onClick={onToggle}>
           <Icon name="rail" size={17}/>
         </button>
@@ -200,11 +289,11 @@ export function WorkspaceNav({ current, companyEnabled, collapsed, onToggle }: {
           <button className="icon-button" aria-label="关闭导航" onClick={() => mobileNav.current?.close()}><Icon name="close"/></button>
         </div>
         {links}
-        {link(settings)}
+        {link(appSettings)}
       </nav>
     </dialog>}
-    {searching && <QuickJump items={[home, ...pages, { id: "history", title: "任务历史", icon: "history" },
-      { id: "search", title: "搜索对话", icon: "search", description: "全文搜索 会话内容 聊天记录" }, ...tools, settings]}
+    {searching && <QuickJump items={[home, ...monitor, { id: "history", title: "任务历史", icon: "history" },
+      { id: "search", title: "搜索对话", icon: "search", description: "全文搜索 会话内容 聊天记录" }, ...all, appSettings]}
       onClose={() => setSearching(false)} />}
   </>;
 }
@@ -249,6 +338,7 @@ function MonitorSummary({ monitor }: { monitor: string }) {
 }
 
 export function MyTools({ monitor }: { monitor: string }) {
+  const { visible } = useToolList();
   const [list, setList] = useState(() => localStorage.getItem("aiwm-tools-view") === "list");
   const [today, setToday] = useState(() => new Date());
   useEffect(() => {
@@ -264,18 +354,22 @@ export function MyTools({ monitor }: { monitor: string }) {
     </div>
     <MonitorSummary monitor={monitor} />
     <div className="directory-heading">
-      <h2>管理工具</h2>
-      <div className="view-switch" role="group" aria-label="工具布局">
+      <div className="actions">
+        <h2>管理工具</h2>
+        <a className="text-button" href="#app-settings?section=tools" aria-label="编辑工具列表">编辑</a>
+      </div>
+      {visible.length > 0 && <div className="view-switch" role="group" aria-label="工具布局">
         {["网格视图", "列表视图"].map((label, i) => (
           <button key={label} aria-label={label} title={label} aria-pressed={list === !!i}
             onClick={() => { setList(!!i); localStorage.setItem("aiwm-tools-view", i ? "list" : "grid"); }}>
             <Icon name={i ? "list" : "tools"} size={16} />
           </button>
         ))}
-      </div>
+      </div>}
     </div>
+    {!visible.length ? <p className="muted">所有工具已隐藏，点击「编辑」重新显示。</p> :
     <div className={list ? "tool-cards list-view" : "tool-cards"}>
-      {tools.map(tool => (
+      {visible.map(tool => (
         <a key={tool.id} className={`tool-card tool-${tool.id}`} href={"#" + tool.id}>
           <span className="tool-card-icon"><Icon name={tool.icon} size={24} /></span>
           <h3>{tool.title}</h3>
@@ -283,7 +377,7 @@ export function MyTools({ monitor }: { monitor: string }) {
           <Icon name="arrow" size={18} />
         </a>
       ))}
-    </div>
+    </div>}
     <footer className="home-footer"><Icon name="shield" size={15} /> 本机工作区 <span>AI Work Monitor v{version}</span></footer>
   </main>;
 }

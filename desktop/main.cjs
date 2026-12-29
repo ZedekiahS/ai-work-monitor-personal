@@ -10,6 +10,8 @@ const {
   dialog,
   ipcMain,
   powerMonitor,
+  screen,
+  session,
 } = require("electron");
 const { spawn, execFile } = require("node:child_process");
 const path = require("node:path");
@@ -17,6 +19,9 @@ const fs = require("node:fs");
 const crypto = require("node:crypto");
 const { createWidget } = require("./widget.cjs");
 const { createPet } = require("./pet.cjs");
+const { createAppPreferences } = require("./app-preferences.cjs");
+const { createAppStorage } = require("./app-storage.cjs");
+const loginFlag = "--aiwm-login-hidden";
 const requestedView =
   process.env.AIWM_DEFAULT_VIEW === "widget" ||
   process.argv?.includes("--widget")
@@ -28,7 +33,16 @@ let pendingView = requestedView,
 let win,
   tray,
   child,
+  preferences,
+  secondLaunch = false,
   quitting = false;
+function rememberWindow() {
+  try {
+    preferences?.remember(win);
+  } catch {
+    recordStartupFailure("WINDOW_STATE_SAVE_FAILED");
+  }
+}
 const launchToken = crypto.randomBytes(32).toString("base64url");
 let base = "";
 let startupFailure = "",
@@ -79,8 +93,9 @@ function loginShellPath() {
   });
 }
 // Give Windows an explicit identity instead of inheriting the launcher/Electron identity.
+const appId = "local.ai.work.monitor";
 if (process.platform === "win32")
-  app.setAppUserModelId("local.ai.work.monitor");
+  app.setAppUserModelId(appId);
 const appIcon = path.join(__dirname, "assets", process.platform === "win32" ? "icon.ico" : "icon.png");
 if (process.env.AIWM_USER_DATA_DIR)
   app.setPath("userData", path.resolve(process.env.AIWM_USER_DATA_DIR));
@@ -93,6 +108,8 @@ if (!ownsSingleInstanceLock) {
   app.quit();
 } else {
   app.on("second-instance", (_event, _argv, _cwd, data) => {
+    if (_argv.includes(loginFlag)) return;
+    secondLaunch = true;
     pendingView = data?.view === "widget" ? "widget" : "monitor";
     const opening = pendingView === "widget" ? widget?.show() : openMonitor?.();
     opening?.catch(() => recordStartupFailure("WINDOW_OPEN_FAILED"));
@@ -283,6 +300,10 @@ ready
       return;
     }
     base = `http://127.0.0.1:${port}`;
+    const userData = app.getPath("userData");
+    preferences = createAppPreferences(userData, recordStartupFailure);
+    const storage = createAppStorage({ userData, data, shell, session: session.defaultSession });
+    let presentation = false;
     openMonitor = async (page) => {
       if (win) {
         if (win.isMinimized()) win.restore();
@@ -291,11 +312,9 @@ ready
         if (page) await win.loadURL(base + "/#" + page);
         return;
       }
+      const bounds = preferences.windowOptions(screen);
       win = new BrowserWindow({
-        width: 1440,
-        height: 940,
-        minWidth: 900,
-        minHeight: 640,
+        ...bounds,
         title: "AI Work Monitor",
         icon: appIcon,
         backgroundColor: "#0b1114",
@@ -305,6 +324,8 @@ ready
           contextIsolation: true,
           nodeIntegration: false,
           sandbox: true,
+          zoomMode: "isolated",
+          zoomFactor: preferences.get().zoom / 100,
         },
       });
       win.webContents.setWindowOpenHandler(({ url }) => {
@@ -320,14 +341,50 @@ ready
       win.webContents.on("will-navigate", (event, url) => {
         if (new URL(url).origin !== base) event.preventDefault();
       });
+      if (process.platform === "win32" && bounds.x !== undefined) {
+        // At 125% scaling Chromium expands constructor bounds by the frame.
+        // Apply the saved outer rectangle, compensating for DIP rounding once.
+        const { x, y, width, height } = bounds;
+        win.setBounds({ x, y, width, height });
+        const actual = win.getBounds();
+        if (actual.width > width || actual.height > height) {
+          win.setBounds({ x, y, width: width - Number(actual.width > width),
+            height: height - Number(actual.height > height) });
+        }
+      }
+      if (preferences.maximized()) win.maximize();
       win.on("close", (event) => {
-        if (!quitting) {
-          event.preventDefault();
+        if (quitting) return;
+        event.preventDefault();
+        let action = preferences.get().closeAction;
+        if (action === "ask") {
+          const choice = dialog.showMessageBoxSync(win, {
+            type: "question", message: "关闭 AI Work Monitor？",
+            buttons: ["收进托盘，继续监控", "退出并停止监控", "取消"],
+            defaultId: 0, cancelId: 2, noLink: true,
+          });
+          if (choice === 2) return;
+          action = choice === 1 ? "quit" : "tray";
+        }
+        if (action === "quit") app.quit();
+        else {
+          rememberWindow();
           win.hide();
         }
       });
-      await win.loadURL(base + "/?launch=" + launchToken + "#" + (page || "home"));
+      await win.loadURL(base + "/?launch=" + launchToken + "#" + (page || preferences.startPage()));
     };
+    const supportsLogin = app.isPackaged && (process.platform === "win32" ||
+      (process.platform === "darwin" && collectorEnv.AIWM_TRANSIENT_INSTALL !== "1"));
+    let silent = process.platform === "win32" && process.argv?.includes(loginFlag);
+    if (supportsLogin && process.platform === "darwin") {
+      try {
+        silent = preferences.getSilentLogin() && app.getLoginItemSettings().wasOpenedAtLogin;
+      } catch {
+        recordStartupFailure("LOGIN_ITEM_READ_FAILED");
+      }
+    }
+    const restoreOverlays = !silent || secondLaunch;
     widget = createWidget({
       electron: require("electron"),
       base,
@@ -341,6 +398,7 @@ ready
     });
     const pet = createPet({
       electron: require("electron"),
+      restoreVisible: restoreOverlays && preferences.get().restorePet,
       base,
       launchToken,
       userData: app.getPath("userData"),
@@ -352,26 +410,75 @@ ready
       reportError: recordStartupFailure,
     });
     const showPet = () => pet.show().catch(() => recordStartupFailure("PET_OPEN_FAILED"));
+    // Only the installed app may own the user's login entry. Never register
+    // electron.exe or a transient macOS disk-image path during development.
+    let loginMenu;
+    function readLoginItem() {
+      const settings = app.getLoginItemSettings();
+      let enabled = settings.openAtLogin;
+      let silent = preferences.getSilentLogin();
+      let note = "";
+      if (process.platform === "win32") {
+        // openAtLogin alone does not account for Task Manager disabling an entry.
+        const own = settings.launchItems.find(item =>
+          item.scope === "user" && item.name.toLowerCase() === appId);
+        enabled = own?.enabled ?? false;
+        silent = own?.args?.includes(loginFlag) ?? false;
+        if (settings.launchItems.some(item => item !== own && item.enabled))
+          note = "Windows 还有其他启动项会打开本应用，请在系统启动应用中核对。";
+        else if (own && !enabled)
+          note = "已在 Windows 启动应用中禁用。";
+      } else if (settings.status === "requires-approval") {
+        note = "请在 macOS 系统设置的「登录项」中允许本应用。";
+      }
+      if (loginMenu) loginMenu.checked = enabled;
+      return { enabled, note, silent };
+    }
+    function loginItem(value, silent) {
+      if (!supportsLogin) {
+        if (value === undefined) return null;
+        throw Error("请在安装版中设置开机自启。");
+      }
+      if (value !== undefined && typeof value !== "boolean") throw Error("开机自启参数无效。");
+      if (silent !== undefined && (typeof silent !== "boolean" || value !== true))
+        throw Error("登录方式无效。");
+      const current = readLoginItem();
+      if (value === undefined || (current.enabled === value &&
+          (silent === undefined || silent === current.silent))) return current;
+      // A stale "silent" change must not re-enable a login item disabled by Windows.
+      if (silent !== undefined && !current.enabled) throw Error("开机自启已关闭。");
+      if (process.platform === "win32") {
+        app.setLoginItemSettings({ openAtLogin: value, args: value && silent !== false ? [loginFlag] : [] });
+      } else if (silent !== undefined) preferences.setSilentLogin(silent);
+      else app.setLoginItemSettings({ openAtLogin: value });
+      const result = readLoginItem();
+      if (result.enabled !== value || (silent !== undefined && silent !== result.silent))
+        throw Error(result.note || "开机自启更改未生效，请检查系统设置。");
+      return result;
+    }
+    ipcMain.handle("aiwm-login-item", async (event, value, silent) => {
+      if (!win || event.sender !== win.webContents || !widget.trusted(event))
+        throw Error("请在本机主窗口中设置开机自启。");
+      return loginItem(value, silent);
+    });
+    ipcMain.handle("aiwm-app-storage", async (event, action) => {
+      if (!win || event.sender !== win.webContents || !widget.trusted(event))
+        throw Error("请在本机主窗口中管理存储。");
+      return storage(action);
+    });
     ipcMain.handle("aiwm-pick-directory", async (event) => {
       if (!win || event.sender !== win.webContents || !widget.trusted(event))
         throw Error("请从本机主窗口选择文件夹。");
       const result = await dialog.showOpenDialog(win, { properties: ["openDirectory"] });
       return result.canceled ? null : result.filePaths[0] ?? null;
     });
-    if (pendingView === "widget") await widget.show();
-    else {
-      await openMonitor();
-      if (widget.state().visible) await widget.show();
-    }
-    if (pet.state().visible) await showPet();
     const trayIconSize = process.platform === "darwin" ? 18 : 32;
     const icon = nativeImage
       .createFromPath(path.join(__dirname, "assets", "icon.png"))
       .resize({ width: trayIconSize, height: trayIconSize });
     tray = new Tray(icon);
-    tray.setToolTip("AI Work Monitor · 关闭窗口后继续本机采集");
-    tray.setContextMenu(
-      Menu.buildFromTemplate([
+    tray.setToolTip("AI Work Monitor");
+    const menu = Menu.buildFromTemplate([
         {
           label: "打开主窗口",
           click: () =>
@@ -380,22 +487,35 @@ ready
             ),
         },
         {
-          label: "显示用量浮窗",
+          id: "show-widget", label: "显示用量浮窗",
           click: () =>
             widget
               .show()
               .catch(() => recordStartupFailure("WIDGET_OPEN_FAILED")),
         },
         {
-          label: "显示桌宠",
+          id: "show-pet", label: "显示桌宠",
           click: showPet,
         },
-        {
-          label: "登录时启动（可选）",
+        ...(supportsLogin ? [{
+          id: "login-item",
+          label: "开机自启",
           type: "checkbox",
-          checked: app.getLoginItemSettings().openAtLogin,
-          click: (item) =>
-            app.setLoginItemSettings({ openAtLogin: item.checked }),
+          click: (item) => {
+            try {
+              loginItem(item.checked);
+            } catch {
+              dialog.showErrorBox("开机自启更改未生效", "请在应用设置中核对开机自启状态。");
+            }
+            win?.webContents.send("aiwm-login-item-changed");
+          },
+        }] : []),
+        {
+          id: "presentation", label: "演示模式", type: "checkbox",
+          click: item => changePresentation(item.checked).catch(() => {
+            item.checked = presentation;
+            dialog.showErrorBox("无法切换演示模式", "请打开应用设置重试。");
+          }),
         },
         { type: "separator" },
         {
@@ -405,8 +525,65 @@ ready
             app.quit();
           },
         },
-      ]),
-    );
+      ]);
+    const snapshot = () => ({ ...preferences.get(), presentation });
+    let switching = false;
+    async function changePresentation(value) {
+      if (typeof value !== "boolean" || switching) throw Error("演示模式切换失败。");
+      if (value === presentation) return;
+      switching = true;
+      const control = menu.items.find(item => item.id === "presentation");
+      control.enabled = false;
+      try {
+        await Promise.all([widget.setPresentation(value), pet.setPresentation(value)]);
+        presentation = value;
+        control.checked = value;
+        for (const item of menu.items) {
+          if (item.id === "show-pet" || item.id === "show-widget") item.enabled = !value;
+        }
+        win?.webContents.send("aiwm-preferences-changed", snapshot());
+      } catch (error) {
+        await Promise.allSettled([widget.setPresentation(presentation), pet.setPresentation(presentation)]);
+        throw error;
+      } finally {
+        switching = false;
+        control.enabled = true;
+      }
+    }
+    ipcMain.handle("aiwm-app-preferences", async (event, patch) => {
+      if (!win || event.sender !== win.webContents || !widget.trusted(event))
+        throw Error("请在本机主窗口中管理应用设置。");
+      if (patch !== undefined) {
+        if (patch && Object.hasOwn(patch, "presentation") && Object.keys(patch).length === 1)
+          await changePresentation(patch.presentation);
+        else {
+          preferences.update(patch);
+          if (patch.zoom !== undefined) win.webContents.setZoomFactor(patch.zoom / 100);
+        }
+      }
+      return snapshot();
+    });
+    loginMenu = menu.items.find(item => item.id === "login-item");
+    if (loginMenu) {
+      const refreshLoginMenu = () => {
+        try {
+          readLoginItem();
+          loginMenu.enabled = true;
+        } catch {
+          loginMenu.enabled = false;
+          recordStartupFailure("LOGIN_ITEM_READ_FAILED");
+        }
+      };
+      refreshLoginMenu();
+      menu.on("menu-will-show", refreshLoginMenu);
+    }
+    tray.setContextMenu(menu);
+    if (pendingView === "widget") await widget.show();
+    else if (restoreOverlays) {
+      await openMonitor(process.argv?.includes("--app-settings") ? "app-settings" : undefined);
+      if (preferences.get().restoreWidget && widget.state().visible) await widget.show();
+    }
+    if (restoreOverlays && preferences.get().restorePet && pet.state().visible) await showPet();
     const showDefaultWindow = () =>
       (requestedView === "widget" ? widget.show() : openMonitor()).catch(() =>
         recordStartupFailure("WINDOW_OPEN_FAILED"),
@@ -423,14 +600,16 @@ ready
     }, 15000).unref();
     const shown = new Set();
     setInterval(async () => {
+      if (presentation || switching) return;
       try {
         const r = await fetch(base + "/api/notifications", {
           headers: { Authorization: "Bearer " + launchToken },
           signal: AbortSignal.timeout(1000),
         });
-        if (!r.ok) return;
+        if (!r.ok || presentation || switching) return;
         const { items } = await r.json();
         for (const item of items) {
+          if (presentation || switching) return;
           if (shown.has(item.id)) continue;
           shown.add(item.id);
           if (Notification.isSupported()) {
@@ -458,6 +637,7 @@ ready
 let collectorStopping = false;
 app.on("before-quit", (event) => {
   quitting = true;
+  rememberWindow();
   widget?.close();
   if (
     child &&

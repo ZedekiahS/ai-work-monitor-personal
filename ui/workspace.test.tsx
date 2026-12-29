@@ -31,6 +31,9 @@ test("home uses today's lower bound and full task counts, then clears them on co
     Reflect.deleteProperty(globalThis, "localStorage");
   });
   await act(async () => { app = create(<MyTools monitor="history" />); });
+  const space = app.root.findByProps({ href: "#space" });
+  assert.equal(text(space.findByType("h3")), "空间清理");
+  assert.match(text(space.findByType("p")), /只读/);
   const summary = () => app.root.findByProps({ className: "monitor-summary" });
   assert.match(text(summary()), /监控已启用/);
   assert.deepEqual(summary().findAllByType("strong").map(text), ["12K", "7", "5"]);
@@ -57,6 +60,7 @@ test("quick jump respects hidden company space and IME composition, and opens ta
     app = create(<WorkspaceNav current="history" companyEnabled={false} collapsed={true} onToggle={() => {}} />);
   });
   assert.equal(app.root.findByProps({ "aria-current": "page" }).props.href, "#live");
+  assert.equal(app.root.findByProps({ "aria-label": "空间清理" }).props.href, "#space");
   await act(async () => {
     const editing = Object.assign(new Event("keydown", { cancelable: true }), { key: "k", ctrlKey: true });
     Object.defineProperty(editing, "target", { value: { closest: (selector: string) => selector.includes("textarea") } });
@@ -79,4 +83,28 @@ test("quick jump respects hidden company space and IME composition, and opens ta
   assert.equal(location.hash, "#home");
   press("Enter");
   assert.equal(location.hash, "#history");
+  await act(async () => search.props.onChange({ target: { value: "磁盘" } }));
+  assert.deepEqual(results(), ["空间清理"]);
+  press("Enter");
+  assert.equal(location.hash, "#space");
+  assert.equal(app.root.findByProps({ className: "rail-footer" }).findByProps({ "aria-label": "应用设置" }).props.href, "#app-settings");
+  assert.equal(app.root.findByProps({ "aria-label": "AI Monitor" }).findByProps({ "aria-label": "监控设置" }).props.href, "#settings");
+  for (const [value, title, hash] of [
+    ["开机自启", "应用设置", "#app-settings"],
+    ["演示模式", "应用设置", "#app-settings"],
+    ["存储", "应用设置", "#app-settings"],
+    ["监控设置", "监控设置", "#settings"],
+    ["采集频率", "监控设置", "#settings"],
+  ]) {
+    await act(async () => app.root.findByType("dialog").props.onClose());
+    await act(async () => {
+      win.dispatchEvent(Object.assign(new Event("keydown"), { key: "k", ctrlKey: true }));
+    });
+    const input = app.root.findByProps({ role: "combobox" });
+    await act(async () => input.props.onChange({ target: { value } }));
+    assert.deepEqual(results(), [title]);
+    location.hash = "#home";
+    input.props.onKeyDown({ key: "Enter", nativeEvent: {}, preventDefault() {} });
+    assert.equal(location.hash, hash);
+  }
 });

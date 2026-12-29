@@ -39,6 +39,7 @@ import { checkInstructions } from "./instructions-check.js";
 import { instructionProfiles } from "../core/instruction-profiles.js";
 import { InstructionConflict, ProjectInstructions } from "./project-instructions.js";
 import { projectDirectory } from "./project-names.js";
+import { spaceDirectory, SpaceScanner } from "./space-cleanup.js";
 import { PetSkins } from "./pet-skins.js";
 import { ClaudeWaits } from "./claude-waits.js";
 import { clientLink } from "./client-link.js";
@@ -89,6 +90,7 @@ if (fs.existsSync(existingFile)) {
 await receiveDesktopKey();
 const store = new Store(dataDir);
 const projectInstructions = new ProjectInstructions(dataDir);
+const space = new SpaceScanner(() => spaceDirectory(store.db, store.getSetting<string[]>("instructionProjects", [])), dataDir, store.db);
 const mcpManager = new McpManager(dataDir);
 const petSkins = new PetSkins(path.join(dataDir, "pets"));
 const claudeWaits = new ClaudeWaits(dataDir);
@@ -650,6 +652,10 @@ const server = http.createServer(async (req, res) => {
         json(res, 200, store.usageReport(url.searchParams));
         return;
       }
+      if (p === "/api/space/projects") return json(res, 200, space.projects());
+      if (p === "/api/space/status") return json(res, 200, space.status());
+      if (p === "/api/space/images") return json(res, 200, space.imageStatus());
+      if (p === "/api/space/quarantine") return json(res, 200, await space.history());
       if (p === "/api/environment/projects" || p === "/api/instructions/projects") {
         const recent = p === "/api/instructions/projects" ? store.getSetting<string[]>("instructionProjects", []) : [];
         const monitored = [...store.projectFolders().values()].sort();
@@ -805,6 +811,13 @@ const server = http.createServer(async (req, res) => {
       const v = await body(req, p === "/api/migration/preview" ? migrationLimits.requestBytes :
         p === "/api/instructions/save" ? 6 * 1024 * 1024 + 8192 : undefined);
       if (maintenance || shuttingDown) { json(res, 503, { error: "监控服务正在维护或退出，请稍后" }); return; }
+      if (p === "/api/space/scan") return json(res, 202, space.start(v));
+      if (p === "/api/space/images") return json(res, 202, space.startImages(v));
+      if (p === "/api/space/cancel") return json(res, 200, await space.cancel(v?.id));
+      if (p === "/api/space/quarantine") return json(res, 200, await space.quarantine(v));
+      if (p === "/api/space/restore") return json(res, 200, await space.restore(v));
+      if (p === "/api/space/purge/preview") return json(res, 200, await space.preparePurge(v));
+      if (p === "/api/space/purge") return json(res, 200, await space.purge(v));
       if (p === "/api/migration/scan") {
         const inventory = migrationInventory.scan(v?.folder);
         const mcp = await scanMigrationMcp(v?.folder);
@@ -1510,6 +1523,7 @@ const shutdown = async () => {
   clearInterval(searchTimer);
   priceUpdater.stop();
   updateChecker.stop();
+  await space.stop();
   await modelTests.stop();
   // Let a transaction-backed recovery finish; do not close its live connection
   // halfway through preparing a consistent backup or applying the transaction.
