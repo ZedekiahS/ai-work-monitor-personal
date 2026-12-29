@@ -10,6 +10,8 @@ const path = require("node:path").win32;
 // running copies, so wait for the old process group first. Keep the installer
 // read-locked from SHA-256 through execution and use /D= last, unquoted.
 // Omitting --force-run lets us check the version before a single restart.
+// The read-only MCP server lives as long as its external client. NSIS moves
+// its running node.exe aside during --updated, so leave that reader running.
 const helper = String.raw`
 $ErrorActionPreference = 'Stop';
 $app = $env:AIWM_RESTART_EXE;
@@ -44,16 +46,24 @@ try {
   if (!$owner.WaitForExit(120000) -or $owner.ExitCode -ne 0) {
     throw '应用未正常退出，已停止更新。'
   };
+  $restart = $true;
+  $runtime = [IO.Path]::Combine($folder, 'resources\runtime\node.exe');
+  $reader = [IO.Path]::Combine($folder, 'resources\app\dist\server\session-reference-mcp.js');
+  $readerPattern = '^[\x22]?'+[regex]::Escape($runtime)+'[\x22]?\s+[\x22]?'+[regex]::Escape($reader)+'[\x22]?\s+--project\s';
   for ($i = 0; $i -lt 40; $i++) {
     $busy = Get-Process | Where-Object {
-      $_.ProcessName -eq 'AI Work Monitor' -or
-      ($_.Path -and $_.Path.StartsWith($folder, [StringComparison]::OrdinalIgnoreCase))
+      if ($_.Path -eq $runtime) {
+        $command = (Get-CimInstance Win32_Process -Filter ('ProcessId=' + $_.Id)).CommandLine;
+        !$command -or $command -notmatch $readerPattern
+      } else {
+        $_.ProcessName -eq 'AI Work Monitor' -or
+        ($_.Path -and $_.Path.StartsWith($folder + '\', [StringComparison]::OrdinalIgnoreCase))
+      }
     };
     if (!$busy) { break };
     Start-Sleep -Milliseconds 250
   };
   if ($busy) { throw '仍有程序占用安装目录，请退出后重试。' };
-  $restart = $true;
   Confirm-InstallLocation;
   $stream = [IO.File]::OpenRead($setup);
   try {

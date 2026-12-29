@@ -65,7 +65,7 @@ test("Windows helper receives paths as data and quits only after positive acknow
 // verification. Replace the registry lookup and both process starts with fixture
 // observations so this can never install anything or touch an existing copy.
 if (process.platform === "win32") {
-  for (const variant of ["valid", "changed", "wrong-version"]) {
+  for (const variant of ["valid", "changed", "wrong-version", "reader", "collector"]) {
     test("Windows update survives parent exit with a fake installer: " + variant, async () => {
       const base = fs.mkdtempSync(path.join(os.tmpdir(), "aiwm 更新 & test-"));
       const dir = path.join(base, "下载");
@@ -80,7 +80,12 @@ if (process.platform === "win32") {
       fs.writeFileSync(path.join(app, "resources/app/package.json"), JSON.stringify({
         name: "ai-work-monitor", version: variant === "wrong-version" ? "0.2.6" : options.version,
       }));
+      const busy = variant === "reader" || variant === "collector";
       const script = source
+        .replace("$busy = Get-Process |", busy ?
+          "$busy = [pscustomobject]@{Path=$runtime;Id=4} |" : "$busy = Get-Process |")
+        .replace(/\$command = \(Get-CimInstance.+/, "$command = $env:FIXTURE_COMMAND;")
+        .replace("$i -lt 40", "$i -lt 1")
         .replace(/\$registered = \[Microsoft.Win32.Registry\].+/, "$registered = $folder;")
         .replace("$_.ProcessName -eq 'AI Work Monitor'", "$false")
         .replace("$installer = [Diagnostics.Process]::Start($info)",
@@ -97,7 +102,10 @@ if (process.platform === "win32") {
           });
         `,
         encoding: "utf8", windowsHide: true, timeout: 25000,
-        env: { ...process.env, TRACE: track, FIXTURE: JSON.stringify({
+        env: { ...process.env, TRACE: track, FIXTURE_COMMAND:
+          '"' + app + '\\resources\\runtime\\node.exe" "' + app + '\\resources\\app\\dist\\server\\' +
+          (variant === "reader" ? "session-reference-mcp" : "index") + '.js" --project "C:\\demo"',
+          FIXTURE: JSON.stringify({
           ...options, file, execPath, dir, tamper: variant === "changed",
         }) },
       });
@@ -107,9 +115,10 @@ if (process.platform === "win32") {
         await delay(50);
       }
       const trace = fs.readFileSync(track, "utf8");
-      assert.equal(trace, (variant === "changed" ? "" : "/S --updated /currentuser /D=" + app) + "|restart|" + execPath);
+      assert.equal(trace, (variant === "changed" || variant === "collector" ? "" : "/S --updated /currentuser /D=" + app) + "|restart|" + execPath);
       const failure = path.join(dir, "failure.txt");
-      if (variant === "valid") assert.equal(fs.existsSync(failure), false);
+      if (variant === "valid" || variant === "reader") assert.equal(fs.existsSync(failure), false);
+      else if (variant === "collector") assert.match(fs.readFileSync(failure, "utf8"), /占用安装目录/);
       else assert.match(fs.readFileSync(failure, "utf8"), variant === "changed" ? /校验失败/ : /版本不匹配/);
     });
   }
