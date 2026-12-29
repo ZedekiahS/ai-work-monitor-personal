@@ -123,6 +123,7 @@ function talkPlace(pet, gap, area) {
 
 function createPet({
   electron, base, launchToken, userData, skinFolder, icon, monitor, showMonitor, isQuitting, reportError,
+  restoreVisible = true,
 }) {
   const { app, BrowserWindow, Menu, ipcMain, screen, shell } = electron;
   const file = path.join(userData, "desktop-pet.json");
@@ -138,9 +139,12 @@ function createPet({
       reportError("PET_PREFERENCES_RECOVERED");
     }
   }
+  // A tray-only launch must not advertise pets as already on screen.
+  if (!restoreVisible) preferences.visible = false;
   const windows = new Map(),
     // The pets on the move, each with where it is now and how to stop it.
     moving = new Map();
+  let presentation = false, resume = false;
   let drag = null,
     // The bubble has a window of its own, so that the pets' windows need not be
     // large and block clicks around them.
@@ -186,14 +190,14 @@ function createPet({
       [id + "Feet"]: feet,
     });
   }
-  /** Stops a pet where it is and remembers the place. */
-  function halt(id) {
+  /** Discard a partial trip when temporarily hiding a pet for a presentation. */
+  function halt(id, remember = true) {
     const motion = moving.get(id);
     if (!motion) return;
     motion.stop();
     moving.delete(id);
     windowOf(id)?.webContents.send("aiwm-pet-motion", null);
-    settle(id, motion.x, motion.feet);
+    if (remember) settle(id, motion.x, motion.feet);
   }
   /** `then` is called once it got there, and not when it was stopped on the way. */
   function move(id, start, what, { then, ...options }) {
@@ -375,6 +379,7 @@ function createPet({
   }
   /** Brings the windows in line with the preferences. */
   async function apply() {
+    if (presentation) return state();
     for (const id of ids) {
       if (!preferences.visible || !preferences[id]) {
         halt(id);
@@ -383,6 +388,7 @@ function createPet({
       }
       if (!windowOf(id)) await create(id);
       // The choice may have changed while the page was loading.
+      if (presentation) return state();
       if (!preferences.visible || !preferences[id]) continue;
       // Its place on screen belongs to the restored window, not to the minimized one.
       if (windowOf(id).isMinimized()) windowOf(id).showInactive();
@@ -429,11 +435,28 @@ function createPet({
     });
     return change(Object.assign({ fixed }, ...places));
   }
-  const show = () => change({ visible: true });
+  const show = async () => presentation ? state() : change({ visible: true });
   const hide = async () => {
+    if (presentation) return state();
     drag = null;
     return change({ visible: false });
   };
+  async function setPresentation(enabled) {
+    if (enabled === presentation) return;
+    presentation = enabled;
+    if (enabled) {
+      // Saved visibility can be true even when this session started in the tray.
+      resume = ids.some((id) => windowOf(id)?.isVisible());
+      drag = speaker = null;
+      talkWindow()?.hide();
+      for (const id of ids) {
+        windowOf(id)?.hide();
+        halt(id, false);
+      }
+    } else if (resume && !isQuitting()) {
+      await refresh();
+    }
+  }
   /** The task's conversation in the app it runs in, when that app is installed and has a link to it. */
   async function clientLink(pet, session) {
     const response = await fetch(base + "/api/pet/link?" + new URLSearchParams({ pet, session }), {
@@ -502,6 +525,9 @@ function createPet({
   async function command(event, action, value) {
     // Only our authenticated local document's main frame may control desktop windows.
     if (!trusted(event)) throw Error("无法从此页面操作桌宠");
+    if (presentation && (action === "show" || action === "hide"))
+      throw Error("请先退出演示模式再切换桌宠。");
+    if (presentation && event.sender !== monitor()?.webContents) return state();
     if (["menu", "tasks", "stroll", "stand", "dragStart", "dragMove", "dragEnd"].includes(action)) {
       const id = petOf(event);
       if (!id) throw Error("请直接操作桌宠");
@@ -589,6 +615,6 @@ function createPet({
     }
   }
   ipcMain.handle("aiwm-pet", command);
-  return { show, hide, state };
+  return { show, hide, state, setPresentation };
 }
 module.exports = { createPet, petBounds, talkPlace, validatePetPreferences };

@@ -1,0 +1,84 @@
+.platform-content .app-pref-page {
+  max-width: 1090px;
+}
+.app-pref-page .page-heading {
+  margin-bottom: 20px;
+}
+.app-pref-page .text-button, .app-pref-section h2, .app-pref-tabs a,
+.presentation-screen p {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.app-pref-tabs {
+  display: flex;
+  gap: 24px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 24px;
+}
+.app-pref-tabs a {
+  color: var(--muted);
+  padding: 8px 2px 13px;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  white-space: nowrap;
+}
+.app-pref-tabs a:hover { color: var(--text); }
+.app-pref-tabs a[aria-current] { color: var(--mint); border-color: currentColor; }
+.app-pref-section {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 18px 24px 6px;
+  background: var(--panel);
+  margin-bottom: 18px;
+}
+.app-pref-section h2 svg { color: var(--mint); }
+.app-pref-section h2 { margin-bottom: 8px; }
+.app-pref-row, .app-pref-section.presentation-setting {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.app-pref-row {
+  min-height: 54px;
+  padding: 9px 0;
+  border-top: 1px solid var(--line);
+}
+.app-pref-row select { padding: 7px 10px; width: 196px; font-size: 13px; }
+.app-pref-row strong { white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 550; }
+.app-pref-row .subline, .presentation-setting p { font-size: 13px; color: var(--muted); }
+.app-pref-section.presentation-setting { padding-block: 18px; }
+.app-pref-section .panel-note { padding: 0 0 10px; }
+.app-pref-page .panel > .app-pref-row { margin-inline: 24px; min-height: 60px; }
+.app-pref-row .button { margin-left: 10px; }
+.platform-shell[hidden], .platform-shell[hidden] dialog { display: none !important; }
+.presentation-screen {
+  margin: 0;
+  padding: 0;
+  border: none;
+  width: 100vw;
+  height: 100vh;
+  max-width: none;
+  max-height: none;
+  color: var(--text);
+  display: grid;
+  place-items: center;
+  text-align: center;
+  background: radial-gradient(ellipse at 50% 15%, #122924, var(--bg) 70%);
+}
+.presentation-screen p { color: var(--muted); font-size: 16px; }
+.presentation-screen dl { display: flex; gap: clamp(20px, 7vw, 100px); margin: 54px auto; }
+.presentation-screen dd { margin: 0; font-size: clamp(32px, 6vw, 82px); font-weight: 600; }
+.presentation-screen dl div:first-child dd { color: var(--mint); }
+.presentation-screen .button { display: block; margin: 12px auto; }
+@media (max-width: 620px) {
+  .app-pref-tabs { justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+  .app-pref-tabs a { font-size: 13px; }
+  .app-pref-tabs svg { display: none; }
+  .app-pref-section { padding-inline: 15px; }
+  .app-pref-page .panel > .app-pref-row { margin-inline: 15px; }
+  .app-pref-page .panel-heading, .presentation-setting { flex-wrap: wrap; }
+  .app-pref-row { font-size: 13px; }
+  .app-pref-row select { max-width: 63%; width: 168px; }
+}

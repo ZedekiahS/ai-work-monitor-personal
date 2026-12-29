@@ -84,6 +84,8 @@ function createWidget({
   let window = null;
   let moving = null;
   let drag = null;
+  let presentation = false;
+  let resume = false;
   const documentUrl = new URL(pageUrl || base + "/");
   const trusted = (event) =>
     [window?.webContents, monitor()?.webContents].includes(event.sender) &&
@@ -100,7 +102,7 @@ function createWidget({
   };
   const state = () => ({ ...preferences });
   function persistPosition() {
-    if (!window || window.isDestroyed()) return;
+    if (presentation || !window || window.isDestroyed()) return;
     const { x, y } = window.getBounds();
     try {
       save({ ...preferences, x, y });
@@ -113,6 +115,7 @@ function createWidget({
     }
   }
   async function show() {
+    if (presentation) return state();
     save({ ...preferences, visible: true });
     if (!window || window.isDestroyed()) {
       window = new BrowserWindow({
@@ -125,6 +128,7 @@ function createWidget({
         fullscreenable: false,
         alwaysOnTop: preferences.pinned,
         skipTaskbar: true,
+        show: false,
         transparent: true,
         hasShadow: false,
         backgroundColor: "#00000000",
@@ -170,6 +174,7 @@ function createWidget({
         pageUrl || base + "/?view=widget&launch=" + launchToken,
       );
     }
+    if (presentation || !preferences.visible || window.isDestroyed()) return state();
     window.show();
     window.setAlwaysOnTop(
       preferences.pinned,
@@ -179,14 +184,30 @@ function createWidget({
     return state();
   }
   function hide() {
+    if (presentation) return state();
     drag = null;
     save({ ...preferences, visible: false });
     window?.hide();
     return state();
   }
+  function setPresentation(enabled) {
+    if (enabled === presentation) return;
+    presentation = enabled;
+    if (!window || window.isDestroyed()) return;
+    if (enabled) {
+      drag = null;
+      clearTimeout(moving);
+      resume = window.isVisible();
+      window.hide();
+    } else if (resume && !isQuitting()) {
+      window.showInactive();
+    }
+  }
   async function command(event, action, value) {
     // Only our authenticated local document's main frame may control desktop windows.
     if (!trusted(event)) throw Error("无法从此页面操作浮窗");
+    if (presentation && (action === "show" || action === "hide"))
+      throw Error("请先退出演示模式再切换浮窗。");
     switch (action) {
       case "dragStart":
       case "dragMove":
@@ -274,6 +295,7 @@ function createWidget({
   return {
     show,
     hide,
+    setPresentation,
     state,
     trusted,
     close: () => {
